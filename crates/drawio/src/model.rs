@@ -281,7 +281,9 @@ impl Page {
     }
 
     /// The absolute parent-vertex origin, or the page origin for cells under a layer.
-    /// Edges do not offset their children this way.
+    /// Edges do not offset their children this way. A port, a vertex with relative geometry, does
+    /// from where it sits on its own vertex, as the scene draws it, except one on an edge, whose
+    /// route the page does not hold.
     pub fn origin_of(&self, id: &str) -> Point {
         let mut at = Point::default();
         let mut i = self.index_of(id);
@@ -296,18 +298,28 @@ impl Page {
             let before = self.cells[..i].iter().rposition(|c| c.id == parent);
             before.or_else(|| self.index_of(parent))
         };
+        // A port met on the way up, whose share of the vertex it sits on is added at that vertex.
+        let mut port: Option<&Geometry> = None;
         while let Some(j) = i.and_then(parent_of) {
             match left.checked_sub(1) {
                 Some(rest) => left = rest,
                 None => return Point::default(),
             }
             let parent = &self.cells[j];
-            if parent.vertex
-                && let Some(g) = &parent.geometry
-                && !g.relative
-            {
-                at.x += g.x;
-                at.y += g.y;
+            let g = parent.geometry.as_ref().filter(|_| parent.vertex);
+            if let (Some(share), Some(_)) = (port.take(), g) {
+                let size = crate::edit::port_size(self, parent);
+                let on = crate::route::port_at(share, Rect::default(), size);
+                at.x += on.x;
+                at.y += on.y;
+            }
+            match g {
+                Some(g) if g.relative => port = Some(g),
+                Some(g) => {
+                    at.x += g.x;
+                    at.y += g.y;
+                }
+                None => {}
             }
             i = Some(j);
         }

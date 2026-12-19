@@ -11,7 +11,7 @@ use crate::style::{EDGE_LOOK, LOOK, Style, TEXT_LOOK};
 
 mod fit;
 
-pub(crate) use fit::{Cells, moved_by, transparent_all};
+pub(crate) use fit::{Cells, moved_by, port_size, transparent_all};
 pub use fit::{Placed, bounds, fit_groups, is_transparent};
 use fit::{group_bounds, shift};
 

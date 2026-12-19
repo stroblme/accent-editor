@@ -930,6 +930,63 @@ fn a_port_on_a_group_sized_by_what_it_holds_is_placed_by_that_size() {
     assert_eq!(route.first(), Some(&Point::new(85.0, 30.0)), "{route:?}");
 }
 
+/// A cell inside a port, and a port on a port, are placed from the port's corner where they are
+/// drawn (`mxGraphView.updateCellState`): the page's measure, the edit's and an arrow ending on
+/// one meet them there, not where the port's parent would put them.
+#[test]
+fn a_cell_inside_a_port_is_placed_from_the_port_where_it_is_drawn() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="a" parent="1" vertex="1" style=""><mxGeometry x="15" y="25" width="40" height="30" as="geometry"/></mxCell>
+        <mxCell id="p" parent="a" vertex="1" style=""><mxGeometry x="1" y="0.5" width="10" height="10" relative="1" as="geometry"><mxPoint x="-5" y="-5" as="offset"/></mxGeometry></mxCell>
+        <mxCell id="q" parent="p" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>
+        <mxCell id="pp" parent="p" vertex="1" style=""><mxGeometry x="1" y="1" width="2" height="2" relative="1" as="geometry"/></mxCell>
+        <mxCell id="b" parent="1" vertex="1" style=""><mxGeometry x="200" y="30" width="20" height="20" as="geometry"/></mxCell>
+        <mxCell id="e" parent="1" edge="1" source="q" target="b" style="endArrow=none;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="c" parent="1" vertex="1" style=""><mxGeometry x="200" y="36" width="20" height="20" as="geometry"/></mxCell>
+        <mxCell id="f" parent="1" edge="1" source="pp" target="c" style="endArrow=none;"><mxGeometry relative="1" as="geometry"/></mxCell>
+        </root></mxGraphModel>"#;
+    let p = File::from_bytes(xml.as_bytes()).unwrap().pages.remove(0);
+    let s = scene(&p);
+    // The port sits at a's right side, halfway down, less its offset: 50,35; q 2,3 in from that.
+    let q = Rect::new(52.0, 38.0, 4.0, 4.0);
+    assert_eq!(s.bounds_of("q"), Some(q.grow(0.5)));
+    assert_eq!(p.absolute_rect("q"), Some(q));
+    assert_eq!(crate::edit::Placed::of(&p).bounds("q"), Some(q));
+    assert_eq!(s.route("e").unwrap().first(), Some(&Point::new(56.0, 40.0)));
+    // pp at p's far corner, 60,45, where an arrow meets it.
+    let pp = Rect::new(60.0, 45.0, 2.0, 2.0);
+    assert_eq!(s.bounds_of("pp"), Some(pp.grow(0.5)));
+    assert_eq!(s.route("f").unwrap().first(), Some(&Point::new(62.0, 46.0)));
+}
+
+/// A chain of ports, each on a group with `transparentBounds=1` held by the port before, is
+/// placed in one walk up: a port's share measured through its group's place walked up again from
+/// that group, which doubled with each pair.
+#[test]
+fn a_chain_of_ports_on_groups_sized_by_what_they_hold_is_placed_in_one_walk() {
+    let (mut cells, mut parent) = (Vec::new(), "1".to_string());
+    for i in 0..40 {
+        let (group, port) = (format!("t{i}"), format!("p{i}"));
+        let style = "group;transparentBounds=1;";
+        let corner = Rect::new(1.0, 1.0, 0.0, 0.0);
+        cells.push(Cell::new_vertex(&group, &parent, corner, style, ""));
+        let mut on = Cell::new_vertex(&port, &group, Rect::new(1.0, 1.0, 2.0, 2.0), "", "");
+        on.geometry.as_mut().unwrap().relative = true;
+        cells.push(on);
+        parent = port;
+    }
+    let leaf = Rect::new(0.0, 0.0, 1.0, 1.0);
+    cells.push(Cell::new_vertex("q", &parent, leaf, "", ""));
+    let p = page(cells);
+    let started = std::time::Instant::now();
+    // Each group holds only its port, so lends it no size: the groups' corners alone add up.
+    let q = Some(Rect::new(40.0, 40.0, 1.0, 1.0));
+    assert_eq!(p.absolute_rect("q"), q);
+    let took = started.elapsed();
+    assert_eq!(crate::edit::Placed::of(&p).bounds("q"), q);
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
 /// Arrows between groups with `transparentBounds=1` meet each round what it holds, from one
 /// measure of the page: each end measured alone took a scene of 2,000 such groups 10 s in
 /// release, and of 4,000 42 s (2026-12-15).

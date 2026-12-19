@@ -82,6 +82,15 @@ pub fn is_transparent(cell: &Cell) -> bool {
     cell.vertex && cell.style.get("transparentBounds") == Some("1")
 }
 
+/// The size a port on vertex `parent` takes its share of: the parent's own, or for a group with
+/// `transparentBounds=1` that of what it holds, as Graph.js's `updateCellState` gives it and
+/// [`Placed`] measures it. Measured without the parent's place, which would walk up the page again.
+pub(crate) fn port_size(p: &Page, parent: &Cell) -> (f64, f64) {
+    let measured = !is_transparent(parent) || nests(parent);
+    let own = own_box(p, parent).filter(|_| measured);
+    own.map_or((0.0, 0.0), |b| (b.w, b.h))
+}
+
 /// The box vertex `cell` takes on the page, unturned: its rectangle, or for a group with
 /// `transparentBounds=1` what it holds grown by its `groupPadding` (`Graph.getTransparentBounds`),
 /// `None` while it holds nothing.
@@ -135,13 +144,12 @@ impl Placed {
                 true => corner.zip(held).map(|(c, b)| b.translate(c.x, c.y)),
                 false => corner,
             };
-            let port = || {
-                let g = g.filter(|g| cell.vertex && g.relative)?;
-                let (corner, size) = parent?;
-                Some(crate::route::port_at(g, corner, size))
-            };
+            let port = g.filter(|g| cell.vertex && g.relative).zip(parent);
+            let port = port.map(|(g, (corner, size))| crate::route::port_at(g, corner, size));
+            // Where what it holds is placed from: its corner, or a port's place on its parent.
+            let at = corner.or(port);
             // As `Terminal::of` meets it.
-            if let Some(end) = placed.or(corner).or_else(port) {
+            if let Some(end) = placed.or(at) {
                 ends.insert(cell.id.clone(), end);
             }
             if let Some(r) = placed {
@@ -151,8 +159,8 @@ impl Placed {
                 true => held.map_or((0.0, 0.0), |b| (b.w, b.h)),
                 false => (c.w, c.h),
             };
-            let inner = corner.map_or(origin, |c| Point::new(c.x, c.y));
-            let as_parent = corner.map(|c| (c, size(c)));
+            let inner = at.map_or(origin, |c| Point::new(c.x, c.y));
+            let as_parent = at.map(|c| (c, size(c)));
             next.extend(page.children(&cell.id).map(|c| (c, inner, as_parent)));
         }
         Placed { bounds, ends }
