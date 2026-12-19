@@ -22,6 +22,7 @@ import io.github.stroblme.accent.ffi.Vault
 import io.github.stroblme.accent.ffi.anchorId
 import io.github.stroblme.accent.ffi.isAnimated
 import io.github.stroblme.accent.ffi.pdfAnchor
+import io.github.stroblme.accent.ffi.toHtml
 import io.github.stroblme.accent.ui.imageKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -47,6 +48,19 @@ fun TextFieldState.load(text: String) {
 
 /** [rel] at [path], read for whether it moves. Blocking. */
 private fun imageAt(rel: String, path: String) = OpenImage(rel, path, isAnimated(path))
+
+/**
+ * The picture a book's page asks for at the vault path [rel], which its links resolve from the
+ * folder the book [epub] is in: the same path under the cache [folder] its note is in, and `null`
+ * for one that would leave that folder.
+ */
+internal fun bookPicture(epub: String, folder: String, rel: String): File? {
+    val dir = epub.substringBeforeLast('/', "")
+    val inside = if (dir.isEmpty()) rel else rel.removePrefix("$dir/").takeIf { it != rel } ?: return null
+    val root = File(folder).canonicalFile
+    val file = File(root, inside).canonicalFile
+    return file.takeIf { it.path.startsWith(root.path + File.separator) }
+}
 
 /** Deduplicate [links] by source note in indexed path order. */
 fun linkingNotes(links: List<Backlink>): List<String> = links.map { it.srcRelPath }.distinct()
@@ -515,12 +529,20 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         val v = vault ?: return
         val pdf = rel.endsWith(".pdf", ignoreCase = true)
         val image = imageKind(rel) != null
+        val ebook = rel.endsWith(".epub", ignoreCase = true)
         val typed = buffer.text.toString()
         val read = withContext(Dispatchers.IO) {
             runCatching {
                 when {
                     pdf -> OpenPdf(rel, v.pathOf(rel), at, back = back)
                     image -> imageAt(rel, v.pathOf(rel)).copy(back = back)
+                    // Read from the cache, converted there first, and written as a page here.
+                    ebook -> v.readEbook(rel, books()).let {
+                        Open(
+                            rel, it.text, book = it.folder, html = toHtml(it.text, rel),
+                            scroll = scroll, back = back,
+                        )
+                    }
                     else -> v.read(rel).let {
                         // Without them the note still opens; the banner waits for the next look.
                         val conflicts = runCatching { v.conflictsOf(rel) }
@@ -545,7 +567,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             if (!withContext(Dispatchers.IO) { v.exists(rel) }) {
                 return said("\"${rel.substringAfterLast('/')}\" is no longer in this vault")
             }
-            return fail(if (pdf || image) "Cannot open this file" else "Cannot read this note", it)
+            return fail(if (pdf || image || ebook) "Cannot open this file" else "Cannot read this note", it)
         }
         val swap: suspend () -> Unit = {
             if (current()) {
@@ -700,7 +722,31 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     /** Resolve an embedded image within the vault, including indexed wikilink targets. */
     fun image(rel: String): OpenImage? {
         val v = vault ?: return null
+        // A book's pictures are in the cache beside its note, never in the vault.
+        _state.value.note?.let { open ->
+            val folder = open.book ?: return@let
+            return bookPicture(open.rel, folder, rel)?.let { imageAt(rel, it.path) }
+        }
         return runCatching { v.asset(rel)?.let { imageAt(it, v.pathOf(it)) } }.getOrNull()
+    }
+
+    /** Where books are converted to read: the app's cache, which Android empties under pressure. */
+    private fun books(): String = File(getApplication<Application>().cacheDir, "books").path
+
+    /**
+     * Convert to Note on the book in front: its note written beside it, its pictures in a folder
+     * of the note's name, and the note opened in a tab of its own.
+     */
+    fun convertToNote() {
+        val v = vault ?: return
+        val rel = _state.value.note?.takeIf { it.book != null }?.rel ?: return
+        val ticket = shown.next()
+        viewModelScope.launch {
+            val made = withContext(Dispatchers.IO) { runCatching { v.convertEbook(rel) } }
+            if (!shown.holds(ticket) || vault !== v) return@launch
+            made.onSuccess { note -> leave { bring(note, ticket, how = Arrival.Tab) } }
+                .onFailure { fail("Cannot convert this book", it) }
+        }
     }
 
     /** Current file size and modified time for the Details sheet. */
@@ -814,6 +860,8 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     private suspend fun write(text: String, force: Boolean = false): Saved = writing.withLock {
         val v = vault ?: return@withLock Saved.Written
         val open = _state.value.note ?: return@withLock Saved.Written
+        // A book's conversion is nobody's file: the book stays as it is.
+        if (open.book != null) return@withLock Saved.Written
         if (!force && !open.dirty(text)) return@withLock Saved.Written
         if (!force && open.wouldLose(text)) return@withLock Saved.Paused
         withContext(NonCancellable) {

@@ -95,15 +95,18 @@ fun NoteScreen(
             barShown = editing || chrome.shown,
             bar = {
                 DocumentBar(title = File(open.rel).name.removeSuffix(".md")) {
-                    TextButton(
-                        onClick = {
-                            // Now rather than on Done: the view built again then would load before
-                            // the place reached it.
-                            if (!editing) model.keepPlace()
-                            editing = !editing
-                        },
-                    ) {
-                        Text(if (editing) "Done" else "Edit")
+                    // A book reads as a note and is never edited (MOBILE_DESIGN.md, Note).
+                    if (open.book == null) {
+                        TextButton(
+                            onClick = {
+                                // Now rather than on Done: the view built again then would load
+                                // before the place reached it.
+                                if (!editing) model.keepPlace()
+                                editing = !editing
+                            },
+                        ) {
+                            Text(if (editing) "Done" else "Edit")
+                        }
                     }
                     DetailsMenu { details = true }
                 }
@@ -219,8 +222,10 @@ private fun Rendered(
     // that far down, so the bar never covers the first line and the room scrolls away with it,
     // and a link to a heading brings the heading that far down too.
     val top = ceil(bar.value).toInt()
-    val html = remember(text, colors, open.rel, top) {
-        page(toHtml(text.toString(), open.rel), colors.onSurface, colors.surface, colors.primary, top)
+    val html = remember(text, colors, open.rel, open.html, top) {
+        // A book's page was written as it was read, off this thread.
+        val body = open.html ?: toHtml(text.toString(), open.rel)
+        page(body, colors.onSurface, colors.surface, colors.primary, top)
     }
     // The view, and the page it has finished loading. Both are held here rather than read from
     // inside the client, which is built once and would keep whichever note was open then.
@@ -320,7 +325,9 @@ private fun Rendered(
                 chrome,
                 // Not an image inside a link: the WebView follows that one on the same tap.
                 claimed = { _ ->
+                    // A book's picture is in the cache, which opens no file of the vault.
                     val image = view?.imageHit(HitTestResult.IMAGE_TYPE)?.let(::imageAt)
+                        ?.takeIf { open.book == null }
                     // Nor a link to a heading of this note, which the view follows on the same
                     // tap: a jump brings the bar up rather than putting it away.
                     val link = view?.imageHit(HitTestResult.SRC_ANCHOR_TYPE)

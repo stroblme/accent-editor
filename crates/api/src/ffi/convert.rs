@@ -206,6 +206,14 @@ pub struct TextEdit {
 
 // ------------------------------------------------------------------------------ vault records
 
+/// An ebook as it reads: its conversion's text, and the folder of the cache its pictures are in,
+/// beside which the note is.
+#[derive(uniffi::Record)]
+pub struct Ebook {
+    pub text: String,
+    pub folder: String,
+}
+
 /// A note as it was read: the text and the stamp a save has to be made against.
 #[derive(uniffi::Record)]
 pub struct Note {

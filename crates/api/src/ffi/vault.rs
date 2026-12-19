@@ -12,7 +12,7 @@ use accent_core::index::{Backlink, FileRow, OutLink};
 use accent_core::markdown::LinkKind;
 use accent_core::order::Order;
 
-use crate::ffi::convert::{self, LinkedFile, Note, NoteAlias, PdfLink, SearchHit, TagCount};
+use crate::ffi::convert::{self, Ebook, LinkedFile, Note, NoteAlias, PdfLink, SearchHit, TagCount};
 use crate::ffi::error::Answer;
 use crate::ffi::event::{self, Event};
 
@@ -21,6 +21,9 @@ pub struct Vault {
     inner: crate::Vault,
     /// The receiver is `Send` but not `Sync`, and one caller drains it. See [`Vault::next_events`].
     events: Mutex<Receiver<crate::Event>>,
+    /// The cache folders of the books read since the vault opened, kept from pruning while it is
+    /// open: a tab may show any of them again.
+    books: Mutex<Vec<accent_core::epub::Held>>,
 }
 
 #[uniffi::export]
@@ -36,6 +39,7 @@ impl Vault {
         Ok(Vault {
             inner,
             events: Mutex::new(events),
+            books: Mutex::default(),
         })
     }
 
@@ -119,6 +123,30 @@ impl Vault {
     /// a bare file name.
     pub fn asset(&self, rel: String) -> Option<String> {
         self.inner.asset(&rel)
+    }
+
+    /// The ebook `rel` as a note to read, from the cache under `cache` (the app's
+    /// `cacheDir/books`) or converted into it, never written into the vault. Blocking.
+    pub fn read_ebook(&self, rel: String, cache: String) -> Answer<Ebook> {
+        let stop = crate::link::Stop::default();
+        let read = self
+            .inner
+            .read_ebook(&rel, Path::new(&cache), &|_, _| (), &stop)?;
+        let folder = read.note.parent().map(|f| f.to_string_lossy().into_owned());
+        self.books
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(read.held);
+        Ok(Ebook {
+            text: read.text,
+            folder: folder.unwrap_or_default(),
+        })
+    }
+
+    /// Convert the ebook `rel` into a note beside it, its pictures in a folder of the note's name:
+    /// the note's path. Blocking.
+    pub fn convert_ebook(&self, rel: String) -> Answer<String> {
+        Ok(self.inner.convert_ebook(&rel)?)
     }
 
     /// Return an absolute device path for PDF or image byte readers,
@@ -310,7 +338,32 @@ mod tests {
         Vault {
             inner,
             events: Mutex::new(events),
+            books: Mutex::default(),
         }
+    }
+
+    /// A book reads from the cache, its pictures in the folder it names, and converts beside
+    /// itself.
+    #[test]
+    fn an_ebook_reads_from_the_cache_and_converts_beside_itself() {
+        let (root, index, cache) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        std::fs::write(
+            root.path().join("book.epub"),
+            accent_core::epub::fixture::book(),
+        )
+        .unwrap();
+        let v = opened(root.path(), index.path());
+        let cache_root = cache.path().to_string_lossy().into_owned();
+        let book = v.read_ebook("book.epub".into(), cache_root).unwrap();
+        assert!(book.text.contains("# Interlude"));
+        assert!(Path::new(&book.folder).join("book/img 1.png").is_file());
+        assert!(!root.path().join("book.md").exists());
+        assert_eq!(v.convert_ebook("book.epub".into()).unwrap(), "book.md");
+        assert!(root.path().join("book/cover.png").is_file());
     }
 
     #[test]

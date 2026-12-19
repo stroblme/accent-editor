@@ -46,6 +46,13 @@ data class Open(
     val leaving: Boolean = false,
     /** Pending exit after a failed save, with its reason ([VaultModel.answer]). */
     val unsaved: String? = null,
+    /**
+     * An ebook's folder in the cache, which holds its conversion and the pictures it shows: the
+     * book reads as a note and is never edited or written ([VaultModel.convertToNote]).
+     */
+    val book: String? = null,
+    /** An ebook's page, written off the main thread, a book being too long to write on it. */
+    val html: String? = null,
     override val back: Back? = null,
 ) : Doc {
     /** Whether [typed] holds anything the vault does not have: what a write would put there. */

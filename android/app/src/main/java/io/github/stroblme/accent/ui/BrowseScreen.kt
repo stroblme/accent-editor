@@ -79,6 +79,8 @@ fun BrowseScreen(
     openQuery: String?,
     /** Whether a note or a PDF is in front, which is what Find and Print… act on. */
     printable: Boolean,
+    /** Whether an ebook is in front, which Convert to Note acts on. */
+    book: Boolean,
     onOpen: (rel: String, find: String?) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -86,7 +88,7 @@ fun BrowseScreen(
     // Tab a document.
     val palette = Commands.filter {
         (it !== Find || printable) && (it !== CloseTab || front != null)
-    } + listOfNotNull(Print.takeIf { printable })
+    } + listOfNotNull(Print.takeIf { printable }, ConvertToNote.takeIf { book })
     val pager = rememberPagerState(if (openTag != null) Mode.Tags.ordinal else 0) { Mode.entries.size }
     val scope = rememberCoroutineScope()
     // Which page the pager is nearest, which is what the field means and which chip is lit: both
@@ -809,6 +811,9 @@ val Commands = listOf(
 
 /** Offer system Print… for the front document; it also supports Save as PDF. */
 val Print = Command("Print…") { it.printing(true) }
+
+/** Write the ebook in front as a note beside it, and open that ([VaultModel.convertToNote]). */
+val ConvertToNote = Command("Convert to Note") { it.convertToNote() }
 
 private fun newName(): String {
     val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HHmm", java.util.Locale.US)

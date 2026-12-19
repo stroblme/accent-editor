@@ -162,6 +162,7 @@ fun HomeScreen(model: VaultModel) {
                     openTag = browseTag,
                     openQuery = browseQuery,
                     printable = doc is Open || doc is OpenPdf,
+                    book = (doc as? Open)?.book != null,
                     // Every file opened here is a tab of its own (MOBILE_DESIGN.md, Tabs).
                     onOpen = { rel, find ->
                         model.openFile(rel, find, how = Arrival.Tab)
