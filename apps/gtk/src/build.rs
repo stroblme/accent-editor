@@ -1185,6 +1185,7 @@ fn build_ops(app: &Rc<App>, vault: &Arc<Vault>) -> Rc<fileops::Ops> {
     let unlist = Rc::downgrade(app);
     let open_vault = Rc::downgrade(app);
     let make = Rc::downgrade(app);
+    let convert = Rc::downgrade(app);
     Rc::new(fileops::Ops {
         vault: vault.clone(),
         window: app.window.clone(),
@@ -1321,6 +1322,11 @@ fn build_ops(app: &Rc<App>, vault: &Arc<Vault>) -> Rc<fileops::Ops> {
         make: Box::new(move |rel, what| {
             if let Some(app) = make.upgrade() {
                 app.make(rel, what);
+            }
+        }),
+        convert: Box::new(move |rel| {
+            if let Some(app) = convert.upgrade() {
+                app.convert_ebook(rel);
             }
         }),
         cut: Box::new(move |rels| {

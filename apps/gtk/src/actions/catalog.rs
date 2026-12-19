@@ -37,6 +37,7 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.export-html", "Export as HTML…", &[]),
     ("win.export-png", "Export as PNG…", &[]),
     ("win.export-svg", "Export as SVG…", &[]),
+    ("win.convert-note", "Convert to Note", &[]),
     ("win.close-tab", "Close Tab", &["<Primary>w"]),
     ("win.close-pane-tabs", "Close Tabs in Pane", &[]),
     // Most-recently-used order, so one press is the note before this one. Both spellings of the

@@ -201,6 +201,38 @@ impl App {
         });
     }
 
+    /// Convert to Note on the tab the menu acts on.
+    pub(crate) fn convert_note(self: &Rc<Self>) {
+        if let Some(doc) = self.menu_doc().filter(|doc| doc.rendered().is_some()) {
+            self.convert_ebook(&doc.key());
+        }
+    }
+
+    /// Convert to Note: the book `key` converted into a note beside it (user decision
+    /// 2026-12-19), the status bar saying so meanwhile, and the note opened once it is written.
+    pub(crate) fn convert_ebook(self: &Rc<Self>, key: &str) {
+        let Some(vault) = self.vault().filter(|_| !doc::is_loose_key(key)).cloned() else {
+            return self.needs_vault("convert a book to a note");
+        };
+        let name = doc::file_name(key).to_string();
+        let (key, weak) = (key.to_string(), Rc::downgrade(self));
+        let (busy, what) = (format!("Converting {name}…"), format!("convert {name}"));
+        self.busy_with(busy, what, move |_| async move {
+            let note = work::off_thread("book converter", move || vault.convert_ebook(&key))
+                .await
+                .unwrap_or_else(|| {
+                    Err(accent_core::Error::Io("the converter stopped".into()).into())
+                })
+                .map_err(|e| e.to_string())?;
+            // The note opens, which an export's toast would offer to do.
+            if let Some(app) = weak.upgrade() {
+                app.open_path(&note);
+                app.toast(&format!("Converted {name}"));
+            }
+            Ok(None)
+        });
+    }
+
     /// The books open in the window's tabs.
     pub(crate) fn books(&self) -> Vec<Rc<Book>> {
         self.rendereds().iter().filter_map(|r| r.book()).collect()

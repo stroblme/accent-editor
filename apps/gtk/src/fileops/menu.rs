@@ -82,6 +82,7 @@ const LABELS: &[(&str, &str)] = &[
     ("export-html", "win.export-html"),
     ("export-png", "win.export-png"),
     ("export-svg", "win.export-svg"),
+    ("convert-note", "win.convert-note"),
     ("trash", "win.trash"),
     ("delete", "win.delete"),
     ("open-vault", "Open as Vault"),
@@ -528,6 +529,7 @@ fn run(verb: &str) -> Option<Run> {
         "export-html" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Html))),
         "export-png" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Png))),
         "export-svg" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Svg))),
+        "convert-note" => Box::new(|ops, rel| (ops.convert)(rel)),
         "trash" | "delete" => Box::new(trash),
         "open-vault" => Box::new(|ops, dir| (ops.open_vault)(dir)),
         "unlist" => Box::new(|ops, dir| (ops.unlist)(dir)),
@@ -734,6 +736,21 @@ mod tests {
         assert_eq!(
             part("a.md", tab),
             [&changes[..], &names, &shown, &html].concat()
+        );
+        let book = Facts {
+            prints: Some(Kind::Ebook),
+            ..Facts::default()
+        };
+        assert_eq!(
+            part("a.epub", book),
+            [
+                &changes[..],
+                &names,
+                &["Show in Files"],
+                &html[..3],
+                &["Convert to Note", "Move to Trash"]
+            ]
+            .concat()
         );
         let pdf = Facts {
             at: At::Tab,

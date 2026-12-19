@@ -181,6 +181,7 @@ impl App {
             "export-html" => self.export(Export::Html),
             "export-png" => self.export(Export::Png),
             "export-svg" => self.export(Export::Svg),
+            "convert-note" => self.convert_note(),
             "save-session" => self.save_shells(),
             "close-session" => self.close_session(),
             "reload-window" => self.reload(),
@@ -1390,9 +1391,13 @@ pub const PRINTS: [&str; 5] = [
 /// offers for the tab in front.
 pub fn print_actions(kind: Option<Kind>) -> &'static [&'static str] {
     match kind {
-        Some(Kind::Note | Kind::Notebook | Kind::Ebook) => {
-            &["win.print", "win.export-pdf", "win.export-html"]
-        }
+        Some(Kind::Note | Kind::Notebook) => &["win.print", "win.export-pdf", "win.export-html"],
+        Some(Kind::Ebook) => &[
+            "win.print",
+            "win.export-pdf",
+            "win.export-html",
+            "win.convert-note",
+        ],
         Some(Kind::Pdf) => &["win.print", "win.export-pdf"],
         Some(Kind::Diagram) => &[
             "win.print",

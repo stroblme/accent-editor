@@ -161,6 +161,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         a if OWN_SYNC.contains(&a) => true,
         a if PRINTS.contains(&a) => print_actions(printable).contains(&a),
         "win.open-in-browser" => note || notebook || preview || ebook,
+        "win.convert-note" => ebook && cx.file == Some(File::Vault),
 
         // The vault's files and what is made in them.
         "win.new-file"

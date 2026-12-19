@@ -127,6 +127,8 @@ pub struct Ops {
     pub open_vault: Box<dyn Fn(&str)>,
     /// Print… (`None`) or an export of a file, on its tab, which is opened for it if need be.
     pub make: Box<dyn Fn(&str, Option<crate::export::Export>)>,
+    /// Convert to Note on an ebook: the note written beside it, then opened.
+    pub convert: Box<dyn Fn(&str)>,
     /// Dim these tree rows and undim the rest: what a Cut is waiting to move. Cleared with an
     /// empty slice by the paste that answers it.
     pub cut: Box<dyn Fn(&[String])>,
