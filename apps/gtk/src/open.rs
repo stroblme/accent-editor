@@ -136,7 +136,7 @@ impl App {
             Kind::Pdf => self.open_pdf(&key, &path, how),
             // Read before their tab can be built, so the tab is held up at once and the
             // document goes into it once it is read.
-            Kind::Note | Kind::Diagram | Kind::Notebook | Kind::Text => {
+            Kind::Note | Kind::Diagram | Kind::Notebook | Kind::Ebook | Kind::Text => {
                 self.hold(&key, how);
                 self.read(&key, &path, how);
             }
@@ -164,6 +164,7 @@ impl App {
         match doc::kind_of(key) {
             Kind::Note => self.open_text(key, path, Flavour::Note(Syntax::Markdown), how),
             Kind::Diagram if !self.pending.wants_text(key) => self.open_diagram(key, path, how),
+            Kind::Ebook => self.read_book(key, how),
             // Read as text first, whose bytes say whether it reads as a notebook.
             _ => self.open_text(key, path, flavour_of(key), how),
         }
@@ -1134,8 +1135,10 @@ impl App {
         let (target, anchor) = target.split_once('#').unwrap_or((target, ""));
         let anchor = anchor.to_string();
         if target.is_empty() {
-            // A preview tab's note is the current one there.
+            // A preview tab's note is the current one there; a book's conversion is no note to
+            // open.
             let rel = match self.active_doc() {
+                Some(Doc::Rendered(rendered)) if rendered.book().is_some() => None,
                 Some(Doc::Rendered(rendered)) => rendered.note().map(|note| note.rel()),
                 doc => doc.map(|doc| doc.key()),
             };
@@ -1729,7 +1732,7 @@ pub(crate) fn text_flavour(key: &str) -> Option<Flavour> {
     match doc::kind_of(key) {
         Kind::Note => Some(Flavour::Note(Syntax::Markdown)),
         Kind::Text => Some(flavour_of(key)),
-        Kind::Image | Kind::Pdf | Kind::Diagram | Kind::Notebook => None,
+        Kind::Image | Kind::Pdf | Kind::Diagram | Kind::Notebook | Kind::Ebook => None,
     }
 }
 
@@ -1744,7 +1747,7 @@ pub(crate) fn other_way(doc: &Doc) -> Option<&'static str> {
             Kind::Image => Some("win.open-as-image"),
             Kind::Diagram => Some("win.open-as-diagram"),
             Kind::Notebook => Some("win.open-as-notebook"),
-            Kind::Note | Kind::Text | Kind::Pdf => None,
+            Kind::Note | Kind::Text | Kind::Pdf | Kind::Ebook => None,
         },
         _ => None,
     }

@@ -578,6 +578,38 @@ impl Preview {
         self.page.task_hook.set(Rc::new(tasks));
     }
 
+    /// The source line (1-based) at the top of the view, which
+    /// [`scroll_to_line`](Self::scroll_to_line) brings back there: where the page is being read.
+    /// `None` while a render or a jump is still landing, whose top is nobody's place.
+    pub fn line_at_top(&self) -> Option<u32> {
+        let page = &self.page;
+        if !page.settled.get() || page.pending.get().is_some() || page.view.height() == 0 {
+            return None;
+        }
+        let (top, _) = page.view.line_at_y(page.view.visible_rect().y());
+        let offset = top.offset();
+        let shown = page.shown.borrow();
+        let start = |s: &Shown| page.buffer.iter_at_mark(&s.mark).offset();
+        let s = &shown[shown
+            .partition_point(|s| start(s) <= offset)
+            .checked_sub(1)?];
+        let within = offset - start(s);
+        let line = (s.facts.lines.iter().rev())
+            .find(|(_, at)| *at <= within)
+            .map_or(0, |(line, _)| *line);
+        Some(s.laid.block.lines.start + line)
+    }
+
+    /// Call `f` whenever the page scrolls.
+    pub fn connect_scrolled(&self, f: impl Fn() + 'static) {
+        if let Some(frame) = &self.page.frame {
+            frame
+                .scroller
+                .vadjustment()
+                .connect_value_changed(move |_| f());
+        }
+    }
+
     /// Where source line `line` (1-based) shows: the start of the element it is in, the page's
     /// start above every block.
     pub fn iter_of_line(&self, line: u32) -> gtk::TextIter {
@@ -1064,6 +1096,9 @@ impl Page {
     /// way. Set at once, the line is the view's first paragraph, which GTK keeps in place while
     /// it measures the rest; a wheel's easing under way gives way to it.
     fn jump(&self, at: Option<gtk::TextIter>) {
+        // This place over one asked for earlier still waiting for the render, which would
+        // otherwise land after it and pull the page back.
+        self.pending.set(None);
         let Some(frame) = &self.frame else {
             return;
         };

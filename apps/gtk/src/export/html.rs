@@ -32,6 +32,15 @@ impl Paper {
                 _ => return None,
             },
             Doc::Notebook(nb) => Body::Notebook(Box::new(nb.snapshot())),
+            // A book's conversion, whose pictures are beside it in the cache.
+            Doc::Rendered(r) => {
+                let book = r.book()?;
+                let body = Body::Note(Syntax::Markdown, book.text());
+                return Some(Paper {
+                    rel: book.note(),
+                    body,
+                });
+            }
             _ => return None,
         };
         let rel = doc.key();

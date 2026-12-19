@@ -37,6 +37,7 @@ pub fn printable(doc: &Doc) -> Option<Kind> {
         Doc::Pdf(_) => Some(Kind::Pdf),
         Doc::Diagram(_) => Some(Kind::Diagram),
         Doc::Notebook(_) => Some(Kind::Notebook),
+        Doc::Rendered(r) if r.book().is_some() => Some(Kind::Ebook),
         _ => None,
     }
 }
@@ -120,8 +121,12 @@ impl App {
             Export::Svg => "Export as SVG",
         };
         let name = match (to, &doc) {
-            (Export::Html, Doc::Text(_) | Doc::Notebook(_)) => format!("{stem}.html"),
-            (Export::Pdf, Doc::Text(_) | Doc::Notebook(_)) => format!("{stem}.pdf"),
+            (Export::Html, Doc::Text(_) | Doc::Notebook(_) | Doc::Rendered(_)) => {
+                format!("{stem}.html")
+            }
+            (Export::Pdf, Doc::Text(_) | Doc::Notebook(_) | Doc::Rendered(_)) => {
+                format!("{stem}.pdf")
+            }
             (Export::Pdf, Doc::Pdf(_)) => format!("{stem} (exported).pdf"),
             (_, Doc::Diagram(tab)) => match diagram::export::offered_name(tab, to) {
                 Some(name) => name,
@@ -155,7 +160,7 @@ impl App {
                         app.html_to(paper, dest)
                     }
                 }
-                (doc @ (Doc::Text(_) | Doc::Notebook(_)), Export::Pdf) => {
+                (doc @ (Doc::Text(_) | Doc::Notebook(_) | Doc::Rendered(_)), Export::Pdf) => {
                     if let Some(paper) = Paper::of(&doc) {
                         app.pdf_to(paper, dest)
                     }

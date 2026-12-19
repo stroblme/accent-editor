@@ -28,6 +28,7 @@ mod dialogs;
 mod diff;
 mod difftab;
 mod doc;
+mod ebook;
 mod editor;
 mod editors;
 mod events;

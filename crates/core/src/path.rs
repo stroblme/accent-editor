@@ -39,6 +39,8 @@ pub enum FileType {
     Diagram,
     Table,
     Image,
+    /// An EPUB, which opens as a book read from its conversion (`epub`).
+    Ebook,
     Code,
     Config,
     Text,
@@ -99,6 +101,7 @@ pub fn file_type(rel: &str) -> FileType {
         "md" | "markdown" => FileType::Note,
         "pdf" => FileType::Pdf,
         "csv" | "tsv" => FileType::Table,
+        "epub" => FileType::Ebook,
         _ if markdown::is_image(&name) => FileType::Image,
         _ if CODE_EXT.contains(&ext) => FileType::Code,
         _ if CONFIG_EXT.contains(&ext) => FileType::Config,
@@ -350,6 +353,7 @@ mod tests {
             ("v1.2/README", FileType::Text),
             // A leading dot is part of the name, as `strip_ext` has it.
             (".gitignore", FileType::Text),
+            ("Books/War and Peace.EPUB", FileType::Ebook),
             ("archive.zip", FileType::Other),
             ("mystery.xyz", FileType::Other),
         ] {

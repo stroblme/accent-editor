@@ -53,7 +53,10 @@ impl App {
             ),
             Some(Doc::Image(_)) => (Some("Image".to_string()), None),
             Some(Doc::Terminal(_)) => (Some("Terminal".to_string()), None),
-            Some(Doc::Rendered(_)) => (Some("Preview".to_string()), None),
+            Some(Doc::Rendered(r)) => match r.book() {
+                Some(_) => (Some("Ebook".to_string()), None),
+                None => (Some("Preview".to_string()), None),
+            },
             Some(Doc::Graph(g)) => (Some("Graph".to_string()), Some(g.facts())),
             Some(Doc::Status(_) | Doc::Loading(_)) | Some(Doc::Diff(_)) | None => (None, None),
         };

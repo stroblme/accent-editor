@@ -123,7 +123,7 @@ impl Doc {
             FileType::Image => Doc::Image,
             FileType::Code => Doc::Code,
             FileType::Table | FileType::Config | FileType::Text => Doc::Text,
-            FileType::Other => return None,
+            FileType::Ebook | FileType::Other => return None,
         })
     }
 }

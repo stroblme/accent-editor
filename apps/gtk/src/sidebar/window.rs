@@ -112,6 +112,28 @@ impl App {
             }
             return;
         }
+        // A book's is its conversion's headings, a row scrolling its page.
+        if let Some(rendered) = doc.rendered().cloned()
+            && let Some(book) = rendered.book()
+        {
+            let rows: Vec<_> = (book.rows().into_iter())
+                .map(|(level, text, at)| (sidebar::Line::new(level, text), at))
+                .collect();
+            if rows.is_empty() {
+                let none = sidebar::outline_note("No Headings", "This book has no headings.");
+                return sidebar.set_outline(Some(&none));
+            }
+            let held = Rc::downgrade(&rendered);
+            let jump = self.side_jump(move |at: accent_api::Pos| {
+                if let Some(rendered) = held.upgrade() {
+                    rendered.scroll_to_line(at.line + 1);
+                }
+            });
+            if sidebar.set_outline_rows(&book.key(), &rows, jump, sidebar::line_number, None) {
+                self.follow_outline();
+            }
+            return;
+        }
         // A terminal editor's is its file's, as last saved.
         if let Some(term) = doc.terminal().filter(|term| term.file().is_some()) {
             return self.outline_saved(sidebar, term);
@@ -202,6 +224,14 @@ impl App {
             Some(Doc::Notebook(nb)) => {
                 let (row, above) = nb.outline_row();
                 return sidebar.follow_outline(&nb.key(), row, row.or(above.then_some(0)));
+            }
+            // A book's heading the top of its page is under.
+            Some(Doc::Rendered(r)) => {
+                if let Some(book) = r.book() {
+                    let row = book.row_at(book.place().saturating_sub(1));
+                    sidebar.follow_outline(&book.key(), row, row.or(Some(0)));
+                }
+                return;
             }
             _ => return,
         };

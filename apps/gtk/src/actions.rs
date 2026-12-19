@@ -38,6 +38,7 @@ fn front_of(doc: &Doc) -> Front {
         Doc::Notebook(_) => Front::Notebook,
         Doc::Terminal(_) => Front::Terminal,
         Doc::Diff(_) => Front::Diff,
+        Doc::Rendered(r) if r.book().is_some() => Front::Ebook,
         Doc::Rendered(_) => Front::Preview,
         Doc::Graph(_) => Front::Graph,
         Doc::Status(_) | Doc::Loading(_) => Front::Status,
@@ -1389,7 +1390,9 @@ pub const PRINTS: [&str; 5] = [
 /// offers for the tab in front.
 pub fn print_actions(kind: Option<Kind>) -> &'static [&'static str] {
     match kind {
-        Some(Kind::Note | Kind::Notebook) => &["win.print", "win.export-pdf", "win.export-html"],
+        Some(Kind::Note | Kind::Notebook | Kind::Ebook) => {
+            &["win.print", "win.export-pdf", "win.export-html"]
+        }
         Some(Kind::Pdf) => &["win.print", "win.export-pdf"],
         Some(Kind::Diagram) => &[
             "win.print",

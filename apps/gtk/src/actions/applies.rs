@@ -23,6 +23,8 @@ pub enum Front {
     Diff,
     /// A note's rendered preview tab.
     Preview,
+    /// An ebook's tab, which reads it as its conversion to a note.
+    Ebook,
     /// The vault's files and their links.
     Graph,
     /// A file shown as a status page, one that cannot be opened.
@@ -143,11 +145,13 @@ pub fn applies(action: &str, cx: &Context) -> bool {
     let (pdf, diagram) = (front == Some(Pdf), front == Some(Diagram));
     let notebook = front == Some(Notebook);
     let preview = front == Some(Preview);
+    let ebook = front == Some(Ebook);
     let pane = |name| cx.sidebar.contains(&name);
     let vault = cx.vault.is_some();
     let remote = cx.vault == Some(true);
     let printable = match front {
         Some(Note { .. } | Preview) => Some(Kind::Note),
+        Some(Ebook) => Some(Kind::Ebook),
         Some(Notebook) => Some(Kind::Notebook),
         Some(Pdf) => Some(Kind::Pdf),
         Some(Diagram) => Some(Kind::Diagram),
@@ -156,7 +160,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
     match action {
         a if OWN_SYNC.contains(&a) => true,
         a if PRINTS.contains(&a) => print_actions(printable).contains(&a),
-        "win.open-in-browser" => note || notebook || preview,
+        "win.open-in-browser" => note || notebook || preview || ebook,
 
         // The vault's files and what is made in them.
         "win.new-file"
@@ -209,7 +213,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
 
         // What searches, edits and moves about in the document.
         "win.find" | "win.find-next" | "win.find-previous" => {
-            text || pdf || notebook || preview || diagram || front == Some(Graph)
+            text || pdf || notebook || preview || ebook || diagram || front == Some(Graph)
         }
         "win.replace" => text || notebook,
         // `Ctrl+G` groups a diagram's selection, `Ctrl+D` duplicates it, and `Ctrl+Return`

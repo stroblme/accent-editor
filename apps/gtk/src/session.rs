@@ -80,6 +80,13 @@ impl App {
                 }
                 places
             },
+            book: {
+                let mut places = stored.book.clone();
+                for book in self.books() {
+                    places.insert(book.key(), book.place());
+                }
+                places
+            },
             // Only the open ones: a shell that was closed has ended, and has nowhere to go back to.
             terminals: self
                 .terminals()
@@ -960,6 +967,7 @@ fn unrestored(mut stored: Session, now: Session) -> Session {
     }
     stored.pdf.extend(now.pdf);
     stored.diagram.extend(now.diagram);
+    stored.book.extend(now.book);
     stored.terminals.extend(now.terminals);
     stored.compared.extend(now.compared);
     stored.breakpoints.extend(now.breakpoints);

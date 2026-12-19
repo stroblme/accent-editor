@@ -166,6 +166,9 @@ pub struct Session {
     pub pdf: BTreeMap<String, PdfPlace>,
     /// Saved diagram positions keyed by vault-relative path; entries are not pruned.
     pub diagram: BTreeMap<String, DiagramPlace>,
+    /// Where each ebook was last being read, by its key: the source line of its note at the top
+    /// of its page. Entries are not pruned.
+    pub book: BTreeMap<String, u32>,
     /// Where each open shell was, keyed by its tab key (`terminal:<id>`).
     pub terminals: BTreeMap<String, ShellPlace>,
     /// The keys of the pinned tabs. Which pane each is in, and where, is the layout's: a pinned
@@ -254,6 +257,7 @@ impl Default for Session {
             recent_repos: Vec::new(),
             pdf: BTreeMap::new(),
             diagram: BTreeMap::new(),
+            book: BTreeMap::new(),
             terminals: BTreeMap::new(),
             pinned: Vec::new(),
             as_text: Vec::new(),

@@ -604,6 +604,7 @@ fn session_roundtrips_as_json() {
                 y: 20.0,
             },
         )]),
+        book: BTreeMap::from([("Books/War and Peace.epub".to_string(), 4120)]),
         terminals: BTreeMap::from([
             (
                 "terminal:0123456789abcdef".to_string(),

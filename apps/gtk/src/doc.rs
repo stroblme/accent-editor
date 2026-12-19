@@ -100,10 +100,12 @@ impl Doc {
     }
 
     /// Whether the document has no file: diffs, shells, previews, the graph and a text over no
-    /// file (a diagram cell's style) cannot be renamed or recorded as recent notes.
+    /// file (a diagram cell's style) cannot be renamed or recorded as recent notes. An ebook's
+    /// tab is its file's.
     pub fn is_transient(&self) -> bool {
         match self {
             Doc::Text(tab) => tab.is_scratch(),
+            Doc::Rendered(r) => r.book().is_none(),
             doc => matches!(
                 doc,
                 Doc::Diff(_) | Doc::Terminal(_) | Doc::Rendered(_) | Doc::Graph(_)
@@ -240,9 +242,18 @@ impl Doc {
             Doc::Pdf(pdf) => pdf.retarget(root, key),
             Doc::Diagram(d) => d.retarget(root, key),
             Doc::Notebook(n) => n.retarget(root, key),
+            // A preview follows its note's tab, whose key it takes its own from; a book's tab is
+            // its file's.
+            Doc::Rendered(r) => {
+                if let Some(book) = r.book() {
+                    book.retarget(key);
+                    r.page.set_title(file_name(key));
+                    r.page.set_tooltip(&fileops::display_path(root, key));
+                }
+            }
             // Neither a diff, a shell nor the graph is a file, so a rename has nothing to point
-            // them at; a preview follows its note's tab, whose key it takes its own from.
-            Doc::Diff(_) | Doc::Terminal(_) | Doc::Rendered(_) | Doc::Graph(_) => {}
+            // them at.
+            Doc::Diff(_) | Doc::Terminal(_) | Doc::Graph(_) => {}
             Doc::Image(v) | Doc::Status(v) => {
                 *v.key.borrow_mut() = key.to_string();
                 v.page.set_title(file_name(key));
@@ -300,6 +311,8 @@ pub enum Kind {
     Diagram,
     /// An `.ipynb`; a marimo notebook is a `.py`, known as one by its bytes.
     Notebook,
+    /// An `.epub`, read as its conversion to a note.
+    Ebook,
     Text,
 }
 
@@ -309,6 +322,7 @@ pub fn kind_of(key: &str) -> Kind {
         FileType::Pdf => Kind::Pdf,
         FileType::Image => Kind::Image,
         FileType::Diagram => Kind::Diagram,
+        FileType::Ebook => Kind::Ebook,
         _ if accent_core::path::is_notebook(key) => Kind::Notebook,
         // A table, a source file, LICENSE and anything unknown open as text, if the bytes agree.
         _ => Kind::Text,
@@ -333,6 +347,7 @@ pub fn icon_for(key: &str) -> &'static str {
         FileType::Diagram => "filetype-diagram-symbolic",
         FileType::Table => "filetype-table-symbolic",
         FileType::Image => "filetype-image-symbolic",
+        FileType::Ebook => "filetype-ebook-symbolic",
         FileType::Code => "filetype-code-symbolic",
         FileType::Config => "filetype-config-symbolic",
         FileType::Text => "filetype-text-symbolic",
@@ -359,6 +374,7 @@ mod tests {
         assert_eq!(kind_of("logo.svg"), Kind::Image);
         assert_eq!(kind_of("Notebooks/a.IPYNB"), Kind::Notebook);
         assert_eq!(kind_of("shot.JPG"), Kind::Image);
+        assert_eq!(kind_of("Books/War and Peace.epub"), Kind::Ebook);
         assert_eq!(kind_of("src/main.rs"), Kind::Text);
         assert_eq!(kind_of("LICENSE"), Kind::Text);
         // The dot belongs to the directory, so the file has no extension.
@@ -372,13 +388,13 @@ mod tests {
         let xml = include_str!("../data/accent.gresource.xml");
         let keys = [
             "a.md", "a.pdf", "a.drawio", "a.csv", "a.png", "a.rs", "a.toml", "a.txt", "a.zip",
-            "a.ipynb",
+            "a.ipynb", "a.epub",
         ];
         let mut names: Vec<&str> = keys.into_iter().map(icon_for).collect();
         names.push(FOLDER_ICON);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 11, "one name per file type, and the folder");
+        assert_eq!(names.len(), 12, "one name per file type, and the folder");
         for name in names {
             assert!(
                 xml.contains(&format!("icons/scalable/actions/{name}.svg")),

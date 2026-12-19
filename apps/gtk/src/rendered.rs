@@ -1,13 +1,15 @@
 //! A note's rendered preview in a tab of its own, right of the note in its pane (`Ctrl+M`), which
 //! a drag takes into another pane to read the two side by side. The note is a text tab's, or a
 //! terminal editor's, read as it was last saved; a notebook's preview tab is a read-only view of
-//! the notebook, its markdown cells rendered (`notebook::viewer`).
+//! the notebook, its markdown cells rendered (`notebook::viewer`). An ebook's own tab is one too,
+//! whose note is the book's conversion ([`crate::ebook`]).
 //!
 //! The tab holds a [`Preview`], or a notebook's view, only while it is on screen and a while after
 //! ([`crate::preview::idle_for`]), so a preview tab behind another holds no page. It closes with
 //! its note, and a note has one at most.
 
 use super::*;
+use crate::ebook::Book;
 use crate::notebook::NotebookTab;
 use crate::preview::Preview;
 use crate::terminal::Term;
@@ -34,21 +36,24 @@ pub fn note_of(key: &str) -> Option<&str> {
 }
 
 /// `doc`, or the note it renders for a preview tab: what stands for a preview tab where a file is
-/// asked for.
+/// asked for. An ebook's tab stands for itself, its book.
 pub fn note_for(doc: Doc) -> Option<Doc> {
     match doc {
-        Doc::Rendered(rendered) => rendered.note().map(|note| note.doc()),
+        Doc::Rendered(rendered) if rendered.book().is_none() => {
+            rendered.note().and_then(|note| note.doc())
+        }
         doc => Some(doc),
     }
 }
 
 /// What a preview tab renders: a note in accent's own tab, or one a terminal editor has open, as
-/// last saved ([`crate::editors::Saved`]), or a notebook.
+/// last saved ([`crate::editors::Saved`]), or a notebook, or an ebook's conversion.
 #[derive(Clone)]
 pub enum Note {
     Tab(Rc<Tab>),
     Editor(Rc<Term>),
     Notebook(Rc<NotebookTab>),
+    Book(Rc<Book>),
 }
 
 impl Note {
@@ -75,20 +80,23 @@ impl Note {
         }
     }
 
-    /// The note's own tab.
+    /// The note's own tab; a book's is the one that shows it.
     pub fn page(&self) -> &adw::TabPage {
         match self {
             Note::Tab(tab) => &tab.page,
             Note::Editor(term) => &term.page,
             Note::Notebook(nb) => &nb.page,
+            Note::Book(book) => &book.page,
         }
     }
 
+    /// The note's key; a book's is the ebook's, its conversion being no file of the vault.
     pub fn rel(&self) -> String {
         match self {
             Note::Tab(tab) => tab.rel(),
             Note::Editor(term) => term.file().unwrap_or_default(),
             Note::Notebook(nb) => nb.key(),
+            Note::Book(book) => book.key(),
         }
     }
 
@@ -98,24 +106,28 @@ impl Note {
             Note::Tab(tab) => Some(tab.text()),
             Note::Editor(term) => Some(term.saved.text()),
             Note::Notebook(_) => None,
+            Note::Book(book) => Some(book.text()),
         }
     }
 
-    /// The line accent's caret is on; a terminal editor keeps its own to itself.
+    /// The line accent's caret is on, a book's where it is being read; a terminal editor keeps
+    /// its own to itself.
     fn caret(&self) -> Option<u32> {
         match self {
             Note::Tab(tab) => Some(tab.cursor_line()),
+            Note::Book(book) => Some(book.place()),
             Note::Editor(_) | Note::Notebook(_) => None,
         }
     }
 
     /// Whether a click on a task's box in the preview can flip it in the note: accent's own buffer
-    /// where it is editable, or a terminal editor's file; a notebook's view is read only.
+    /// where it is editable, or a terminal editor's file; a notebook's view and a book are read
+    /// only.
     fn writable(&self) -> bool {
         match self {
             Note::Tab(tab) => tab.view.is_editable(),
             Note::Editor(_) => true,
-            Note::Notebook(_) => false,
+            Note::Notebook(_) | Note::Book(_) => false,
         }
     }
 
@@ -123,16 +135,18 @@ impl Note {
     fn on_screen(&self) -> bool {
         match self {
             Note::Tab(tab) => tab.view.is_mapped(),
-            Note::Editor(_) => false,
+            Note::Editor(_) | Note::Book(_) => false,
             Note::Notebook(nb) => nb.on_screen(),
         }
     }
 
-    pub fn doc(&self) -> Doc {
+    /// The note's own document; a book has none but its tab.
+    pub fn doc(&self) -> Option<Doc> {
         match self {
-            Note::Tab(tab) => Doc::Text(tab.clone()),
-            Note::Editor(term) => Doc::Terminal(term.clone()),
-            Note::Notebook(nb) => Doc::Notebook(nb.clone()),
+            Note::Tab(tab) => Some(Doc::Text(tab.clone())),
+            Note::Editor(term) => Some(Doc::Terminal(term.clone())),
+            Note::Notebook(nb) => Some(Doc::Notebook(nb.clone())),
+            Note::Book(_) => None,
         }
     }
 
@@ -141,16 +155,19 @@ impl Note {
             Note::Tab(tab) => Held::Tab(Rc::downgrade(tab)),
             Note::Editor(term) => Held::Editor(Rc::downgrade(term)),
             Note::Notebook(nb) => Held::Notebook(Rc::downgrade(nb)),
+            Note::Book(book) => Held::Book(book.clone()),
         }
     }
 }
 
-/// A [`Note`], held as long as its own tab is open.
+/// A [`Note`], held as long as its own tab is open; a book, which no other tab holds, for as
+/// long as this one is.
 #[derive(Clone)]
 enum Held {
     Tab(Weak<Tab>),
     Editor(Weak<Term>),
     Notebook(Weak<NotebookTab>),
+    Book(Rc<Book>),
 }
 
 impl Held {
@@ -159,6 +176,7 @@ impl Held {
             Held::Tab(tab) => tab.upgrade().map(Note::Tab),
             Held::Editor(term) => term.upgrade().map(Note::Editor),
             Held::Notebook(nb) => nb.upgrade().map(Note::Notebook),
+            Held::Book(book) => Some(Note::Book(book.clone())),
         }
     }
 }
@@ -183,11 +201,20 @@ pub struct Rendered {
     idle: widgets::Debounce,
     /// The render after the note was edited ([`RENDER`]).
     refresh: widgets::Debounce,
+    /// A book's reading position taken after its page last scrolled.
+    moved: widgets::Debounce,
 }
 
+/// How often a book's place is taken while its page scrolls, the Outline following it.
+const MOVED: std::time::Duration = std::time::Duration::from_millis(150);
+
 impl Rendered {
+    /// A preview's own key, or an ebook's for a book's tab.
     pub fn key(&self) -> String {
-        key_of(&self.note().map(|note| note.rel()).unwrap_or_default())
+        match self.book() {
+            Some(book) => book.key(),
+            None => key_of(&self.note().map(|note| note.rel()).unwrap_or_default()),
+        }
     }
 
     /// The note it renders, open as long as this tab is.
@@ -195,9 +222,17 @@ impl Rendered {
         self.note.upgrade()
     }
 
-    /// Whether it renders the note whose own tab is `page`.
+    /// The book an ebook's tab shows.
+    pub fn book(&self) -> Option<Rc<Book>> {
+        match &self.note {
+            Held::Book(book) => Some(book.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether it renders the note whose own tab is `page`; a book is no note's.
     pub fn is_of(&self, page: &adw::TabPage) -> bool {
-        self.note().is_some_and(|note| note.page() == page)
+        self.book().is_none() && self.note().is_some_and(|note| note.page() == page)
     }
 
     pub fn preview(&self) -> Ref<'_, Option<Preview>> {
@@ -257,6 +292,8 @@ impl App {
     /// and from a preview tab back to its note, the keyboard going along either way.
     pub(crate) fn toggle_preview(self: &Rc<Self>) {
         let page = match self.active_doc() {
+            // A book has no note of its own to go back to.
+            Some(Doc::Rendered(rendered)) if rendered.book().is_some() => return,
             Some(Doc::Rendered(rendered)) => match rendered.note() {
                 Some(note) => note.page().clone(),
                 None => return,
@@ -321,7 +358,40 @@ impl App {
             viewer: RefCell::new(None),
             idle: widgets::Debounce::new(crate::preview::idle_for()),
             refresh: widgets::Debounce::new(RENDER),
+            moved: widgets::Debounce::new(MOVED),
         });
+        self.wire_rendered(&rendered);
+        self.docs.borrow_mut().push(Doc::Rendered(rendered.clone()));
+        self.select_new_page(&rendered.page, how);
+        self.mark_opened(&rendered.page, how);
+        self.promote(note.page());
+        self.save_session_soon();
+        rendered
+    }
+
+    /// An ebook's tab, in the tab `held` put up for it, showing `book`: its title and file icon
+    /// the held tab's.
+    pub(crate) fn open_book(self: &Rc<Self>, held: &loading::Held, book: Rc<Book>) -> Rc<Rendered> {
+        let frame = adw::Bin::new();
+        let page = held.fill(&frame);
+        let rendered = Rc::new(Rendered {
+            page,
+            note: Held::Book(book),
+            named: None,
+            frame,
+            preview: RefCell::new(None),
+            viewer: RefCell::new(None),
+            idle: widgets::Debounce::new(crate::preview::idle_for()),
+            refresh: widgets::Debounce::new(RENDER),
+            moved: widgets::Debounce::new(MOVED),
+        });
+        self.wire_rendered(&rendered);
+        rendered
+    }
+
+    /// Build `rendered`'s page whenever it comes on screen, and let it go a while after it
+    /// leaves.
+    fn wire_rendered(self: &Rc<Self>, rendered: &Rc<Rendered>) {
         rendered.frame.connect_map(glib::clone!(
             #[weak(rename_to = app)]
             self,
@@ -336,14 +406,8 @@ impl App {
         ));
         // The first page of an empty pane is on screen as it is added, before the handlers were.
         if rendered.shown() {
-            self.show_rendered(&rendered);
+            self.show_rendered(rendered);
         }
-        self.docs.borrow_mut().push(Doc::Rendered(rendered.clone()));
-        self.select_new_page(&rendered.page, how);
-        self.mark_opened(&rendered.page, how);
-        self.promote(note.page());
-        self.save_session_soon();
-        rendered
     }
 
     /// The document the side panes speak for: the one in front, a preview tab's note for a
@@ -395,8 +459,9 @@ impl App {
                 self.mark();
                 tab.goto_pos(at)
             }
-            // A notebook's rows are its cells' (`notebook_outline_jump`).
-            (None, Note::Editor(_) | Note::Notebook(_)) => {}
+            // A notebook's rows are its cells' (`notebook_outline_jump`), and a book's scroll
+            // its own tab.
+            (None, Note::Editor(_) | Note::Notebook(_) | Note::Book(_)) => {}
         }
     }
 
@@ -505,7 +570,8 @@ impl App {
             }
             return self.render_rendered(rendered, true);
         }
-        if rendered.preview.borrow().is_none() {
+        let fresh = rendered.preview.borrow().is_none();
+        if fresh {
             let found = Rc::downgrade(rendered);
             let preview = self.new_preview(glib::clone!(
                 #[weak(rename_to = app)]
@@ -550,10 +616,39 @@ impl App {
                 flip: Box::new(flip),
                 history: Box::new(history),
             });
+            if rendered.book().is_some() {
+                let (app, held) = (Rc::downgrade(self), Rc::downgrade(rendered));
+                preview.connect_scrolled(move || {
+                    if let (Some(app), Some(rendered)) = (app.upgrade(), held.upgrade()) {
+                        app.book_moved(&rendered);
+                    }
+                });
+            }
             rendered.frame.set_child(Some(preview.widget()));
             *rendered.preview.borrow_mut() = Some(preview);
         }
-        self.render_rendered(rendered, true);
+        // A book's page, kept while it was out of sight, is where it was left.
+        self.render_rendered(rendered, fresh || rendered.book().is_none());
+    }
+
+    /// A book's page scrolled: where it is being read is kept in the session, and the Outline
+    /// follows it (user decisions 2026-12-19), [`MOVED`] after the first scroll of a run rather
+    /// than after the last, since GTK measuring a long page keeps moving it for seconds.
+    fn book_moved(self: &Rc<Self>, rendered: &Rc<Rendered>) {
+        let (app, held) = (Rc::downgrade(self), Rc::downgrade(rendered));
+        rendered.moved.call_once(move || {
+            let (Some(app), Some(rendered)) = (app.upgrade(), held.upgrade()) else {
+                return;
+            };
+            let line = rendered.preview().as_ref().and_then(|p| p.line_at_top());
+            if let (Some(book), Some(line)) = (rendered.book(), line)
+                && book.place() != line
+            {
+                book.set_place(line);
+                app.save_session_soon();
+                app.follow_outline();
+            }
+        });
     }
 
     /// Render the note into its preview tab while that is on screen, scrolled to the note's caret
@@ -574,7 +669,12 @@ impl App {
         let (Some(preview), Some(text)) = (preview.as_ref(), note.text()) else {
             return;
         };
-        preview.render(&note.rel(), &text);
+        // A book's pictures are beside its note in the cache, found as a loose note's are.
+        let rel = match &note {
+            Note::Book(book) => book.note(),
+            note => note.rel(),
+        };
+        preview.render(&rel, &text);
         if let (true, Some(line)) = (follow, note.caret()) {
             preview.scroll_to_line(line);
         }
@@ -588,7 +688,7 @@ impl App {
         let tab = match rendered.note() {
             Some(Note::Tab(tab)) => tab,
             Some(Note::Editor(term)) => return self.click_saved_box(&term, shown, line),
-            Some(Note::Notebook(_)) | None => return,
+            Some(Note::Notebook(_) | Note::Book(_)) | None => return,
         };
         let text = tab.text();
         let syntax = Syntax::of(&tab.rel());
