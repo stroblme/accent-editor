@@ -125,6 +125,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - An image file — from the files, the switcher, a link, or a tap on it in a note — opens on a screen of its own rather than as a note: the image fitted whole to the screen on the page colour, under the document's bar.
   A pinch zooms it, the WebView's own, and Back from one tapped in a note returns to the note where it was left.
 - It is drawn by the note's rule (Colour), and the bar's one action is Invert, which sends this file to the other theme's page for as long as the app runs, as a long press on the image in a note does.
+  A photo in the dark theme, which the light page would show as it is too, goes onto the dark page instead.
 - A TIFF is not an image here (`imageKind`), unlike on the desktop: neither `BitmapFactory` nor the WebView reads one, so it opens as any other file, and an embed of one in a note, which the shared markdown makes an image, shows as one that did not load.
 
 ### Print
@@ -228,7 +229,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 - A PDF is recoloured in a dark theme as on the desktop: the document's paper lands on the app's surface and its ink on the app's text, each pixel keeping its chroma, so a coloured figure stays coloured.
   Invert in its bar turns that round for the file, as an image's does below.
 - Recolour document-like still images and SVGs in notes and the image screen; leave photos, animations and rasters over 64 MP untouched.
-  Invert places one file on the opposite theme's page until the process ends, without changing it on disk.
+  Invert places one file on the opposite theme's page until the process ends, without changing it on disk, and a photo in the dark theme, which the light page would leave alone too, on the dark page (`imageTheme`, the desktop's rule).
 
 ## Architecture
 

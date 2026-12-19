@@ -39,14 +39,19 @@ fun imageKind(name: String): ImageKind? = when (name.substringAfterLast('.', "")
 
 /**
  * Choose page theming for SVGs and document-like rasters; leave photos unchanged.
- * [inverted] swaps any image to the opposite page theme.
+ * [inverted] swaps an image to the opposite page theme, except a photo under dark, which the
+ * light page would leave unchanged too: it goes onto the dark page instead. The desktop's rule,
+ * `accent_core::recolour::onto`, copied here since the unit tests run without the native library.
  */
 internal fun imageTheme(kind: ImageKind, dark: Boolean, inverted: Boolean, document: () -> Boolean): Theme =
     when (kind) {
         ImageKind.Animation -> Theme.Plain
         ImageKind.Svg -> pageTheme(dark, inverted)
-        ImageKind.Raster ->
-            if (inverted) pageTheme(dark, inverted = true) else pageTheme(dark && document())
+        ImageKind.Raster -> when {
+            !inverted -> pageTheme(dark && document())
+            dark -> pageTheme(dark = true, inverted = document())
+            else -> pageTheme(dark = false, inverted = true)
+        }
     }
 
 /**

@@ -16,13 +16,25 @@ pub type Page = ([u8; 3], [u8; 3]);
 /// The page a file is shown on, or `None` to show it as it is. `own` is the page of the theme's
 /// half on screen and `other` the other half's, `None` for a half that leaves files alone (Light).
 ///
-/// `auto` is whether the file's kind is recoloured unasked (Preferences). If it is, the file goes
-/// onto the theme's page and an inverted one onto the other half's; if not, the file shows as it
-/// is and an inverted one goes onto the theme's page.
-pub fn onto(auto: bool, inverted: bool, own: Option<Page>, other: Option<Page>) -> Option<Page> {
+/// `auto` is whether the file's kind is recoloured unasked (Preferences), and `document` whether
+/// the file reads as one, which a photo does not ([`classify`]). If its kind is recoloured, a
+/// document goes onto the theme's page and a photo shows as it is, and an inverted file goes onto
+/// the other half's page. Where that half shows a photo as it is too, as Light does for Dark,
+/// inverting would change nothing, so the photo goes onto the theme's page instead (user decision
+/// 2026-12-19). If its kind is not recoloured, the file shows as it is and an inverted one goes
+/// onto the theme's page.
+pub fn onto(
+    auto: bool,
+    document: bool,
+    inverted: bool,
+    own: Option<Page>,
+    other: Option<Page>,
+) -> Option<Page> {
     match (auto, inverted) {
-        (true, false) | (false, true) => own,
-        (true, true) => other,
+        (true, false) => own.filter(|_| document),
+        (true, true) if document => other,
+        (true, true) => other.or(own),
+        (false, true) => own,
         (false, false) => None,
     }
 }
@@ -368,16 +380,39 @@ mod tests {
     #[test]
     fn inverting_recolours_a_kind_left_alone_onto_the_theme() {
         let (own, other) = (Some(SOLARIZED_DARK), Some(SOLARIZED_LIGHT));
-        assert_eq!(onto(true, false, own, other), own);
-        assert_eq!(onto(true, true, own, other), other);
-        assert_eq!(onto(false, false, own, other), None);
-        assert_eq!(onto(false, true, own, other), own);
+        assert_eq!(onto(true, true, false, own, other), own);
+        assert_eq!(onto(true, true, true, own, other), other);
+        assert_eq!(onto(false, true, false, own, other), None);
+        assert_eq!(onto(false, true, true, own, other), own);
 
         let light = (None, Some(ADWAITA_DARK));
-        assert_eq!(onto(true, false, light.0, light.1), None);
-        assert_eq!(onto(true, true, light.0, light.1), light.1);
-        assert_eq!(onto(false, false, light.0, light.1), None);
-        assert_eq!(onto(false, true, light.0, light.1), None);
+        assert_eq!(onto(true, true, false, light.0, light.1), None);
+        assert_eq!(onto(true, true, true, light.0, light.1), light.1);
+        assert_eq!(onto(false, true, false, light.0, light.1), None);
+        assert_eq!(onto(false, true, true, light.0, light.1), None);
+    }
+
+    /// A photo shows as it is, and inverted it goes onto the other half's page, unless that half
+    /// would show it as it is too: Dark's photo goes onto Dark's own page, where its documents go
+    /// onto Light's, which shows them as they are.
+    #[test]
+    fn inverting_a_photo_always_changes_it() {
+        let dark = (Some(ADWAITA_DARK), None);
+        let light = (None, Some(ADWAITA_DARK));
+        let cream = (Some(SOLARIZED_LIGHT), Some(SOLARIZED_DARK));
+        for (own, other) in [dark, light, cream] {
+            assert_eq!(onto(true, false, false, own, other), None);
+        }
+        assert_eq!(onto(true, false, true, dark.0, dark.1), Some(ADWAITA_DARK));
+        assert_eq!(onto(true, true, true, dark.0, dark.1), None);
+        assert_eq!(
+            onto(true, false, true, light.0, light.1),
+            Some(ADWAITA_DARK)
+        );
+        assert_eq!(
+            onto(true, false, true, cream.0, cream.1),
+            Some(SOLARIZED_DARK)
+        );
     }
 
     /// Exactly, not within a step: white paper that lands a shade off the window's own colour

@@ -35,13 +35,19 @@ class ImagesTest {
         assertEquals(plain, imageTheme(ImageKind.Raster, dark = true, inverted = false) { false })
     }
 
-    /** Inversion swaps page themes without image classification or decoding. */
+    /** Light inverts and leaves alone without classifying; dark's inversion turns on the verdict. */
     @Test
-    fun `an inverted raster goes to the other page, and neither it nor a light one is classified`() {
+    fun `a light raster goes to the dark page inverted, and is never classified`() {
         val never = { error("classified") }
-        assertEquals(plain, imageTheme(ImageKind.Raster, dark = true, inverted = true, never))
         assertEquals(plain, imageTheme(ImageKind.Raster, dark = false, inverted = false, never))
         assertEquals(recoloured, imageTheme(ImageKind.Raster, dark = false, inverted = true, never))
+    }
+
+    /** The light page would show a photo as dark shows it, so inverting puts it on the dark page. */
+    @Test
+    fun `an inverted photo under dark goes onto the dark page, and a document onto the light one`() {
+        assertEquals(recoloured, imageTheme(ImageKind.Raster, dark = true, inverted = true) { false })
+        assertEquals(plain, imageTheme(ImageKind.Raster, dark = true, inverted = true) { true })
     }
 
     @Test

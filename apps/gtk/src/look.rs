@@ -1,8 +1,9 @@
 //! Apply the same image appearance in tabs and previews.
 //!
 //! Theme recolouring puts document-like images on the page's paper and ink, leaving photos
-//! unchanged. Inversion uses the opposite theme half, as PDF pages do. Disabling recolouring
-//! leaves images unchanged and puts inverted images on the theme page.
+//! unchanged. Inversion uses the opposite theme half, as PDF pages do, or the theme's own page for
+//! a photo the opposite half leaves unchanged too. Disabling recolouring leaves images unchanged
+//! and puts inverted images on the theme page.
 //!
 //! [`Look::palette`] snapshots the theme on the main thread; workers decode, classify and
 //! recolour through GDK and `accent_core::recolour` ([`show`], [`serve`]).
@@ -60,20 +61,20 @@ impl Look {
         }
     }
 
-    /// Return recolouring paper and ink, or `None` to show the image unchanged.
+    /// Return recolouring paper and ink, or `None` to show the image unchanged, by
+    /// `accent_core::recolour::onto`.
     ///
-    /// Theme recolouring affects documents, leaving photos alone. Inversion applies
-    /// `accent_core::recolour::onto` regardless of content; Dark's opposite Light half shows
-    /// images unchanged when recolouring is enabled.
+    /// Theme recolouring affects documents, leaving photos alone. Inversion takes an image onto
+    /// the opposite half's page, which under Dark, Light's, shows a document unchanged and puts a
+    /// photo on Dark's own page instead.
     pub fn palette(&self, document: bool, inverted: bool) -> Option<Page> {
-        let own = self.theme.filter(|_| document || inverted);
-        recolour::onto(self.images, inverted, own, self.opposite)
+        recolour::onto(self.images, document, inverted, self.theme, self.opposite)
     }
 
     /// [`Self::palette`] for a diagram a note embeds, under the diagrams' switch: the canvas's
     /// rule (`DiagramTab::restyle`).
     fn diagram(&self, inverted: bool) -> Option<Page> {
-        recolour::onto(self.diagrams, inverted, self.theme, self.opposite)
+        recolour::onto(self.diagrams, true, inverted, self.theme, self.opposite)
     }
 
     /// Whether an image recoloured onto `page` has its transparent parts filled with the paper:
@@ -82,8 +83,8 @@ impl Look {
         self.theme != Some(page)
     }
 
-    /// Whether the answer turns on what the image shows: only for the theme's own recolouring,
-    /// so Light and an inverted image never have one classified.
+    /// Whether the answer turns on what the image shows: for the theme's own recolouring, and
+    /// for an image inverted under Dark, so Light never has one classified.
     fn asks(&self, inverted: bool) -> bool {
         self.palette(true, inverted) != self.palette(false, inverted)
     }
@@ -507,7 +508,6 @@ fn recolouring(
     inverted: bool,
     decoded: impl Fn() -> Option<gdk::Texture>,
 ) -> Option<Page> {
-    look.palette(true, inverted)?;
     let document = look.asks(inverted)
         && classified(path, || decoded().map(|t| measure(&t))).is_some_and(|v| v.document);
     look.palette(document, inverted)
@@ -973,7 +973,7 @@ pub(crate) mod tests {
             (light, true, true, Some((DARK, true))),
             (dark, false, false, None),
             (dark, true, false, Some((DARK, false))),
-            (dark, false, true, None),
+            (dark, false, true, Some((DARK, false))),
             (dark, true, true, None),
             (cream, true, false, Some((CREAM, false))),
             (cream, false, true, Some((NIGHT, true))),
@@ -991,9 +991,9 @@ pub(crate) mod tests {
         for (document, inverted) in [(false, false), (true, false), (false, true), (true, true)] {
             assert_eq!(Look::paper().palette(document, inverted), None);
         }
-        // Only a theme's own recolouring turns on what the image shows.
+        // A theme's own recolouring turns on what the image shows, and so does Dark's inversion.
         assert!(!light.asks(false) && dark.asks(false) && cream.asks(false));
-        assert!(!light.asks(true) && !dark.asks(true) && !cream.asks(true));
+        assert!(!light.asks(true) && dark.asks(true) && !cream.asks(true));
     }
 
     /// The shades of [`grey_tiff`]'s six pixels, row by row.

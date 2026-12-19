@@ -210,11 +210,13 @@ pub fn recolour() -> RecolourConfig {
     RECOLOUR.get()
 }
 
-/// Choose recolouring paper for `auto` and `inverted`, or `None` to preserve the file.
-/// Use accent_core::recolour::onto; image loading shares the same theme halves.
+/// Choose recolouring paper for `auto` and `inverted`, or `None` to preserve the file, for a PDF
+/// or a diagram, which is always a document. Use accent_core::recolour::onto; image loading shares
+/// the same theme halves.
 pub fn onto(auto: bool, inverted: bool) -> Option<Page> {
     let dark = is_dark();
-    accent_core::recolour::onto(auto, inverted, page_colours(dark), page_colours(!dark))
+    let (own, other) = (page_colours(dark), page_colours(!dark));
+    accent_core::recolour::onto(auto, true, inverted, own, other)
 }
 
 /// Opacity for PDF overlays: highlights, selection, adjusted strokes and page borders.
