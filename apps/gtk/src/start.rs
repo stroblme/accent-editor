@@ -461,11 +461,13 @@ pub(crate) fn other_vaults(recent: &[PathBuf], current: Option<&Path>) -> Vec<St
 /// Ask for host and path, then pass the address to `on_open_remote`.
 ///
 /// Disable the verb and show validation below fields until the address parses, avoiding
-/// closing a form the user needs to correct. `at` prefills a remote window's address;
-/// `title` and `verb` distinguish vault and shell actions, and `recent` orders host suggestions.
+/// closing a form the user needs to correct. `at` prefills a remote window's address, whose host
+/// `fixed_host` keeps for a folder on the host the window's vault is on; `title` and `verb`
+/// distinguish vault, shell and folder actions, and `recent` orders host suggestions.
 pub(crate) fn connect_dialog(
     window: &impl IsA<gtk::Widget>,
     at: Option<&ssh::Url>,
+    fixed_host: bool,
     recent: &[PathBuf],
     title: &str,
     verb: &str,
@@ -520,7 +522,13 @@ pub(crate) fn connect_dialog(
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
         .build();
-    form.append(&host_field(&host, recent));
+    match fixed_host {
+        true => {
+            host.set_sensitive(false);
+            form.append(&host);
+        }
+        false => form.append(&host_field(&host, recent)),
+    }
     form.append(&path_row);
     form.append(&why);
 

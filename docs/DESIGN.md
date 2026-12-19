@@ -420,6 +420,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **A folder outside the vault is listed for the session** (user decisions 2026-12-10) under a dimmed Outside the Vault heading below the vault's rows, in the same list so the arrow keys walk on into it.
   Each folder has its folder icon, the link glyph after its name and a × at the row's end, which takes it out again as Remove from Sidebar on its menu does.
   A shell's path to a folder, a note's link to one in the editor or the preview, a notebook's markdown cell's too (a `../` climbing out of the vault, `~/`, an absolute path or a `file:` URL) and Open Folder… in the palette and the primary menu (user decision 2026-12-19) show it there, and nothing of it is kept across a restart.
+  On a remote vault Open Folder… asks for a path on the host in Open Remote…'s form, its host kept to the vault's and its folders completed from the host.
   A note's link to a file there opens that file, as Go to Definition does.
   A folder of this vault is revealed and opened instead, one another window's vault holds is shown in that window, one inside a folder listed already is revealed in it, and one holding this vault is refused.
   Its rows are read off the disk one level per expansion where the files are, on the host for a remote vault, and each folder listed is watched one level deep, so a folder that is gone leaves the tree.
@@ -1346,7 +1347,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Labels come from the action table, so the menu and the palette cannot disagree.
 - The sections are cut to what the window can do: without a vault, no New File, New Folder, Open Folder or Close Vault, which could only toast.
   A window of shells adds Save Session… after Reload Window (a focused shell keeps `Ctrl+S`) and, once named, Close Session after it.
-  A remote vault's window has New Local Terminal beside New Remote Terminal… and no Open Folder…, whose chooser is this machine's.
+  A remote vault's window has New Local Terminal beside New Remote Terminal….
 
 ### New Window
 

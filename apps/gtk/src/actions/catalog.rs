@@ -829,11 +829,8 @@ mod tests {
         // New Terminal in a remote vault's window opens a shell on the host, so there a shell on
         // this machine is an item of its own.
         let remote = primary_actions(&WindowKey::Vault("ssh://box/srv/vault".into()));
-        // Open Folder…'s chooser is this machine's.
-        assert_eq!(
-            remote[0],
-            ["win.new-file", "win.new-folder", "win.open-file"]
-        );
+        // Open Folder… there asks for a path on the host.
+        assert_eq!(remote[0], vault[0]);
         // Find and Toggle Preview act on the document, not the window.
         assert_eq!(
             vault[2],

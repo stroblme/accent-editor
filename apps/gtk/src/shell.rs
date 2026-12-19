@@ -489,6 +489,7 @@ impl Shell {
         start::connect_dialog(
             &window,
             at.as_ref(),
+            false,
             &recent,
             "Open Remote Vault",
             "Connect",

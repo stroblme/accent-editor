@@ -1322,15 +1322,15 @@ fn primary_actions(key: &crate::shell::WindowKey) -> [Vec<&'static str>; 4] {
         shows.push("win.terminal-local");
     }
     shows.push("win.present");
-    let mut files = match vault {
-        true => vec!["win.new-file", "win.new-folder"],
-        false => Vec::new(),
+    let files = match vault {
+        true => vec![
+            "win.new-file",
+            "win.new-folder",
+            "win.open-file",
+            "win.open-folder",
+        ],
+        false => vec!["win.open-file"],
     };
-    files.push("win.open-file");
-    // This machine's folder chooser, whose pick names no folder on a host (`applies`).
-    if key.vault().is_some_and(|root| !ssh::is_remote_path(root)) {
-        files.push("win.open-folder");
-    }
     // What changes which vault this window is on: the three ways in, then this one again, then
     // the way out.
     let mut vaults = vec![

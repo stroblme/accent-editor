@@ -76,6 +76,7 @@ impl App {
         start::connect_dialog(
             &self.window,
             at.as_ref(),
+            false,
             &recent,
             "New Remote Terminal",
             "Open",

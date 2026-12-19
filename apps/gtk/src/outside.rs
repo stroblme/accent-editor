@@ -241,13 +241,34 @@ impl App {
         true
     }
 
-    /// Open Folder…: this machine's folder chooser, its pick shown as a folder link's is
+    /// Open Folder…: this machine's folder chooser, or on a remote vault the path on its host
+    /// asked for as Open Remote… does, the pick shown as a folder link's is
     /// ([`open_outside_folder`](Self::open_outside_folder)).
     pub(crate) fn choose_folder(self: &Rc<Self>) {
         // The pick a drill hands over, as the chooser does nothing under Xvfb.
         #[cfg(feature = "bench")]
         if let Some(path) = crate::bench::PICKED_FOLDER.lock().unwrap().take() {
             return self.open_outside_folder(&path);
+        }
+        if let Some(remote) = self.vault().and_then(|v| v.remote()) {
+            let weak = Rc::downgrade(self);
+            let picked = move |address: String| {
+                // The form keeps the vault's host, so its path is all the address adds.
+                let at = accent_api::ssh::parse(&address).ok();
+                let path = at.as_ref().and_then(|at| at.path.to_str());
+                if let (Some(app), Some(path)) = (weak.upgrade(), path) {
+                    app.open_outside_folder(path);
+                }
+            };
+            return crate::start::connect_dialog(
+                &self.window,
+                Some(remote.url()),
+                true,
+                &[],
+                "Open Folder",
+                "Open",
+                picked,
+            );
         }
         let dialog = gtk::FileDialog::builder().title("Open Folder").build();
         let weak = Rc::downgrade(self);
