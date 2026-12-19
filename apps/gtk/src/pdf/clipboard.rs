@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use accent_core::pdf::{Clip, InkStyle, Matrix, Typed, then, typeable};
+use accent_core::pdf::{Clip, InkStyle, Matrix, Typed, pasted, then};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
@@ -259,12 +259,7 @@ impl PdfTab {
     /// colour: see [`PdfTab::paste`]. A tab is four spaces, and what Helvetica cannot set is left
     /// out, as typing leaves it out, so text with nothing left to set types nothing.
     fn land_text(&self, text: &str, page: Option<usize>) {
-        let text: String = (text.replace("\r\n", "\n").replace('\r', "\n"))
-            .replace('\t', "    ")
-            .chars()
-            .filter(|&c| typeable(c))
-            .collect();
-        let text = text.trim_end().to_string();
+        let text = pasted(text).trim_end().to_string();
         let page = page.unwrap_or_else(|| self.current_page());
         let Some(size) = self.page_size(page).filter(|_| !text.trim().is_empty()) else {
             return;

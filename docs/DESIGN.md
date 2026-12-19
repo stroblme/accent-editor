@@ -1527,6 +1527,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A paste lands where the copy came from, a step down and right for each paste of it after the first, as draw.io's does, and a cut's first in its place, wherever the pointer is (user decision 2026-11-03): one centred on the pointer put the ring's Paste under the ring.
   The menu's Paste lands on the page it was opened on, `Ctrl+V`, the ring's and the palette's on the page being read, and none off the paper.
   Text another application copied pastes as a text of ours in the Text tool's size and colour, landing as a pasted picture lands (below), a tab as four spaces and what Helvetica cannot set left out, as typing leaves it out.
+  Pasted into a Text box being typed, it goes in by the same rule.
   A paste with another tool in hand picks Select up.
   Duplicate pastes a copy a step down and right without touching the clipboard, and the copies are held, so another Duplicate steps on from them.
   A move, a stretch, a turn, a delete, a cut, a paste and a duplicate are each one step for Undo, however many strokes they take.

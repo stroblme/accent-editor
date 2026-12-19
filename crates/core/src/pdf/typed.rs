@@ -52,6 +52,16 @@ pub fn typeable(c: char) -> bool {
     c == '\n' || winansi(c).is_some()
 }
 
+/// What a paste of `text` types: its line breaks as `\n`, a tab as four spaces, and what
+/// Helvetica cannot set left out, as typing leaves it out.
+pub fn pasted(text: &str) -> String {
+    (text.replace("\r\n", "\n").replace('\r', "\n"))
+        .replace('\t', "    ")
+        .chars()
+        .filter(|&c| typeable(c))
+        .collect()
+}
+
 impl Typed {
     /// The box the text is set in: its widest line across and its lines down, with [`PADDING`]
     /// round them.
@@ -289,6 +299,11 @@ mod tests {
                 let (x, y) = ((i % w) as f32 / 2.0, (i / w) as f32 / 2.0);
                 r.contains((x, y)) && px[0] > 200 && px[1] < 100 && px[2] < 100
             })
+    }
+
+    #[test]
+    fn a_paste_sets_a_tab_as_four_spaces() {
+        assert_eq!(pasted("a\tb\r\nc\rd → €"), "a    b\nc\nd  €");
     }
 
     /// Typed text survives the file as it was typed, Latin-1 and the euro included, in its own

@@ -38,6 +38,28 @@ fn new_box(at: (f32, f32), size: f32) -> pdf::Rect {
     pdf::Rect::from_corners((at.0, at.1 - half), (at.0, at.1 + half))
 }
 
+/// A paste into the editor types the clipboard's text as a paste onto the page does
+/// ([`pdf::pasted`]), where the editor's own paste would drop a tab and join the words either side.
+/// A Tab typed there is still the editor's.
+fn wire_paste(view: &sourceview5::View) {
+    view.connect_paste_clipboard(|view| {
+        view.stop_signal_emission_by_name("paste-clipboard");
+        let (clipboard, view) = (view.clipboard(), view.downgrade());
+        glib::spawn_future_local(async move {
+            let text = clipboard.read_text_future().await.ok().flatten();
+            let (Some(view), Some(text)) = (view.upgrade(), text) else {
+                return;
+            };
+            // Not into an editor finished meanwhile, which is kept over the page read-only.
+            let (buffer, editable) = (view.buffer(), view.is_editable());
+            buffer.begin_user_action();
+            buffer.delete_selection(true, editable);
+            buffer.insert_interactive_at_cursor(&pdf::pasted(&text), editable);
+            buffer.end_user_action();
+        });
+    });
+}
+
 impl PdfTab {
     /// The Text tool pressed `page` at `at`. An editor open finishes, and nothing more: the press
     /// was a click away from it. Else one opens over `hit`, a text of ours under the press, or at
@@ -78,6 +100,7 @@ impl PdfTab {
         };
         let size = f64::from(style.size);
         let editor = LabelEditor::open(&self.overlay, target, &text, place, size, look);
+        wire_paste(editor.view());
         // The ring's sizes and colours set the text open, so a press on them leaves it open.
         editor.spare(self.ring.widget());
         self.ring.set_typing(Some(style));

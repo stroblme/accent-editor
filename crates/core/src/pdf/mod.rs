@@ -40,7 +40,7 @@ pub use picture::{MAX_SIDE, Picture, PlacedPicture, picture_corners, picture_siz
 pub use text::{
     line_at, line_top, link_with_alias, same_quads, selection_link, selection_quads, word_at,
 };
-pub use typed::{BASELINE, LEADING, PADDING, TextStyle, Typed, TypedText, typeable};
+pub use typed::{BASELINE, LEADING, PADDING, TextStyle, Typed, TypedText, pasted, typeable};
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};

@@ -472,7 +472,8 @@ pub(super) fn bench_pdf_select(app: &Rc<App>, arg: &str) {
 
         // Text from another application pastes as a text of ours, held, in the middle of what is
         // on screen of the page, a tab as four spaces and what Helvetica cannot set left out;
-        // one Undo takes it off. Into a Text box being typed, Ctrl+V pastes into the box.
+        // one Undo takes it off. Into a Text box being typed, Ctrl+V pastes into the box, by the
+        // same rule.
         reader.clipboard().set_text("Pasted\ttext\r\nline \u{2713}");
         super::git::xtest(&format!("{}; key ctrl+v", to((300.0, 600.0)))).await;
         save().await;
