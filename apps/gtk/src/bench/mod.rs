@@ -1587,14 +1587,13 @@ fn find_search_entry(w: &gtk::Widget) -> Option<gtk::SearchEntry> {
     None
 }
 
-/// Read visible error-toast text through widgets because libadwaita has no
-/// overlay query API.
+/// The newest toast standing that says something failed ("Cannot …"), read from the toast pile
+/// alone: a label elsewhere in the window, as the Git pane's "Cannot Read the History", is no toast.
 fn bench_said(app: &Rc<App>) -> Option<String> {
-    let label = find_widget(app.window.upcast_ref(), &|w| {
-        w.downcast_ref::<gtk::Label>()
-            .is_some_and(|l| l.label().starts_with("Cannot "))
-    })?;
-    Some(label.downcast::<gtk::Label>().ok()?.label().to_string())
+    app.toasts
+        .shown()
+        .into_iter()
+        .find(|title| title.starts_with("Cannot "))
 }
 
 /// The first widget in `root`'s subtree, `root` included, that `found` accepts.

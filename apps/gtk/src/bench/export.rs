@@ -261,15 +261,12 @@ fn counts(path: &Path) -> (usize, usize, usize) {
     (pages, highlights, ink)
 }
 
-/// What the toast starting with `prefix` says, once one is up.
+/// What the toast starting with `prefix` says, once one is up in the toast pile.
 pub(super) async fn toast(app: &Rc<App>, prefix: &str) -> Option<String> {
     for _ in 0..100 {
-        let label = find_widget(app.window.upcast_ref(), &|w| {
-            w.downcast_ref::<gtk::Label>()
-                .is_some_and(|l| l.label().starts_with(prefix))
-        });
-        if let Some(label) = label.and_downcast::<gtk::Label>() {
-            return Some(label.label().to_string());
+        let shown = app.toasts.shown();
+        if let Some(title) = shown.into_iter().find(|t| t.starts_with(prefix)) {
+            return Some(title);
         }
         glib::timeout_future(Duration::from_millis(100)).await;
     }
