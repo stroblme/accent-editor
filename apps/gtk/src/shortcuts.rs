@@ -90,7 +90,7 @@ fn section(action: &str) -> Option<&'static str> {
     let name = action.split_once('.')?.1;
     let starts = |prefixes: &[&str]| prefixes.iter().any(|p| name.starts_with(p));
     Some(match name {
-        "save" | "save-as" | "open-file" | "new-file" | "new-folder" | "upload" | "add-folder"
+        "save" | "save-as" | "open-file" | "open-folder" | "new-file" | "new-folder" | "upload"
         | "print" | "open-in-browser" | "convert-note" | "close-tab" | "new-window"
         | "open-local" | "open-remote" | "open-recent" | "close-vault" | "reload-window"
         | "quit" => "Files",

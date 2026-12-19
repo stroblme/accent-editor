@@ -218,7 +218,7 @@ impl App {
                 }
             }
             "terminal" => self.open_terminal(),
-            "add-folder" => self.choose_outside_folder(),
+            "open-folder" => self.choose_folder(),
             "terminal-remote" => self.choose_remote_terminal(),
             "terminal-local" => self.open_terminal_at(Some(glib::home_dir())),
             // Nothing to do over any other tab: the editor and the PDF have their own copy.
@@ -1327,6 +1327,10 @@ fn primary_actions(key: &crate::shell::WindowKey) -> [Vec<&'static str>; 4] {
         false => Vec::new(),
     };
     files.push("win.open-file");
+    // This machine's folder chooser, whose pick names no folder on a host (`applies`).
+    if key.vault().is_some_and(|root| !ssh::is_remote_path(root)) {
+        files.push("win.open-folder");
+    }
     // What changes which vault this window is on: the three ways in, then this one again, then
     // the way out.
     let mut vaults = vec![

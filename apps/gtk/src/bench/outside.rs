@@ -4,18 +4,19 @@
 use super::git::xtest;
 use super::*;
 
-/// `ACCENT_BENCH_OUTSIDE=<dir>` shows the folder `<dir>`, outside the vault, as a shell's link
-/// would, and prints the rows under its heading once listed, each as its name below `<dir>`, its
-/// kind, `i` where search reaches it and `-dim` where it is drawn dimmed (`listed`), and the row
-/// `Down` selects from the vault's last, `notes`, through XTEST (`down`). Then it
+/// `ACCENT_BENCH_OUTSIDE=<dir>` prints the item after Open File… on the primary menu (`menu`),
+/// shows the folder `<dir>`, outside the vault, through Open Folder… with its chooser's pick
+/// handed over, and prints the rows under its heading once listed, each as its name below
+/// `<dir>`, its kind, `i` where search reaches it and `-dim` where it is drawn dimmed (`listed`),
+/// and the row `Down` selects from the vault's last, `notes`, through XTEST (`down`). Then it
 /// writes `<dir>/fresh.md` and prints whether its row came within a second (`relisted`), opens
 /// `<dir>/a.md` from its row and prints the tab's key (`opened`), searches for `zorblatoutside`
 /// and prints the Search pane's rows (`search`), follows a shell's link to `<dir>/sub`, which is
-/// revealed in the folder listed (`nested`), shows the vault's `notes` and the folder holding
-/// the vault, which reveals the one and refuses the other (`vault`), reveals `<dir>/a.md` from its
-/// tab (`reveal`), follows a note's link to `<dir>/sub` in the preview (`preview`) and the same link
-/// in a notebook's markdown cell (`cell`), and last clicks the folder's × through XTEST and prints
-/// whether the heading and the folder are gone (`removed`).
+/// revealed in the folder listed (`nested`), shows the vault's `notes` through Open Folder… and
+/// the folder holding the vault, which reveals the one and refuses the other (`vault`), reveals
+/// `<dir>/a.md` from its tab (`reveal`), follows a note's link to `<dir>/sub` in the preview
+/// (`preview`) and the same link in a notebook's markdown cell (`cell`), and last clicks the
+/// folder's × through XTEST and prints whether the heading and the folder are gone (`removed`).
 pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
     let app = app.clone();
     let dir = std::fs::canonicalize(dir).map_or(dir.to_string(), |d| d.display().to_string());
@@ -25,7 +26,17 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
             return bench_quit(&app);
         };
         until("outside", "reconciled", 60_000, || app.reconciled.get()).await;
-        app.open_outside_folder(&dir);
+        let labels = app
+            .menu
+            .menu_model()
+            .map_or_else(Vec::new, |m| fileops::labels(&m));
+        let after = labels.iter().skip_while(|l| *l != "Open File…").nth(1);
+        println!("bench outside menu after_open_file={after:?}");
+        let open_folder = |path: &str| {
+            *crate::bench::PICKED_FOLDER.lock().unwrap() = Some(path.to_string());
+            let _ = WidgetExt::activate_action(&app.window, "win.open-folder", None);
+        };
+        open_folder(&dir);
         let model = tree.model();
         let listed = || tree::find_row(model, &format!("{dir}/a.md")).is_some();
         if until("outside", "listed", 10_000, listed).await.is_none() {
@@ -120,7 +131,7 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         );
 
         let root = app.root();
-        app.open_outside_folder(&root.join("notes").display().to_string());
+        open_folder(&root.join("notes").display().to_string());
         let notes = || tree::find_row(model, "notes/n.md");
         until("outside", "vault", 5_000, notes).await;
         let holding = root

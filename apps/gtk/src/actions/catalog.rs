@@ -25,11 +25,11 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.save", "Save", &["<Primary>s"]),
     ("win.save-as", "Save As…", &["<Primary><Shift>s"]),
     ("win.open-file", "Open File…", &["<Primary>o"]),
+    ("win.open-folder", "Open Folder…", &[]),
     ("win.new-file", "New File…", &["<Primary>n"]),
     ("win.new-folder", "New Folder…", &["<Primary><Shift>n"]),
     ("win.new-drawing", "New Drawing…", &[]),
     ("win.upload", "Upload Files…", &[]),
-    ("win.add-folder", "Add Folder to Sidebar…", &[]),
     // No chords: `Ctrl+P`, the HIG's Print, is the palette (DESIGN.md, Deviations).
     ("win.print", "Print…", &[]),
     ("win.open-in-browser", "Open in Browser", &[]),
@@ -769,7 +769,12 @@ mod tests {
         // Save acts on the tab in front, so it is not here.
         assert_eq!(
             vault[0],
-            ["win.new-file", "win.new-folder", "win.open-file"]
+            [
+                "win.new-file",
+                "win.new-folder",
+                "win.open-file",
+                "win.open-folder"
+            ]
         );
         assert_eq!(
             vault[1],
@@ -824,6 +829,11 @@ mod tests {
         // New Terminal in a remote vault's window opens a shell on the host, so there a shell on
         // this machine is an item of its own.
         let remote = primary_actions(&WindowKey::Vault("ssh://box/srv/vault".into()));
+        // Open Folder…'s chooser is this machine's.
+        assert_eq!(
+            remote[0],
+            ["win.new-file", "win.new-folder", "win.open-file"]
+        );
         // Find and Toggle Preview act on the document, not the window.
         assert_eq!(
             vault[2],

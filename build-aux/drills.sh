@@ -1466,14 +1466,15 @@ drill_dangling() {
 		'bench dangling goto ["alias shortcut.md real/pre.md"]'
 }
 
-# A folder outside the vault shown as a shell's link shows one: listed under its heading, its own
-# .gitignore dimming its build folder and a dot-named file dimmed, a file written in it listed
-# within a second, one opened from its row as a tab on its own path, its text found by the Search
-# pane under a heading of its own, a link to a folder inside it revealed there rather than listed
-# twice, a folder of the vault revealed in the vault and the folder holding the vault refused, and
-# the arrow keys walking from the vault's last row over the heading into the folder, a file's tab
-# revealed in it, a note's link climbing out of the vault followed in the preview, and the
-# folder taken out again by its ×, clicked through XTEST.
+# Open Folder… on the primary menu after Open File…, and a folder outside the vault handed to it
+# listed under its heading, its own .gitignore dimming its build folder and a dot-named file
+# dimmed, a file written in it listed within a second, one opened from its row as a tab on its own
+# path, its text found by the Search pane under a heading of its own, a link to a folder inside it
+# revealed there rather than listed twice, a folder of the vault handed to Open Folder… revealed in
+# the vault and the folder holding the vault refused, and the arrow keys walking from the vault's
+# last row over the heading into the folder, a file's tab revealed in it, a note's link climbing
+# out of the vault followed in the preview, and the folder taken out again by its ×, clicked
+# through XTEST.
 drill_outside() {
 	out=$dir/out
 	mkdir -p "$out/sub" "$out/build" "$vault/notes"
@@ -1484,6 +1485,7 @@ drill_outside() {
 	echo '# N' >"$vault/notes/n.md"
 	launch 60 ACCENT_BENCH_OUTSIDE="$out" >"$dir/outside"
 	has "$dir/outside" \
+		'bench outside menu after_open_file=Some("Open Folder…")' \
 		'bench outside listed rows=["~:di", "~/build:d-dim", "~/sub:di", "~/.gitignore:fi-dim", "~/a.md:fi"]' \
 		'bench outside down from=notes to=Some("~")' \
 		'bench outside relisted fresh.md=true' \

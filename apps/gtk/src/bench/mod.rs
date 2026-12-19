@@ -147,6 +147,9 @@ pub(crate) static FAIL_GIT_READ: std::sync::atomic::AtomicBool =
 pub(crate) static FAIL_GIT_LOG: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// The folder Open Folder…'s chooser answers next, without being shown: `ACCENT_BENCH_OUTSIDE`.
+pub(crate) static PICKED_FOLDER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// How long each of the Git pane's calls holds on its worker, as one round trip to a distant
 /// host would: `ACCENT_BENCH_SLOW_GIT`.
 pub(crate) static SLOW_GIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -529,9 +532,9 @@ use user_commands::bench_commands;
 ///   never listed, a link into the vault listed beside its file with a link drawn on it and one
 ///   to nothing listed so once its file appears; `<dir>` pictures the rows light and dark there
 ///   (`dangling::bench_dangling`). Writes into the vault.
-/// - `ACCENT_BENCH_OUTSIDE=<dir>`: a folder outside the vault in the Files pane, listed, fresh,
-///   opened from, searched and removed by its × through XTEST (`outside::bench_outside`). Writes
-///   into `<dir>`.
+/// - `ACCENT_BENCH_OUTSIDE=<dir>`: a folder outside the vault in the Files pane, shown through
+///   Open Folder… (on the primary menu), listed, fresh, opened from, searched and removed by its
+///   × through XTEST (`outside::bench_outside`). Writes into `<dir>`.
 /// - `ACCENT_BENCH_GRAPH=check:<rel>`, then `restored`: the Graph tab round `rel`, a press on
 ///   its nodes opening beside it, its menu, the vault's changes, find and the keys, and the tab
 ///   back with the session (`graph::bench_graph`). Writes into the vault, a scratch one. `time`:

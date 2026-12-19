@@ -419,7 +419,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A remote vault lists the same way, the merge happening on the host.
 - **A folder outside the vault is listed for the session** (user decisions 2026-12-10) under a dimmed Outside the Vault heading below the vault's rows, in the same list so the arrow keys walk on into it.
   Each folder has its folder icon, the link glyph after its name and a × at the row's end, which takes it out again as Remove from Sidebar on its menu does.
-  A shell's path to a folder, a note's link to one in the editor or the preview, a notebook's markdown cell's too (a `../` climbing out of the vault, `~/`, an absolute path or a `file:` URL) and Add Folder to Sidebar… show it there, and nothing of it is kept across a restart.
+  A shell's path to a folder, a note's link to one in the editor or the preview, a notebook's markdown cell's too (a `../` climbing out of the vault, `~/`, an absolute path or a `file:` URL) and Open Folder… in the palette and the primary menu (user decision 2026-12-19) show it there, and nothing of it is kept across a restart.
   A note's link to a file there opens that file, as Go to Definition does.
   A folder of this vault is revealed and opened instead, one another window's vault holds is shown in that window, one inside a folder listed already is revealed in it, and one holding this vault is refused.
   Its rows are read off the disk one level per expansion where the files are, on the host for a remote vault, and each folder listed is watched one level deep, so a folder that is gone leaves the tree.
@@ -1340,13 +1340,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 ### Primary menu
 
-- Four sections, by what an item changes: the files in this vault (New File…, New Folder…, Open File…); which vault the window is on (Open Local…, Open Remote…, Open Recent…, Reload Window, then Close Vault); what the window shows (New Terminal, Presentation Mode); the application (Preferences, Keyboard Shortcuts, About accent, Quit).
+- Four sections, by what an item changes: the files in this vault (New File…, New Folder…, Open File…, Open Folder…); which vault the window is on (Open Local…, Open Remote…, Open Recent…, Reload Window, then Close Vault); what the window shows (New Terminal, Presentation Mode); the application (Preferences, Keyboard Shortcuts, About accent, Quit).
 - It holds what the window does whichever tab is in front: a command acting on the document (Save, Save As…, Find, Toggle Preview, Print… and the exports) keeps its chord, its palette entry and its place on a file's menu where it has them, and has no item here.
 - Print… and Export As left it for the file menus, which name the file they act on (user decision 2026-11-03, reversing the one of 2026-10-19).
 - Labels come from the action table, so the menu and the palette cannot disagree.
-- The sections are cut to what the window can do: without a vault, no New File, New Folder or Close Vault, which could only toast.
+- The sections are cut to what the window can do: without a vault, no New File, New Folder, Open Folder or Close Vault, which could only toast.
   A window of shells adds Save Session… after Reload Window (a focused shell keeps `Ctrl+S`) and, once named, Close Session after it.
-  A remote vault's window has New Local Terminal beside New Remote Terminal….
+  A remote vault's window has New Local Terminal beside New Remote Terminal… and no Open Folder…, whose chooser is this machine's.
 
 ### New Window
 
@@ -2546,7 +2546,7 @@ The `Ctrl` chords for application and document commands use GTK's `<Primary>` mo
 
 ### Files
 
-- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG…, Export as SVG… and Convert to Note (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Add Folder to Sidebar (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
+- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG…, Export as SVG… and Convert to Note (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Folder (unbound), Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
 - Open in New Window, Open Folder in Terminal, Cut File, Copy File, Move File to…, Paste Files, Download File… (a remote vault's), Leave Folder Out of Search and Reload Folder are the Files tree's own commands, all unbound (user decision 2026-11-03).
   Each acts on the selected row, else on the vault file in front, as Rename does, and Paste, the terminal, Leave Out of Search and Reload on the folder that is, or that the file is in.
 - Print… and the exports act on the tab the menu was opened on, else the tab in front (Preview, Notebook, PDF, Diagram); over any tab but a note, a notebook, a PDF or a diagram they do nothing, as Save As… does, and one a tab has no such file for (PNG and SVG for a note or a notebook, HTML for a PDF or a diagram, PNG and SVG for a PDF) does nothing over it.

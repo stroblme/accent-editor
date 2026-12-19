@@ -187,7 +187,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         // path on this machine.
         "win.trash" | "win.open-in-new-window" => vault && !remote,
         // This machine's folder chooser, whose pick names no folder on a host.
-        "win.add-folder" => vault && !remote,
+        "win.open-folder" => vault && !remote,
         "win.save" => text || diagram || notebook || cx.shells,
         "win.save-as" => {
             cx.file == Some(File::Vault)

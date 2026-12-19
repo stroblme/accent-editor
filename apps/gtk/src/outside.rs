@@ -1,5 +1,5 @@
 //! Folders outside the vault in the Files pane, for this session only: shown when a shell's
-//! output, a note's link or the palette names one, and listed under a heading of their own below
+//! output, a note's link or Open Folder… names one, and listed under a heading of their own below
 //! the vault's rows (`tree::outside`), never indexed.
 
 use std::path::{Path, PathBuf};
@@ -241,11 +241,15 @@ impl App {
         true
     }
 
-    /// Add Folder to Sidebar…: this machine's folder chooser, its pick listed outside the vault.
-    pub(crate) fn choose_outside_folder(self: &Rc<Self>) {
-        let dialog = gtk::FileDialog::builder()
-            .title("Add Folder to Sidebar")
-            .build();
+    /// Open Folder…: this machine's folder chooser, its pick shown as a folder link's is
+    /// ([`open_outside_folder`](Self::open_outside_folder)).
+    pub(crate) fn choose_folder(self: &Rc<Self>) {
+        // The pick a drill hands over, as the chooser does nothing under Xvfb.
+        #[cfg(feature = "bench")]
+        if let Some(path) = crate::bench::PICKED_FOLDER.lock().unwrap().take() {
+            return self.open_outside_folder(&path);
+        }
+        let dialog = gtk::FileDialog::builder().title("Open Folder").build();
         let weak = Rc::downgrade(self);
         dialog.select_folder(Some(&self.window), gio::Cancellable::NONE, move |picked| {
             let (Some(app), Ok(folder)) = (weak.upgrade(), picked) else {
