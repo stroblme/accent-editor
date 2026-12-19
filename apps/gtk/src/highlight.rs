@@ -372,6 +372,7 @@ pub fn apply(
 /// What a pass leaves to idle time: the ranges still to bring up to date, the next last, the tags
 /// it wants there, the note's and the code's, where the code's stay as they are, and the blocks of
 /// code still to highlight and colour ([`codeblocks::turn`]).
+#[derive(Default)]
 struct Rest {
     left: Vec<Range<i32>>,
     tags: Vec<(gtk::TextTag, Vec<Range<i32>>)>,
@@ -511,6 +512,19 @@ impl Job {
         let blocks = codeblocks::turn(buffer, &mut rest.blocks, moved, until);
         blocks || !rest.left.is_empty()
     }
+}
+
+/// Take a note's styling off `buffer`, whose text a rename made code: its tags, its blocks' colours
+/// and what its last pass left to idle time, which would put them back.
+pub fn clear(buffer: &sourceview5::Buffer) {
+    if let Some(job) = JOBS.with_borrow(|jobs| jobs.get(&(buffer.as_ptr() as usize)).cloned()) {
+        job.rest.replace(Rest::default());
+    }
+    let (start, end) = buffer.bounds();
+    for name in TAG_NAMES {
+        buffer.remove_tag_by_name(name, &start, &end);
+    }
+    codeblocks::clear(buffer);
 }
 
 /// Apply `tag` only where current ranges differ from `want`.

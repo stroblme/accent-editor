@@ -34,7 +34,13 @@ impl App {
                 self.reopen_renamed(&doc, &moved);
                 continue;
             }
+            let was_note = doc.tab().map(|tab| tab.flavour().is_note());
             doc.retarget(&self.root(), &moved);
+            if let Some(tab) = doc.tab()
+                && was_note != Some(tab.flavour().is_note())
+            {
+                self.rekind(tab);
+            }
             self.watch_folder_of(&moved);
             // A file still on its way is read again under its new name: the read in flight
             // finds no tab under the old one when it lands.
@@ -50,6 +56,21 @@ impl App {
         self.debugger.renamed(from, to);
         self.relinks_renamed(from, to);
         self.sync_active();
+    }
+
+    /// Give `tab`, which a rename made code from a note or a note from code in place
+    /// (`Tab::set_syntax`), what the window gives its kind as it opens: the font, the text menu and
+    /// spell checking, and no preview tab for code.
+    fn rekind(&self, tab: &Rc<Tab>) {
+        let prefs = self.prefs();
+        tab.set_font(prefs.font.as_deref(), prefs.zoom);
+        let code = !tab.flavour().is_note();
+        // A code tab's holds its server's actions at the caret; a note's, its spelling.
+        tab.view.set_extra_menu(code.then(fixes::menu).as_ref());
+        tab.set_spellcheck(prefs.spellcheck);
+        if code {
+            self.close_rendered(&tab.page);
+        }
     }
 
     /// Open `to` in the place of `doc`, which a rename made another kind of page: in its pane, at

@@ -60,7 +60,8 @@ impl Drop for InsertAt {
 }
 
 impl App {
-    /// Take image pastes and image drops into `tab`, a note of this window's vault.
+    /// Take image pastes and image drops into `tab`, a text of this window's vault, while it is a
+    /// note.
     pub(crate) fn wire_attachments(self: &Rc<Self>, tab: &Rc<Tab>) {
         // Connected after the tab's own link paste, which stands aside when there is no text.
         tab.view.connect_paste_clipboard(glib::clone!(
@@ -75,6 +76,7 @@ impl App {
                 if formats.contains_type(glib::Type::STRING)
                     || !formats.contains_type(gdk::Texture::static_type())
                     || !view.is_editable()
+                    || !tab.flavour().is_note()
                 {
                     return;
                 }
@@ -106,7 +108,11 @@ impl App {
             move |target, _, _| match target.value() {
                 // Still being read: the view's own target answers meanwhile.
                 None => gdk::DragAction::empty(),
-                Some(value) if tab.view.is_editable() && images(&value).is_some() => {
+                Some(value)
+                    if tab.flavour().is_note()
+                        && tab.view.is_editable()
+                        && images(&value).is_some() =>
+                {
                     gdk::DragAction::COPY
                 }
                 // Anything else is the view's own drop, which writes the paths in as text.
@@ -124,7 +130,8 @@ impl App {
             #[upgrade_or]
             false,
             move |_, value, x, y| {
-                let Some(files) = images(value).filter(|_| tab.view.is_editable()) else {
+                let editable = tab.flavour().is_note() && tab.view.is_editable();
+                let Some(files) = images(value).filter(|_| editable) else {
                     return false;
                 };
                 let (x, y) = tab.view.window_to_buffer_coords(

@@ -1172,8 +1172,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Close Tab, the splits, the title, the find bar and focus mode all go by it; `Ctrl+Tab` and Back and Forward reach every pane (below, and History).
 - A tab is titled with the file's whole name, `.md` included: a vault holds more than notes, and `todo` beside `todo.txt` should not be told apart by an icon.
 - **A file's tab carries the file-type icon its row has in the file lists** (user decision 2026-11-03), so a tab and its row look alike, and a rename to another extension changes it (Iconography).
-  The tab follows such a rename as the file's new kind, in place while it stays the same kind of page, a note in markdown or org, code in any language or a table, which keeps its edits and undo.
-  Any other change, a note becoming code or a text becoming a PDF, opens the file anew in the tab's place, a text tab's caret going along and its undo starting over.
+  The tab follows such a rename as the file's new kind, in place while it stays the same kind of page, a note or code in any syntax or language, or a table, which keeps its edits and undo, and a note that becomes code or code that becomes a note is styled as it would open.
+  Any other change, a text becoming a table or a PDF, opens the file anew in the tab's place, a text tab's caret going along and its undo starting over.
   A shell, a comparison, a note's preview, the graph and a file that would not open keep an icon of their own, and a terminal editor's tab is its file's (Terminal).
 - **Open as Text** shows a notebook, a diagram or an SVG as the text it is drawn from, in a text tab in its place with its edits written first (user request 2026-12-10).
   Its place is its pane and its spot in the bar, kept as a preview or pinned where it was one, and Open as Image, Open as Diagram or Open as Notebook on that text tab shows the file as its kind again in the same way.

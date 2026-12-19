@@ -335,7 +335,7 @@ pub struct Tab {
     sticky: gtk::Label,
     sticky_bar: gtk::Box,
     /// Text flavour, gating Markdown styling, completion, spelling, column cap and hanging
-    /// markers. Its kind is fixed, and only a rename changes its syntax ([`Tab::set_syntax`]).
+    /// markers. Only a rename changes it ([`Tab::set_syntax`]), a table staying a table.
     /// Shared with the paste's handler, which reads it at each paste.
     flavour: Rc<Cell<Flavour>>,
     /// Original CRLF endings, normalized in the buffer and restored on save
@@ -637,14 +637,17 @@ impl Tab {
     }
 
     /// Take `flavour`, another syntax of the same kind of page — a language, a table's
-    /// delimiter, org for markdown — in place: the buffer, its edits and its undo are kept.
+    /// delimiter, org for markdown — or a note's page becoming code's or back ([`Tab::set_kind`]),
+    /// in place: the buffer, its edits and its undo are kept.
     fn set_syntax(&self, flavour: Flavour) {
-        self.flavour.set(flavour);
+        let kind = self.flavour.replace(flavour).is_note() != flavour.is_note();
         let language = match flavour {
             Flavour::Code => guess_language(&self.path(), &self.text()),
             Flavour::Note(_) | Flavour::Csv(_) => None,
         };
-        if language.is_some() {
+        if kind {
+            self.set_kind(language.as_ref());
+        } else if language.is_some() {
             // As `open::build` has it, a makefile among them.
             indent::adopt(&self.view, &self.text(), language.as_ref());
         }
@@ -653,6 +656,24 @@ impl Tab {
         self.csv.reset();
         self.analyse();
         self.restyle();
+    }
+
+    /// Make the page the other kind, code's or a note's, as `open::build` and the gutters set
+    /// either up: code takes off a note's styling, links and spell checker, and the folds go until
+    /// the language layer reads the new kind's. The window gives it its kind's font, text menu and
+    /// spelling (`App::follow_rename`).
+    fn set_kind(&self, language: Option<&sourceview5::Language>) {
+        let flavour = self.flavour();
+        open::set_kind(&self.view, &self.buffer, flavour, &self.text(), language);
+        open::show_marks(&self.view, !flavour.is_note());
+        if !flavour.is_note() {
+            highlight::clear(&self.buffer);
+            self.links.borrow_mut().clear();
+            spelling::drop_spelling(&self.spell, &self.view);
+        }
+        self.words.set(None);
+        self.set_folds(Vec::new());
+        wrap::rewrap(&self.view);
     }
 
     pub fn text(&self) -> String {

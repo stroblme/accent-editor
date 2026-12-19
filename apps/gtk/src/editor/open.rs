@@ -20,10 +20,11 @@ pub(crate) fn build(
     buffer.set_language(language.as_ref());
     // First: a note's heading tags set an indent too, and have to outrank these.
     wrap::install(&buffer);
-    match flavour {
-        Flavour::Note(_) => highlight::install_tags(&buffer),
-        Flavour::Csv(_) => highlight::install_csv_tags(&buffer),
-        Flavour::Code => {}
+    // In code too, so a rename between a note and code restyles this buffer in place with tags
+    // ranked as they are in a note opened as one (`Tab::set_syntax`).
+    highlight::install_tags(&buffer);
+    if let Flavour::Csv(_) = flavour {
+        highlight::install_csv_tags(&buffer);
     }
     // Every flavour: a note gets diagnostics too (a dangling wikilink is one), and folds its
     // sections as a source file folds its functions.
@@ -35,8 +36,6 @@ pub(crate) fn build(
     // view sat at the top. Invisible in the editor, but the preview follows the caret, so a note
     // opened in Split view opened at its end.
     buffer.place_cursor(&buffer.start_iter());
-    // Bracket matching is noise in prose and the point in code.
-    buffer.set_highlight_matching_brackets(!flavour.is_note());
     sync_scheme(&buffer);
 
     // A subclass, so `Shift+Alt+Up`/`Down` can leave extra carets in the buffer. Everything else
@@ -45,11 +44,7 @@ pub(crate) fn build(
     // is walked as a wrapped paragraph is.
     let view: sourceview5::View = multicaret::View::new().upcast();
     view.set_buffer(Some(&buffer));
-    view.set_monospace(!flavour.is_note());
-    view.add_css_class(match flavour {
-        Flavour::Note(_) => "accent-doc",
-        _ => "accent-code",
-    });
+    set_kind(&view, &buffer, flavour, text, language.as_ref());
     view.set_widget_name(&next_view_name());
     // Everything wraps. A note wraps because a line is a paragraph, and code wraps because the
     // alternative is a document that scrolls sideways: the far end of a long line is then off the
@@ -69,20 +64,46 @@ pub(crate) fn build(
     // (`diff::Compare::follow_editor`), and two companions keep this, so both sides of a
     // comparison count a tab and a wrap level alike.
     view.set_tab_width(4);
-    if !flavour.is_note() {
-        view.set_auto_indent(true);
-        view.set_indent_on_tab(true);
-        view.set_smart_backspace(true);
-        view.set_highlight_current_line(true);
-        indent::adopt(&view, text, language.as_ref());
-    }
     // Apostrophe-like page: generous side gutters, room to breathe at the ends. `set_page`,
     // called from `set_font` below, puts the zoomed values here.
     view.set_pixels_above_lines(LINE_SPACING);
     view.set_pixels_below_lines(LINE_SPACING);
     // Once the tab width is set, which the columns are counted in.
-    wrap::follow(&view, flavour.is_note());
+    wrap::follow(&view);
     (view, buffer)
+}
+
+/// Set `view` up as a note's or as code's, as `flavour` is: bracket matching, monospace and the
+/// CSS class that goes with it, and code's indenting and current line. A rename between a note and
+/// code sets it up again (`Tab::set_syntax`).
+pub(super) fn set_kind(
+    view: &sourceview5::View,
+    buffer: &sourceview5::Buffer,
+    flavour: Flavour,
+    text: &str,
+    language: Option<&sourceview5::Language>,
+) {
+    let code = !flavour.is_note();
+    // Bracket matching is noise in prose and the point in code.
+    buffer.set_highlight_matching_brackets(code);
+    view.set_monospace(code);
+    let (class, other) = match code {
+        true => ("accent-code", "accent-doc"),
+        false => ("accent-doc", "accent-code"),
+    };
+    view.remove_css_class(other);
+    view.add_css_class(class);
+    view.set_auto_indent(code);
+    view.set_smart_backspace(code);
+    view.set_highlight_current_line(code);
+    match code {
+        true => indent::adopt(view, text, language),
+        // GtkSourceView's own, which a note keeps.
+        false => {
+            view.set_insert_spaces_instead_of_tabs(false);
+            view.set_indent_width(-1);
+        }
+    }
 }
 
 /// Give a document's view what it does with the clipboard and the pointer, a tab's and a notebook
@@ -366,9 +387,19 @@ fn gutters(
     let marks = crate::marks::Renderer::new();
     marks.set_visible(false);
     sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left).insert(&marks, 1);
-    // The diagnostic gutter and the messages at the ends of the lines. A note's own diagnostics
-    // are hints, which draw neither, so it keeps a clean margin.
-    view.set_show_line_marks(!flavour.is_note());
+    show_marks(view, !flavour.is_note());
+    let diagnostics = diagnostics::Painted::new(view, buffer);
+    // Outside the change bars, next to the text: a chevron is about the block it opens.
+    let folds = crate::fold::Renderer::new();
+    sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left).insert(&folds, 2);
+    (numbers, marks, diagnostics, folds)
+}
+
+/// Show the diagnostic gutter beside `view`'s lines and the messages at their ends, or neither, as
+/// a note does: a note's own diagnostics are hints, which draw neither, so it keeps a clean margin.
+/// A rename between a note and code shows them again or takes them away (`Tab::set_syntax`).
+pub(super) fn show_marks(view: &sourceview5::View, on: bool) {
+    view.set_show_line_marks(on);
     // GtkSourceView's own renderer for them, which the call above makes: its icons go beside the
     // line's first row, as the numbers and the chevrons do, rather than in the middle of a cell
     // that also holds the blank a comparison pads the line with.
@@ -380,11 +411,6 @@ fn gutters(
         }
         child = widget.next_sibling();
     }
-    let diagnostics = diagnostics::Painted::new(view, buffer);
-    // Outside the change bars, next to the text: a chevron is about the block it opens.
-    let folds = crate::fold::Renderer::new();
-    sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left).insert(&folds, 2);
-    (numbers, marks, diagnostics, folds)
 }
 
 /// The page around a tab's view, from [`frame`].

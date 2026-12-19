@@ -284,8 +284,8 @@ fn marker_tag(
 }
 
 /// Tag current lines and retag insertion/deletion lines. Retag all after tab or indent width changes.
-/// `markers` enables note-specific list and quote indentation.
-pub fn follow(view: &sourceview5::View, markers: bool) {
+/// A note's rows hang behind list and quote markers too ([`markers`]).
+pub fn follow(view: &sourceview5::View) {
     let buffer = view.buffer();
     let tags = tags(&buffer);
     // An unbroken line wraps by character while the view wraps at all, and not once Alt+Z has
@@ -300,7 +300,7 @@ pub fn follow(view: &sourceview5::View, markers: bool) {
     };
     by_char(view);
     view.connect_wrap_mode_notify(by_char);
-    retag(view, &tags, markers, 0, buffer.line_count() - 1);
+    retag(view, &tags, markers(view), 0, buffer.line_count() - 1);
     // After the default handlers, which leave the insertion's iter behind the inserted text and a
     // deletion's two on the join. Weak: the view holds the buffer, which holds these closures.
     let (weak, all) = (view.downgrade(), tags.clone());
@@ -309,14 +309,14 @@ pub fn follow(view: &sourceview5::View, markers: bool) {
         let end = args[1].get::<gtk::TextIter>().ok()?;
         let chars = args[2].get::<&str>().ok()?.chars().count() as i32;
         let first = view.buffer().iter_at_offset(end.offset() - chars).line();
-        retag(&view, &all, markers, first, end.line());
+        retag(&view, &all, markers(&view), first, end.line());
         None
     });
     let (weak, all) = (view.downgrade(), tags.clone());
     buffer.connect_local("delete-range", true, move |args| {
         let view = weak.upgrade()?;
         let line = args[1].get::<gtk::TextIter>().ok()?.line();
-        retag(&view, &all, markers, line, line);
+        retag(&view, &all, markers(&view), line, line);
         None
     });
     for property in ["tab-width", "indent-width"] {
@@ -324,9 +324,27 @@ pub fn follow(view: &sourceview5::View, markers: bool) {
         view.connect_notify_local(Some(property), move |view, _| {
             // The tags behind a tab hang by its stops, which are as wide as the tab width's spaces.
             measure(view);
-            retag(view, &all, markers, 0, view.buffer().line_count() - 1);
+            retag(view, &all, markers(view), 0, view.buffer().line_count() - 1);
         });
     }
+}
+
+/// Whether `view`'s rows hang behind list and quote markers: a note's, whose view carries
+/// `accent-doc` for as long as it is one, a rename to code taking it off (`Tab::set_syntax`).
+fn markers(view: &sourceview5::View) -> bool {
+    view.has_css_class("accent-doc")
+}
+
+/// Tag every line of `view` again, once a rename has made a note's view code's or back.
+pub fn rewrap(view: &sourceview5::View) {
+    let buffer = view.buffer();
+    retag(
+        view,
+        &tags(&buffer),
+        markers(view),
+        0,
+        buffer.line_count() - 1,
+    );
 }
 
 /// The wrap tags of `buffer`'s table, `wrap1` first.

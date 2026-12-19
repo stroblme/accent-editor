@@ -1544,7 +1544,8 @@ impl App {
         );
 
         // A pasted or dropped image is written into the vault, which a loose note has none of.
-        if tab.flavour().is_note() && self.vault().is_some() && !doc::is_loose_key(&tab.rel()) {
+        // Code takes none, but is wired too, since a rename can make it a note in place.
+        if self.vault().is_some() && !doc::is_loose_key(&tab.rel()) {
             self.wire_attachments(&tab);
         }
         // A code tab's right-click menu holds its server's actions at the caret, which the press
@@ -1754,12 +1755,12 @@ pub(crate) fn other_way(doc: &Doc) -> Option<&'static str> {
 }
 
 /// Whether a document open on `from` is the same kind of page on `to`, which a rename then
-/// changes in place: a note in markdown or org, code in any language, a table, or the same kind
-/// of other document. A note's page and a code page are built differently, so a rename between
-/// them opens the file anew.
+/// changes in place: a note or code in any syntax or language, a table, or the same kind of other
+/// document. A table has no language layer, which a note and code both have, so a rename to or
+/// from one opens the file anew.
 pub(crate) fn same_page(from: &str, to: &str) -> bool {
     match (text_flavour(from), text_flavour(to)) {
-        (Some(a), Some(b)) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
+        (Some(a), Some(b)) => matches!(a, Flavour::Csv(_)) == matches!(b, Flavour::Csv(_)),
         (None, None) => doc::kind_of(from) == doc::kind_of(to),
         _ => false,
     }
@@ -1786,14 +1787,16 @@ mod tests {
 
     #[test]
     fn a_rename_keeps_the_page_only_within_its_kind() {
-        // Another syntax of the same page: a language, a delimiter, org for markdown.
+        // Another syntax of the same page: a language, a delimiter, org for markdown, a note
+        // becoming code.
         assert!(same_page("a.txt", "a.py"));
         assert!(same_page("a.csv", "a.tsv"));
         assert!(same_page("a.md", "a.org"));
+        assert!(same_page("a.md", "a.txt"));
         assert!(same_page("a.png", "a.jpg"));
-        // A note's page and a code page are built differently, and a PDF is no text at all.
-        assert!(!same_page("a.md", "a.txt"));
+        // A table has no language layer, and a PDF is no text at all.
         assert!(!same_page("a.txt", "a.csv"));
+        assert!(!same_page("a.csv", "a.md"));
         assert!(!same_page("a.md", "a.pdf"));
         assert!(!same_page("a.pdf", "a.png"));
     }

@@ -102,6 +102,23 @@ pub(crate) fn set_spelling(
     adapter.set_enabled(on);
 }
 
+/// Take the spell checker off a view whose text a rename made code: its underlines, its actions
+/// and its menu, a note again making a new one ([`set_spelling`]).
+// ponytail: the press and the keys `spell_adapter` added stay on the view, holding the checker
+// weakly and doing nothing; a rename back and forth adds a pair each time.
+pub(crate) fn drop_spelling(
+    slot: &RefCell<Option<libspelling::TextBufferAdapter>>,
+    view: &sourceview5::View,
+) {
+    let Some(adapter) = slot.take() else {
+        return;
+    };
+    adapter.set_enabled(false);
+    view.insert_action_group("spelling", None::<&gio::ActionGroup>);
+    view.insert_action_group("spell", None::<&gio::ActionGroup>);
+    view.set_extra_menu(None::<&gio::MenuModel>);
+}
+
 /// libspelling's menu: the one section of the model it hands out.
 fn items_of(adapter: &libspelling::TextBufferAdapter) -> gio::MenuModel {
     let top = adapter.menu_model();
