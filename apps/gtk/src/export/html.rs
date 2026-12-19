@@ -109,8 +109,8 @@ impl App {
             format!("export {name}"),
             move |_| async move {
                 let html = page(&app, paper, Csp::File).await?;
-                written(dest, html.into_bytes()).await?;
-                Ok(Some(format!("Exported {name}")))
+                written(dest.clone(), html.into_bytes()).await?;
+                Ok(Some(dest))
             },
         );
     }
@@ -208,7 +208,7 @@ fn browser_file(rel: &str) -> PathBuf {
 /// Open `file` in the system browser through `open`, as `fileops::reveal` shows a file in Finder:
 /// GTK's launcher asks a portal over D-Bus, which macOS has none of.
 #[cfg(target_os = "macos")]
-async fn launch(_window: &adw::ApplicationWindow, file: &Path) -> Result<(), String> {
+pub(super) async fn launch(_window: &adw::ApplicationWindow, file: &Path) -> Result<(), String> {
     let mut open = std::process::Command::new("open");
     open.arg(file);
     crate::work::off_thread("open", move || open.output())
@@ -224,7 +224,7 @@ async fn launch(_window: &adw::ApplicationWindow, file: &Path) -> Result<(), Str
 /// Open `file` in the system browser through GTK's launcher: the OpenURI portal where there is one,
 /// which a Flatpak needs.
 #[cfg(not(target_os = "macos"))]
-async fn launch(window: &adw::ApplicationWindow, file: &Path) -> Result<(), String> {
+pub(super) async fn launch(window: &adw::ApplicationWindow, file: &Path) -> Result<(), String> {
     gtk::FileLauncher::new(Some(&gio::File::for_path(file)))
         .launch_future(Some(window))
         .await

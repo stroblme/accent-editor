@@ -32,7 +32,8 @@ pub(super) fn bench_export(app: &Rc<App>, arg: &str) {
 
 /// Add ink and two linked selections to a PDF, export into `$TMPDIR`, reject exporting
 /// over the source, and inspect Print's copy before cancelling its dialog. Compare
-/// pages, highlights and ink; require source bytes unchanged by export/print.
+/// pages, highlights and ink; require source bytes unchanged by export/print. Then press Open on
+/// a fresh export's toast and wait for the copy's tab.
 /// Fixture setup writes the source, so use `make vault VAULT=/tmp/<name>`.
 fn bench_export_pdf(app: &Rc<App>, rel: &str) {
     let (app, rel) = (app.clone(), rel.to_string());
@@ -98,6 +99,26 @@ fn bench_export_pdf(app: &Rc<App>, rel: &str) {
             }
             Err(why) => println!("bench print_pdf_source failed={why}"),
         }
+
+        // Open on a fresh export's toast: the copy in a tab, a loose one, being outside the vault.
+        app.toasts.dismiss_all();
+        crate::pdf::export::export_to(&app, &pdf, dest.clone());
+        let title = format!("Exported {}", crate::export::dest_name(&dest));
+        let open = toast_button(&app, &title).await;
+        let button = open.as_ref().and_then(|b| b.label());
+        if let Some(open) = open {
+            open.emit_clicked();
+        }
+        let key = app.key_for(&dest);
+        let tab = until("export_pdf", "exported tab", 15_000, || {
+            app.active_pdf()
+                .filter(|pdf| pdf.key() == key && pdf.page_count() > 0)
+        });
+        println!(
+            "bench export_pdf open button={button:?} tab={} loose={}",
+            tab.await.is_some(),
+            doc::is_loose_key(&key)
+        );
         println!("bench export_pdf done source_unchanged={}", unchanged());
         bench_quit(&app);
     });
@@ -143,7 +164,8 @@ async fn bench_print_dialog(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, file: &Path
 }
 
 /// Export a note or a notebook as HTML into `$TMPDIR` and read it back, printed as `name`: its
-/// pictures inlined, its tables and formulas, and nothing of the app or of a script left in it.
+/// pictures inlined, its tables and formulas, and nothing of the app or of a script left in it;
+/// then whether its toast's Open goes to the browser, pressed once the file is gone.
 fn bench_export_html(app: &Rc<App>, rel: &str, name: &'static str) {
     app.open_path(rel);
     let (app, rel) = (app.clone(), rel.to_string());
@@ -181,6 +203,17 @@ fn bench_export_html(app: &Rc<App>, rel: &str, name: &'static str) {
             html.matches("<script").count(),
             html.contains("script-src 'none'"),
         );
+        // Open on its toast hands the page to the browser, which a drill does not start: the
+        // file goes first, so the press can only say it is gone.
+        let open = toast_button(&app, &format!("Exported {stem}.html")).await;
+        let button = open.as_ref().and_then(|b| b.label());
+        let browser = crate::export::opens_in_browser(&html_path);
+        let _ = std::fs::remove_file(&html_path);
+        if let Some(open) = open {
+            open.emit_clicked();
+        }
+        let gone = toast(&app, "Cannot open").await;
+        println!("bench {name} open button={button:?} browser={browser} gone={gone:?}");
         bench_quit(&app);
     });
 }
@@ -241,6 +274,20 @@ pub(super) async fn toast(app: &Rc<App>, prefix: &str) -> Option<String> {
         glib::timeout_future(Duration::from_millis(100)).await;
     }
     None
+}
+
+/// The button on the toast saying `title`, once one is up: an export's Open.
+async fn toast_button(app: &Rc<App>, title: &str) -> Option<gtk::Button> {
+    toast(app, title).await?;
+    let label = find_widget(app.window.upcast_ref(), &|w| {
+        w.downcast_ref::<gtk::Label>()
+            .is_some_and(|l| l.label() == title)
+    })?;
+    // The dismiss button after it has an icon and no label.
+    label
+        .next_sibling()
+        .and_downcast::<gtk::Button>()
+        .filter(|b| b.label().is_some())
 }
 
 /// How many pages [`bench_export_stall`]'s diagram has, and how many boxes on each.

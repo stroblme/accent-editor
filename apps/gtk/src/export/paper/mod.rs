@@ -111,8 +111,8 @@ impl App {
             format!("export {name}"),
             move |job| async move {
                 let bytes = app.paper_pdf(&paper, &job).await?;
-                written(dest, bytes).await?;
-                Ok(Some(format!("Exported {name}")))
+                written(dest.clone(), bytes).await?;
+                Ok(Some(dest))
             },
         );
     }

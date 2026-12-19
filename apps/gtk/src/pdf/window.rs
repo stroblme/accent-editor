@@ -944,9 +944,19 @@ impl App {
             Err(e) => self.cannot("export", e),
             Ok(0) => self.toast("Nothing new to export"),
             Ok(n) => {
-                let name = doc::file_name(&pdf.key()).to_string();
+                let (key, weak) = (pdf.key(), Rc::downgrade(self));
+                let name = doc::file_name(&key).to_string();
                 let plural = if n == 1 { "highlight" } else { "highlights" };
-                self.toast(&format!("Exported {n} {plural} into {name}"));
+                // Open as on any export's toast, though the file is the one this tab holds.
+                self.toast_with(
+                    &format!("Exported {n} {plural} into {name}"),
+                    "Open",
+                    move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.open_path(&key);
+                        }
+                    },
+                );
                 // Ask again: the ones now in the file drop out of the painted overlay, because
                 // the page's own pixels carry them.
                 self.sync_pdf_links(pdf);

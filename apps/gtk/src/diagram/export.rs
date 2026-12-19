@@ -34,7 +34,6 @@ pub fn export_to(app: &Rc<App>, tab: &Rc<DiagramTab>, to: Export, dest: PathBuf)
     let name = crate::export::dest_name(&dest);
     let (file, page) = (tab.file(), tab.page_index());
     let (web, files) = (tab.web_allowed(), tab.files());
-    let done = format!("Exported {name}");
     app.busy_with(
         format!("Exporting {name}…"),
         format!("export {name}"),
@@ -54,9 +53,10 @@ pub fn export_to(app: &Rc<App>, tab: &Rc<DiagramTab>, to: Export, dest: PathBuf)
                 Export::Svg => render::svg(&file, page, Area::Drawing, pictures, &slices).await,
                 Export::Html => return Ok(None),
             }?;
-            let write = move || accent_core::fs::write_bytes(&dest, &bytes, None);
+            let written = dest.clone();
+            let write = move || accent_core::fs::write_bytes(&written, &bytes, None);
             match crate::work::off_thread("export", write).await {
-                Some(Ok(_)) => Ok(Some(done)),
+                Some(Ok(_)) => Ok(Some(dest)),
                 Some(Err(e)) => Err(e.to_string()),
                 None => Err("the worker stopped".to_string()),
             }

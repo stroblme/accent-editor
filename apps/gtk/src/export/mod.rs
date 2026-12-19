@@ -176,15 +176,16 @@ impl App {
     }
 
     /// Run the work `start` hands back as a [`Job`] that says `busy`, then say how it went: the
-    /// toast it asks for, or that the window cannot `what`, with its reason, and nothing once the
-    /// reader stopped it. A PDF's print and export say it so too.
+    /// file it wrote, if it hands one back, in a toast with Open on it
+    /// ([`open_exported`](Self::open_exported)), or that the window cannot `what`, with its
+    /// reason, and nothing once the reader stopped it. A PDF's print and export say it so too.
     pub(crate) fn busy_with<F>(
         self: &Rc<Self>,
         busy: String,
         what: String,
         start: impl FnOnce(Rc<Job>) -> F,
     ) where
-        F: Future<Output = Result<Option<String>, String>> + 'static,
+        F: Future<Output = Result<Option<PathBuf>, String>> + 'static,
     {
         let job = Job::start(self, busy);
         let work = start(job.clone());
@@ -193,7 +194,15 @@ impl App {
             let said = work.await;
             job.end();
             match said {
-                Ok(Some(done)) => app.toast(&done),
+                Ok(Some(dest)) => {
+                    let weak = Rc::downgrade(&app);
+                    let done = format!("Exported {}", dest_name(&dest));
+                    app.toast_with(&done, "Open", move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.open_exported(&dest);
+                        }
+                    });
+                }
                 Ok(None) => {}
                 // The reader stopped it, which is answer enough.
                 Err(why) if why == work::STOPPED => {}
@@ -201,6 +210,31 @@ impl App {
             }
         });
     }
+
+    /// An export toast's Open: the file at `dest` in a tab, as Open File… opens it, a loose tab
+    /// outside the vault, and an HTML page in the system browser, as Open in Browser opens one; a
+    /// file gone since then says so (user decision 2026-12-19).
+    fn open_exported(self: &Rc<Self>, dest: &Path) {
+        let name = dest_name(dest);
+        if !dest.is_file() {
+            return self.cannot(&format!("open {name}"), "nothing is there");
+        }
+        if !opens_in_browser(dest) {
+            return self.open_path(&self.key_for(dest));
+        }
+        let (app, dest) = (self.clone(), dest.to_path_buf());
+        glib::spawn_future_local(async move {
+            if let Err(why) = html::launch(&app.window, &dest).await {
+                app.cannot(&format!("open {name}"), why);
+            }
+        });
+    }
+}
+
+/// Whether an export's Open hands `dest` to the system browser: what accent would show only as
+/// its source, the HTML page; a PDF and a picture open in accent.
+pub(crate) fn opens_in_browser(dest: &Path) -> bool {
+    doc::kind_of(&dest_name(dest)) == Kind::Text
 }
 
 /// A print or an export being made, from its command to its toast (DESIGN.md, Status bar): its
@@ -327,4 +361,21 @@ pub(crate) fn page_setup(config: &accent_core::config::Config) -> gtk::PageSetup
 pub(crate) fn dest_name(dest: &Path) -> String {
     dest.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_exported_page_opens_in_the_browser() {
+        assert!(opens_in_browser(Path::new("/tmp/Note.html")));
+        for accent in [
+            "/tmp/Note.pdf",
+            "/tmp/flow-Page-1.png",
+            "/tmp/flow-Page-1.svg",
+        ] {
+            assert!(!opens_in_browser(Path::new(accent)), "{accent}");
+        }
+    }
 }

@@ -14,11 +14,11 @@ pub fn export_to(app: &Rc<App>, pdf: &Rc<PdfTab>, dest: PathBuf) {
     let name = dest
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let (pdf, done) = (pdf.clone(), format!("Exported {name}"));
+    let pdf = pdf.clone();
     app.busy_with(
         format!("Exporting {name}…"),
         format!("export {name}"),
-        move |_| async move { copied(&pdf, dest).await.map(|()| Some(done)) },
+        move |_| async move { copied(&pdf, dest.clone()).await.map(|()| Some(dest)) },
     );
 }
 
