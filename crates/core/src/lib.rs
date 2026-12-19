@@ -10,6 +10,7 @@ pub mod conflict;
 pub mod csv;
 pub mod diff;
 pub mod dimensions;
+pub mod epub;
 mod error;
 pub mod fs;
 pub mod fuzzy;

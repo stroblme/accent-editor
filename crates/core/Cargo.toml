@@ -8,6 +8,8 @@ license.workspace = true
 [features]
 default = []
 pdf = ["dep:pdfium-render", "dep:accent-pdf", "dep:base64"]
+# `epub::fixture`, for the gtk crate's drills: ebooks written in memory.
+fixtures = []
 
 [dependencies]
 # A diagram's labels are what the index holds of it (`index::reconcile`), read through the model.
@@ -45,8 +47,12 @@ chrono.workspace = true
 # `setsid` and `kill` for git's process group: a git stopped part way takes its hooks and its ssh
 # with it (`git::bounded`).
 libc = "0.2"
-# Already compiled in for `accent-drawio`; it inflates a `.synctex.gz` (`synctex`).
+# Already compiled in for `accent-drawio`; it inflates a `.synctex.gz` (`synctex`) and an
+# ebook's entries (`epub`).
 miniz_oxide = "0.9"
+# Already compiled in for `accent-drawio`; reads an ebook's container, package and table of
+# contents (`epub`).
+quick-xml = "0.42"
 # Already in the lock through `vt100`; a table cell's width in columns (`markdown::table`), a wide
 # character taking two.
 unicode-width = "0.2"

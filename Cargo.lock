@@ -112,6 +112,7 @@ dependencies = [
  "pdfium-render",
  "pulldown-cmark",
  "pulldown-latex",
+ "quick-xml",
  "regex",
  "rusqlite",
  "serde",
