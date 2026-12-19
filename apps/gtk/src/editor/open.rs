@@ -777,6 +777,11 @@ fn connect_view(tab: &Rc<Tab>) {
         #[upgrade_or]
         glib::Propagation::Proceed,
         move |_, _, _, _| {
+            // GTK applies the scroll that brings the caret into view at the view's next
+            // allocation or validation, and failing both in its paint, where the adjustment then
+            // moves after the scrollbar and the sticky title were laid out (ISSUES.md,
+            // GtkTextView). Allocated again, the view scrolls in the frame's layout.
+            tab.view.queue_allocate();
             // Once the press is handled, which edits and asks for the caret within it, and ahead
             // of the frame, so GTK's reveal is replaced before it is drawn.
             let (weak, edits) = (Rc::downgrade(&tab), tab.save.edits.get());

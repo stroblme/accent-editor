@@ -1222,7 +1222,11 @@ drill_outline_hover() {
 # on, the held Up clear on every frame while they are off. Page Up keeps the caret where it was on
 # screen, and an edit not typed leaves the view where it was (DESIGN.md, Editor).
 drill_sticky() {
-	launch 90 ACCENT_BENCH_STICKY=1 >"$dir/sticky"
+	# GTK applied a key's scroll in the paint, warning of the scrollbar and the title drawn without
+	# an allocation, in about half the runs.
+	launch 90 ACCENT_BENCH_STICKY=1 >"$dir/sticky" 2>"$dir/sticky.err" || { cat "$dir/sticky.err" >&2; return 1; }
+	cat "$dir/sticky.err" >&2
+	! grep -q 'without a current allocation' "$dir/sticky.err" || return 1
 	for animate in false true; do
 		for case in typed unpinned up held; do
 			grep -q "^bench sticky $case animate=$animate .*clear=true " "$dir/sticky" ||
