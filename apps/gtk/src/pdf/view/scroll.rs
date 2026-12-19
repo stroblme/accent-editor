@@ -123,6 +123,14 @@ impl PdfView {
 
     /// Keep a view presenting pages one at a time on a whole page: a pan, a scrollbar or a page
     /// key that leaves it between two lands it on the nearer one.
+    ///
+    /// GTK eases Page Up, Page Down and a click in the scrollbar's trough over 200 ms
+    /// (`gtk_adjustment_animate_to_value`). Each frame sets the value part of the way between a
+    /// start and an end fixed as the easing began, and `set_value` would end the easing at its
+    /// first frame, which still lies nearer the page it left. `configure` puts the nearer page in
+    /// and lets the easing run on, so the view lands on the page nearest its end. That is the
+    /// next page for a page step, 0.9 of the view (`scrollable::configure`), and for a plain
+    /// click the page GTK moves the slider to.
     pub(super) fn keep_to_slot(&self) {
         let slot = self.imp().layout.borrow().slot.map(f64::from);
         let (Some(slot), Some(vadj)) = (slot, self.vadjustment()) else {
@@ -130,7 +138,9 @@ impl PdfView {
         };
         let on = (vadj.value() / slot).round() * slot;
         if (vadj.value() - on).abs() > 0.5 {
-            vadj.set_value(on);
+            let (lower, upper, size) = (vadj.lower(), vadj.upper(), vadj.page_size());
+            let (step, page) = (vadj.step_increment(), vadj.page_increment());
+            vadj.configure(on, lower, upper, step, page, size);
         }
     }
 

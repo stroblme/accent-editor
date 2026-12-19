@@ -277,8 +277,8 @@ impl PdfTab {
         popover
     }
 
-    /// The keys a reader uses. Page Up, Page Down, Home and End are `GtkScrolledWindow`'s own,
-    /// but for a page presented alone; the arrows are not — it binds a scroll step to
+    /// The keys a reader uses. Page Up and Page Down are `GtkScrolledWindow`'s own, and Home and
+    /// End but for a page presented alone; the arrows are not — it binds a scroll step to
     /// `Ctrl+Up`/`Ctrl+Down` and leaves the bare arrow keys to move the focus off the page — so
     /// they are wired here.
     pub(super) fn wire_keys(self: &Rc<Self>) {
@@ -397,11 +397,8 @@ impl PdfTab {
                     gtk::gdk::Key::Right if bare => tab.page(true),
                     gtk::gdk::Key::Up if bare => tab.view.scroll_step(false),
                     gtk::gdk::Key::Down if bare => tab.view.scroll_step(true),
-                    // A page presented alone turns at once for Page Down and Page Up, and Home and
-                    // End go straight to either end: the scroller eases them through the pages
-                    // between, and the view, kept on one page, would stop that at its first frame.
-                    gtk::gdk::Key::Page_Down if alone => tab.page(true),
-                    gtk::gdk::Key::Page_Up if alone => tab.page(false),
+                    // Home and End go straight to either end of pages presented alone, where the
+                    // scroller's easing would flash each page between at the audience.
                     gtk::gdk::Key::Home if alone => tab.view.goto_page(0, None),
                     gtk::gdk::Key::End if alone => {
                         tab.view.goto_page(tab.page_count().saturating_sub(1), None)

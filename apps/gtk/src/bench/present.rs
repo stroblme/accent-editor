@@ -594,6 +594,22 @@ pub(super) fn bench_paging(app: &Rc<App>) {
                     );
                     alone(&app, name);
                 }
+                // On the third of eight pages the slider covers an eighth from a quarter down.
+                let drag = format!("drag {} {}", on_bar(&app, 0.3125), on_bar(&app, 0.69));
+                let clicks = [
+                    ("down", 0.75, SHIFT_CLICK),
+                    ("up", 0.08, SHIFT_CLICK),
+                    ("warp", 0.69, "down; up"),
+                    ("drag", 0.3125, drag.as_str()),
+                ];
+                for (name, at, steps) in clicks {
+                    if let Some(pdf) = app.active_pdf() {
+                        pdf.goto_page(middle);
+                    }
+                    glib::timeout_future(Duration::from_millis(400)).await;
+                    scrollbar(&app, name, at, steps).await;
+                    alone(&app, &format!("scrollbar_{name}"));
+                }
                 if let Some(pdf) = app.active_pdf() {
                     pdf.goto_page(middle);
                 }
@@ -603,6 +619,7 @@ pub(super) fn bench_paging(app: &Rc<App>) {
             glib::timeout_future(Duration::from_millis(500)).await;
             if kind == "wide" {
                 range(&app, "left");
+                scrollbar(&app, "reading", 0.75, SHIFT_CLICK).await;
                 present(&app, rel).await;
                 super::git::xtest("key End").await;
                 app.set_presenting(false);
@@ -701,6 +718,36 @@ fn range(app: &App, case: &str) {
         status(app)
     );
     println!("bench paging wide range_px {case} upper={upper:.1} content={content:.1}");
+}
+
+/// A click with Shift, GTK's page step towards the click. A plain click moves the slider to the
+/// click instead (`gtk-primary-button-warps-slider`, true by default).
+const SHIFT_CLICK: &str = "keydown Shift_L; down; up; keyup Shift_L";
+
+/// Where `at` the height down the PDF's vertical scrollbar lies in the window, as `x y`.
+fn on_bar(app: &App, at: f32) -> String {
+    let bar = app.active_pdf().and_then(|pdf| {
+        let scroller = pdf.views()[0]
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()?;
+        scroller.vscrollbar().compute_bounds(&app.window)
+    });
+    bar.map_or_else(String::new, |bar| {
+        let (x, y) = (bar.x() + bar.width() / 2.0, bar.y() + bar.height() * at);
+        format!("{x:.0} {y:.0}")
+    })
+}
+
+/// `bench paging wide scrollbar <case> <before>><after> status=<count>`: XTEST `steps` on the PDF's
+/// scrollbar, after resting the pointer `at` its height down to show GTK's overlay scrollbar.
+async fn scrollbar(app: &App, case: &str, at: f32, steps: &str) {
+    let before = presented_page(app);
+    super::git::xtest(&format!("move {}; sleep 0.5; {steps}", on_bar(app, at))).await;
+    println!(
+        "bench paging wide scrollbar {case} {before}>{} status={:?}",
+        presented_page(app),
+        status(app)
+    );
 }
 
 /// `bench paging wide alone <case> page=<n> centred=<bool> beside=<pages>`: the page shown,

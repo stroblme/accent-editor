@@ -2769,6 +2769,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Fit Height fills the viewport's height with one page, edge to edge, landing on the top of the page being read: any margin would only show the next page.
   Presented at Fit Height, each page is shown alone, centred in the view across and down with nothing of the pages before and after it, as Evince and Okular present a page (user decision 2026-11-22), while reading ends at the last page's bottom.
   Every turn goes a whole page, a wheel's notch or 40 px of a swipe, Up, Down, Page Up and Page Down among them, and a pan or a scrollbar lands on the nearer page, so no two pages ever share the view.
+  A click in the scrollbar's trough turns a page towards the click with Shift or the middle button and goes to the page under it without, as GTK's scrollbar moves any document, the view landing where GTK's easing of the click ends.
   Zoomed while presented, the pages read on in one column as they do outside presentation, until Fit Height comes back.
   A turn goes on from the page at the top while the whole of it is on screen, since the middle of the viewport may already lie on the next one, and a presented PDF's count names that page too (Status bar).
   A pane too narrow for that fits the width, so the whole page stays on screen.

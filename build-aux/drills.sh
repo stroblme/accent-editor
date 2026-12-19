@@ -1341,7 +1341,9 @@ drill_laser() {
 # turn has to go on from at the top and the status bar names while presenting, reading naming the
 # page under the middle. That deck read at Fit Height ends at its last page's bottom, and
 # presenting it shows each page alone and centred, the wheel, Up, Down, Page Up and Page Down
-# turning it too, while the page at the top stays there on the way in and out, and Go to Page
+# turning it too, as does a click in the scrollbar's trough, a page towards it with Shift and to the
+# page under it without, the same click scrolling the deck read, and a drag of the slider, while the
+# page at the top stays there on the way in and out, and Go to Page
 # closed by Return or Escape, the laser up or not, leaves the keyboard on the page, as Escape in the
 # sidebar's search does, presentation staying on (DESIGN.md, Find bar, Status bar, Views and Zoom).
 drill_paging() {
@@ -1384,7 +1386,16 @@ drill_paging() {
 		'bench paging wide alone Page_Down page=4 centred=true beside=0' \
 		'bench paging wide Page_Up 3>2 status="Page 2 of 8"' \
 		'bench paging wide alone Page_Up page=2 centred=true beside=0' \
-		'bench paging wide range left top=3 room=false status="Page 4 of 8"'
+		'bench paging wide scrollbar down 3>4 status="Page 4 of 8"' \
+		'bench paging wide alone scrollbar_down page=4 centred=true beside=0' \
+		'bench paging wide scrollbar up 3>2 status="Page 2 of 8"' \
+		'bench paging wide alone scrollbar_up page=2 centred=true beside=0' \
+		'bench paging wide scrollbar warp 3>6 status="Page 6 of 8"' \
+		'bench paging wide alone scrollbar_warp page=6 centred=true beside=0' \
+		'bench paging wide scrollbar drag 3>6 status="Page 6 of 8"' \
+		'bench paging wide alone scrollbar_drag page=6 centred=true beside=0' \
+		'bench paging wide range left top=3 room=false status="Page 4 of 8"' \
+		'bench paging wide scrollbar reading 3>5 status="Page 6 of 8"'
 }
 
 drill_sort() {
