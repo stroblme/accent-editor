@@ -282,8 +282,9 @@ impl Page {
 
     /// The absolute parent-vertex origin, or the page origin for cells under a layer.
     /// Edges do not offset their children this way. A port, a vertex with relative geometry, does
-    /// from where it sits on its own vertex, as the scene draws it, except one on an edge, whose
-    /// route the page does not hold.
+    /// from where it sits on its own vertex, as the scene draws it, and one on an edge from where
+    /// the edge's route puts it, which the page does not hold, so that takes a measure of the
+    /// whole page ([`crate::edit::Placed`]).
     pub fn origin_of(&self, id: &str) -> Point {
         let mut at = Point::default();
         let mut i = self.index_of(id);
@@ -299,7 +300,7 @@ impl Page {
             before.or_else(|| self.index_of(parent))
         };
         // A port met on the way up, whose share of the vertex it sits on is added at that vertex.
-        let mut port: Option<&Geometry> = None;
+        let mut port: Option<(&Geometry, &str)> = None;
         while let Some(j) = i.and_then(parent_of) {
             match left.checked_sub(1) {
                 Some(rest) => left = rest,
@@ -307,14 +308,25 @@ impl Page {
             }
             let parent = &self.cells[j];
             let g = parent.geometry.as_ref().filter(|_| parent.vertex);
-            if let (Some(share), Some(_)) = (port.take(), g) {
-                let size = crate::edit::port_size(self, parent);
-                let on = crate::route::port_at(share, Rect::default(), size);
-                at.x += on.x;
-                at.y += on.y;
+            match (port.take(), g) {
+                (Some((share, _)), Some(_)) => {
+                    let size = crate::edit::port_size(self, parent);
+                    let on = crate::route::port_at(share, Rect::default(), size);
+                    at.x += on.x;
+                    at.y += on.y;
+                }
+                // ponytail: the whole page placed for one cell, only for one inside a vertex on an
+                // edge, so 2,000 such cells measured one by one take 5 s in release (2026-12-19);
+                // hand the callers that loop a `Placed` if that ever matters.
+                (Some((_, id)), None) if parent.edge => {
+                    if let Some(corner) = crate::edit::Placed::of(self).label(id) {
+                        return Point::new(at.x + corner.x, at.y + corner.y);
+                    }
+                }
+                _ => {}
             }
             match g {
-                Some(g) if g.relative => port = Some(g),
+                Some(g) if g.relative => port = Some((g, &parent.id)),
                 Some(g) => {
                     at.x += g.x;
                     at.y += g.y;

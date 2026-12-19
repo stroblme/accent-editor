@@ -959,6 +959,52 @@ fn a_cell_inside_a_port_is_placed_from_the_port_where_it_is_drawn() {
     assert_eq!(s.route("f").unwrap().first(), Some(&Point::new(62.0, 46.0)));
 }
 
+/// A cell inside a vertex placed on an arrow, a label holding cells, is placed from the label's
+/// place on the arrow's route where it is drawn: the page's measure, the edit's and an arrow
+/// ending on it meet it there, not where the arrow's parent would put it.
+#[test]
+fn a_cell_inside_a_label_on_an_arrow_is_placed_from_the_route() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="a" parent="1" vertex="1" style=""><mxGeometry x="0" y="0" width="40" height="40" as="geometry"/></mxCell>
+        <mxCell id="b" parent="1" vertex="1" style=""><mxGeometry x="200" y="0" width="40" height="40" as="geometry"/></mxCell>
+        <mxCell id="e" parent="1" edge="1" source="a" target="b" style=""><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="l" parent="e" vertex="1" style=""><mxGeometry width="20" height="20" relative="1" as="geometry"/></mxCell>
+        <mxCell id="q" parent="l" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>
+        <mxCell id="c" parent="1" vertex="1" style=""><mxGeometry x="114" y="200" width="20" height="20" as="geometry"/></mxCell>
+        <mxCell id="f" parent="1" edge="1" source="q" target="c" style=""><mxGeometry relative="1" as="geometry"/></mxCell>
+        </root></mxGraphModel>"#;
+    let p = File::from_bytes(xml.as_bytes()).unwrap().pages.remove(0);
+    let s = scene(&p);
+    let placed = crate::edit::Placed::of(&p);
+    // e runs from a's right side to b's left, 40,20 to 200,20 give or take a rounding, its head
+    // left out, so l sits at its middle, 120,20, and q 2,3 in from that.
+    let q = placed.bounds("q").unwrap();
+    let near = |a: Point, b: Point| a.distance(b) < 1e-9;
+    assert!(near(Point::new(q.x, q.y), Point::new(122.0, 23.0)), "{q:?}");
+    assert_eq!(s.bounds_of("q"), Some(q.grow(0.5)));
+    assert_eq!(p.absolute_rect("q"), Some(q));
+    // f leaves q's bottom straight down to c.
+    let first = s.route("f").unwrap()[0];
+    assert!(near(first, Point::new(124.0, 27.0)), "{first:?}");
+    // The label itself is still no end.
+    assert_eq!(placed.end("l"), None);
+}
+
+/// An arrow ending on a cell inside its own label has no route to place that label on: neither
+/// is drawn, nor placed, and measuring the cell still ends.
+#[test]
+fn an_arrow_ending_inside_its_own_label_places_neither() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="e" parent="1" edge="1" source="q" style=""><mxGeometry relative="1" as="geometry"><mxPoint x="200" y="20" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="l" parent="e" vertex="1" style=""><mxGeometry width="20" height="20" relative="1" as="geometry"/></mxCell>
+        <mxCell id="q" parent="l" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>
+        </root></mxGraphModel>"#;
+    let p = File::from_bytes(xml.as_bytes()).unwrap().pages.remove(0);
+    assert_eq!(scene(&p).bounds_of("q"), None);
+    assert_eq!(crate::edit::Placed::of(&p).bounds("q"), None);
+    assert_eq!(p.origin_of("q"), Point::default());
+}
+
 /// A chain of ports, each on a group with `transparentBounds=1` held by the port before, is
 /// placed in one walk up: a port's share measured through its group's place walked up again from
 /// that group, which doubled with each pair.

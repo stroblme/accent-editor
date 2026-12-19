@@ -16,7 +16,7 @@ use crate::label::{self, Run};
 use crate::marker;
 use crate::model::{Cell, CellId, Geometry, Page};
 use crate::placeholders::{self, Context};
-use crate::route::{self, EdgeInput, Terminal};
+use crate::route::{self, Terminal};
 use crate::shapes::{self, Fill, Piece, Placement, Stencil};
 use crate::style::{Color, Resolved};
 
@@ -961,27 +961,7 @@ impl<'a> Builder<'a> {
     fn edge(&mut self, cell: &'a Cell, origin: Point, locked: bool) {
         let style = cell.style.resolve(true);
         let g = cell.geometry.clone().unwrap_or_default();
-        let at = |p: Point| Point::new(origin.x + p.x, origin.y + p.y);
-        let waypoints: Vec<Point> = g
-            .points
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|&p| at(p))
-            .collect();
-        let input = EdgeInput {
-            style: &style,
-            source: self.terminal(cell.source.as_deref()),
-            target: self.terminal(cell.target.as_deref()),
-            source_port: self.terminal(style.get("sourcePort")),
-            target_port: self.terminal(style.get("targetPort")),
-            source_point: g.source_point.map(at),
-            target_point: g.target_point.map(at),
-            waypoints: &waypoints,
-            is_loop: cell.source.is_some() && cell.source == cell.target,
-            grid_size: self.page.grid_size(),
-        };
-        let mut points = route::route(&input);
+        let mut points = route::of_edge(self.page, cell, &style, origin, |id| self.terminal(id));
         if points.len() < 2 {
             return;
         }

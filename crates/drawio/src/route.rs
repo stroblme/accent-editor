@@ -146,6 +146,33 @@ pub struct EdgeInput<'a> {
     pub grid_size: f64,
 }
 
+/// [`route`] of edge `cell` styled `style`, its waypoints and loose ends placed from `origin` and
+/// the vertices it names met where `terminal` has them, as the scene draws it.
+pub(crate) fn of_edge(
+    page: &Page,
+    cell: &Cell,
+    style: &Resolved,
+    origin: Point,
+    terminal: impl Fn(Option<&str>) -> Option<Terminal>,
+) -> Vec<Point> {
+    let g = cell.geometry.as_ref();
+    let at = |p: Point| Point::new(origin.x + p.x, origin.y + p.y);
+    let points = g.and_then(|g| g.points.as_deref()).unwrap_or_default();
+    let waypoints: Vec<Point> = points.iter().map(|&p| at(p)).collect();
+    route(&EdgeInput {
+        style,
+        source: terminal(cell.source.as_deref()),
+        target: terminal(cell.target.as_deref()),
+        source_port: terminal(style.get("sourcePort")),
+        target_port: terminal(style.get("targetPort")),
+        source_point: g.and_then(|g| g.source_point).map(at),
+        target_point: g.and_then(|g| g.target_point).map(at),
+        waypoints: &waypoints,
+        is_loop: cell.source.is_some() && cell.source == cell.target,
+        grid_size: page.grid_size(),
+    })
+}
+
 /// The points the edge is drawn through, first end to last. Empty when an end has neither a
 /// terminal nor a point of its own, an edge draw.io does not draw either.
 // mxGraphView.updateEdgeState, mxGraphView.js 1141-1178

@@ -108,13 +108,15 @@ pub struct Placed {
     bounds: HashMap<CellId, Rect>,
     /// Where each vertex is met as an edge end, as [`crate::route`] meets it.
     ends: HashMap<CellId, Rect>,
+    /// The corner of each vertex placed on an edge that holds cells, which they are placed from.
+    labels: HashMap<CellId, Point>,
 }
 
 impl Placed {
     pub fn of(p: &Page) -> Placed {
         let index = Index::of(p);
         let page = index.on(p);
-        let (mut bounds, mut ends) = (HashMap::new(), HashMap::new());
+        let (mut bounds, mut ends, mut labels) = (HashMap::new(), HashMap::new(), HashMap::new());
         // The groups with `transparentBounds=1` measured so far, in their own frames.
         let mut boxes: HashMap<CellId, Option<Rect>> = HashMap::new();
         // Each cell with the origin its parents give it (`Page::origin_of`), and its parent's
@@ -123,47 +125,91 @@ impl Placed {
         let roots = p.cells.iter().filter(|c| c.parent.is_none());
         let mut next: Vec<Next> = roots.map(|c| (c, Point::default(), None)).collect();
         let mut seen = HashSet::new();
-        while let Some((cell, origin, parent)) = next.pop() {
-            if !seen.insert(cell.id.as_str()) {
+        // A vertex placed on an edge that holds cells, a label holding them, places them from
+        // where the edge's route puts it, as the scene draws them: its edge, with its origin, is
+        // routed once everything else is placed, from the ends met by then.
+        // ponytail: an end inside another such label may be met after the edge is routed, which
+        // then leaves it loose; route the edges in the order their ends are placed if that matters.
+        let mut routed: Vec<(&Cell, Point)> = Vec::new();
+        let on_route = |edge: &Cell, c: &Cell| {
+            let relative = c.geometry.as_ref().is_some_and(|g| g.relative);
+            edge.edge && c.vertex && relative && page.children(&c.id).next().is_some()
+        };
+        loop {
+            while let Some((cell, origin, parent)) = next.pop() {
+                if !seen.insert(cell.id.as_str()) {
+                    continue;
+                }
+                let g = cell.geometry.as_ref();
+                let corner = g
+                    .filter(|g| cell.vertex && !g.relative)
+                    .map(|g| Rect::new(origin.x + g.x, origin.y + g.y, g.width, g.height));
+                let transparent = is_transparent(cell);
+                if transparent && corner.is_some() && !boxes.contains_key(&cell.id) {
+                    boxes.extend(transparent_all(&page, cell));
+                }
+                let held = boxes
+                    .get(&cell.id)
+                    .copied()
+                    .flatten()
+                    .filter(|_| transparent);
+                let placed = match transparent {
+                    true => corner.zip(held).map(|(c, b)| b.translate(c.x, c.y)),
+                    false => corner,
+                };
+                let port = g.filter(|g| cell.vertex && g.relative).zip(parent);
+                let port = port.map(|(g, (corner, size))| crate::route::port_at(g, corner, size));
+                // Where what it holds is placed from: its corner, or a port's place on its parent.
+                let at = corner.or(port);
+                // As `Terminal::of` meets it.
+                if let Some(end) = placed.or(at) {
+                    ends.insert(cell.id.clone(), end);
+                }
+                if let Some(r) = placed {
+                    bounds.insert(cell.id.clone(), r);
+                }
+                let size = |c: Rect| match transparent {
+                    true => held.map_or((0.0, 0.0), |b| (b.w, b.h)),
+                    false => (c.w, c.h),
+                };
+                let inner = at.map_or(origin, |c| Point::new(c.x, c.y));
+                let as_parent = at.map(|c| (c, size(c)));
+                if page.children(&cell.id).any(|c| on_route(cell, c)) {
+                    routed.push((cell, origin));
+                }
+                let rest = page.children(&cell.id).filter(|c| !on_route(cell, c));
+                next.extend(rest.map(|c| (c, inner, as_parent)));
+            }
+            let Some((edge, origin)) = routed.pop() else {
+                break;
+            };
+            let terminal = |id: Option<&str>| {
+                let cell = page.cell(id?)?;
+                Some(crate::route::Terminal::at(p, cell, *ends.get(&cell.id)?))
+            };
+            let style = edge.style.resolve(true);
+            let route = crate::route::of_edge(p, edge, &style, origin, terminal);
+            if route.len() < 2 {
                 continue;
             }
-            let g = cell.geometry.as_ref();
-            let corner = g
-                .filter(|g| cell.vertex && !g.relative)
-                .map(|g| Rect::new(origin.x + g.x, origin.y + g.y, g.width, g.height));
-            let transparent = is_transparent(cell);
-            if transparent && corner.is_some() && !boxes.contains_key(&cell.id) {
-                boxes.extend(transparent_all(&page, cell));
+            for label in page.children(&edge.id).filter(|c| on_route(edge, c)) {
+                let Some(g) = label.geometry.as_ref() else {
+                    continue;
+                };
+                let at = crate::scene::edge_label_at(&route, g);
+                let r = Rect::new(at.x, at.y, g.width, g.height);
+                labels.insert(label.id.clone(), at);
+                next.extend(
+                    page.children(&label.id)
+                        .map(|c| (c, at, Some((r, (r.w, r.h))))),
+                );
             }
-            let held = boxes
-                .get(&cell.id)
-                .copied()
-                .flatten()
-                .filter(|_| transparent);
-            let placed = match transparent {
-                true => corner.zip(held).map(|(c, b)| b.translate(c.x, c.y)),
-                false => corner,
-            };
-            let port = g.filter(|g| cell.vertex && g.relative).zip(parent);
-            let port = port.map(|(g, (corner, size))| crate::route::port_at(g, corner, size));
-            // Where what it holds is placed from: its corner, or a port's place on its parent.
-            let at = corner.or(port);
-            // As `Terminal::of` meets it.
-            if let Some(end) = placed.or(at) {
-                ends.insert(cell.id.clone(), end);
-            }
-            if let Some(r) = placed {
-                bounds.insert(cell.id.clone(), r);
-            }
-            let size = |c: Rect| match transparent {
-                true => held.map_or((0.0, 0.0), |b| (b.w, b.h)),
-                false => (c.w, c.h),
-            };
-            let inner = at.map_or(origin, |c| Point::new(c.x, c.y));
-            let as_parent = at.map(|c| (c, size(c)));
-            next.extend(page.children(&cell.id).map(|c| (c, inner, as_parent)));
         }
-        Placed { bounds, ends }
+        Placed {
+            bounds,
+            ends,
+            labels,
+        }
     }
 
     /// [`bounds`] of vertex `id`.
@@ -174,6 +220,11 @@ impl Placed {
     /// Where vertex `id` is met as an edge end.
     pub(crate) fn end(&self, id: &str) -> Option<Rect> {
         self.ends.get(id).copied()
+    }
+
+    /// The corner of vertex `id`, placed on an edge and holding cells, which they are placed from.
+    pub(crate) fn label(&self, id: &str) -> Option<Point> {
+        self.labels.get(id).copied()
     }
 }
 
