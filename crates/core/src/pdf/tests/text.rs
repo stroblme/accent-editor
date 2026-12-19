@@ -228,7 +228,39 @@ fn whole_words_are_the_editors_and_marks_are_a_line_high() {
     let tight = doc.search(0, ".", Options::default()).unwrap()[0][0];
     let marks = doc.search_marks(0, ".", Options::default()).unwrap();
     assert!(tight.height() < dot.height() / 3.0, "{tight:?} {dot:?}");
-    assert_eq!(marks, [dot]);
+    assert_eq!(marks, [vec![dot]]);
+}
+
+/// A match that runs onto the next line is marked by a box on each line, round its glyphs there,
+/// and a line set in two text objects is still one box.
+#[test]
+fn a_match_over_two_lines_is_marked_a_box_a_line() {
+    let content = "BT /F1 14 Tf 60 700 Td (alpha done) Tj 0 -20 Td (second ) Tj (line) Tj ET";
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+         /Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>"
+            .to_string(),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+    ];
+    let Some((_d, doc)) = open_pdf(&accent_pdf::fixtures::document_of(&objects)) else {
+        return;
+    };
+    let glyphs = doc.page_text(0).unwrap();
+    let text: String = glyphs.iter().map(|g| g.ch).collect();
+    let boxed = |words: &str| {
+        let at = text[..text.find(words).unwrap()].chars().count();
+        (glyphs[at..at + words.chars().count()].iter())
+            .filter(|g| !g.ch.is_whitespace())
+            .map(|g| g.rect)
+            .reduce(Rect::union)
+            .unwrap()
+    };
+    let marks = |query| doc.search_marks(0, query, Options::default()).unwrap();
+    assert_eq!(marks("done second"), [vec![boxed("done"), boxed("second")]]);
+    assert_eq!(marks("second line"), [vec![boxed("second line")]]);
 }
 
 #[test]

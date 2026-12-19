@@ -222,7 +222,8 @@ pub struct PdfTab {
     /// What was searched for last, under which of the find bar's toggles, so a page edit can run
     /// it again: the matches are filed by page like everything else.
     pub(super) searched: RefCell<(String, Options)>,
-    pub(super) matches: RefCell<Vec<(usize, pdf::Rect)>>,
+    /// Each match found, in page order: its page and its marks, one a line it runs over.
+    pub(super) matches: RefCell<Vec<(usize, Vec<pdf::Rect>)>>,
     pub(super) current: Cell<Option<usize>>,
     /// Whether the search has pages still to look at, so a readout with no hit yet says it is
     /// searching rather than that there is none.
@@ -1109,7 +1110,7 @@ impl PdfTab {
 
     /// Every match of the last search found so far, in page order. Only drills ask.
     #[cfg(feature = "bench")]
-    pub fn matches_found(&self) -> Vec<(usize, pdf::Rect)> {
+    pub fn matches_found(&self) -> Vec<(usize, Vec<pdf::Rect>)> {
         self.matches.borrow().clone()
     }
 
@@ -1188,13 +1189,19 @@ impl PdfTab {
         self.on_matches.emit(self);
     }
 
-    /// Make match `at` the current one and scroll it into view.
+    /// Make match `at` the current one and scroll it into view, every line it runs over.
     pub(super) fn show_match(&self, at: usize) {
         self.current.set(Some(at));
-        let (page, rect) = self.matches.borrow()[at];
+        let (page, rect) = {
+            let matches = self.matches.borrow();
+            let (page, marks) = &matches[at];
+            (*page, marks.iter().copied().reduce(pdf::Rect::union))
+        };
         self.view
             .set_current_mark(Some((page, self.index_on_page(at))));
-        self.view.reveal(page, rect);
+        if let Some(rect) = rect {
+            self.view.reveal(page, rect);
+        }
     }
 
     /// "3 of 12", or what to say when there is nothing, which for no query is nothing at all.

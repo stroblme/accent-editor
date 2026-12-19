@@ -226,8 +226,9 @@ async fn drill(app: &Rc<App>) -> Vec<String> {
 }
 
 /// The find bar over the page: its readout while the page is still to be searched, Match Whole
-/// Word by the editor's `\b`, a match marked a line of the font high, as its glyph's box, and F3
-/// and Shift+F3 stepping on with the bar put away.
+/// Word by the editor's `\b`, a match marked a line of the font high, as its glyph's box, one
+/// running onto the next line counted once and marked on both, and F3 and Shift+F3 stepping on
+/// with the bar put away.
 async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
     use accent_core::search::Options;
     let bar = app.pane().find.clone();
@@ -249,12 +250,19 @@ async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
     let tight = (doc.as_ref().ok()).and_then(|d| d.search(0, "done", Options::default()).ok());
     let tight = tight.and_then(|hits| Some(hits.first()?.first()?.height()));
     let glyph = (doc.ok()).and_then(|d| d.page_text(0).ok()?.into_iter().find(|g| g.ch == 'd'));
-    let mark = pdf.matches_found().first().map(|(_, r)| r.height());
+    let mark = pdf.matches_found().first().map(|(_, r)| r[0].height());
     let line_high = mark
         .zip(glyph)
         .is_some_and(|(m, g)| (m - g.rect.height()).abs() < 0.01)
         && mark.zip(tight).is_some_and(|(m, t)| m > t + 1.0);
     println!("bench words mark line_high={line_high} mark={mark:?} tight={tight:?}");
+    // The search box waits a moment before it searches, so the readout is still `done`'s.
+    let done = pdf.matches_found();
+    bar.query_box().set_text("done second");
+    let found = || readout() == "1 of 1" && pdf.matches_found() != done;
+    let _ = until("words", "two lines", 5000, found).await;
+    let lines = pdf.matches_found().first().map(|(_, marks)| marks.len());
+    println!("bench words two_lines {:?} lines={lines:?}", readout());
     // Put away on the second of the page's matches, F3 and Shift+F3 step on from it.
     bar.query_box().set_text("e");
     let _ = until("words", "e", 5000, || readout() == "1 of 8").await;
@@ -308,7 +316,7 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
         let _ = until("words", "matches", 5000, || pdf.matches_found().len() > 1).await;
         glib::timeout_future(Duration::from_millis(800)).await;
         let middle = |at: usize| {
-            let (page, r) = *pdf.matches_found().get(at)?;
+            let (page, r) = pdf.matches_found().get(at).map(|(page, r)| (*page, r[0]))?;
             let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
             let r = reader.widget_rect(page, &Rect::from_corners((x, y), (x, y)))?;
             let p = graphene::Point::new(r.x() as f32, r.y() as f32);

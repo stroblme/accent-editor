@@ -158,7 +158,10 @@ fn what_is_read_off_a_turned_page_is_where_pdfium_draws_it() {
         assert!(near(found[0][0], ink, 1.0), "{case}: {found:?}");
         // The find bar's mark is round the glyphs as the selection's quad is.
         let marks = doc.search_marks(0, "Hello", Default::default()).unwrap();
-        assert!(near(marks[0], union, 0.01), "{case}: {marks:?}");
+        assert!(
+            marks[0].len() == 1 && near(marks[0][0], union, 0.01),
+            "{case}: {marks:?}"
+        );
 
         let marked = drawn(&doc, blue).unwrap();
         let highlights = doc.highlights_on(0).unwrap();

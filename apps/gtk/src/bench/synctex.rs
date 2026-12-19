@@ -126,7 +126,7 @@ async fn from_words(app: &Rc<App>, rel: &str, words: &str) {
             return println!("bench synctex no_pdf");
         };
         pdf.find(word, Default::default(), false);
-        let found = || pdf.matches_found().first().copied();
+        let found = || pdf.matches_found().first().map(|(page, r)| (*page, r[0]));
         let Some((page, at)) = until("synctex", "found", WAIT, found).await else {
             println!("bench synctex word {word} not_found");
             continue;

@@ -422,21 +422,22 @@ impl PdfView {
         self.imp().page.get()
     }
 
-    /// Rectangles to paint over the page, in page points, per page: the search matches.
-    pub fn set_marks(&self, marks: HashMap<usize, Vec<accent_core::pdf::Rect>>) {
+    /// Rectangles to paint over the page, in page points, per page: the search matches, each
+    /// its rectangles, one a line it runs over.
+    pub fn set_marks(&self, marks: HashMap<usize, Vec<Vec<accent_core::pdf::Rect>>>) {
         *self.imp().marks.borrow_mut() = marks;
         self.queue_draw();
     }
 
     /// One page's matches, as a query finds them. The map is added to rather than rebuilt: a
     /// search reports page by page, and rebuilding it for each was the whole map per reply.
-    pub fn add_marks(&self, page: usize, rects: Vec<accent_core::pdf::Rect>) {
+    pub fn add_marks(&self, page: usize, matches: Vec<Vec<accent_core::pdf::Rect>>) {
         self.imp()
             .marks
             .borrow_mut()
             .entry(page)
             .or_default()
-            .extend(rects);
+            .extend(matches);
         self.queue_draw();
     }
 
@@ -937,7 +938,8 @@ impl PdfView {
         self.queue_draw();
     }
 
-    /// The one match to draw more strongly than the rest.
+    /// The one match to draw more strongly than the rest, every line of it: its page and where
+    /// it is among that page's marks.
     pub fn set_current_mark(&self, at: Option<(usize, usize)>) {
         self.imp().current_mark.set(at);
         self.queue_draw();
@@ -1136,7 +1138,7 @@ mod imp {
         pub presenting: Cell<bool>,
         pub theme: Cell<Theme>,
         pub thumbnails: Cell<bool>,
-        pub marks: RefCell<HashMap<usize, Vec<accent_core::pdf::Rect>>>,
+        pub marks: RefCell<HashMap<usize, Vec<Vec<accent_core::pdf::Rect>>>>,
         /// Whether the marks are painted: not while the find bar is put away, its matches kept
         /// for F3, which paints only the current one.
         pub marks_shown: Cell<bool>,

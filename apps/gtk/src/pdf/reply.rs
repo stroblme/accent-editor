@@ -174,7 +174,7 @@ impl PdfTab {
     }
 
     /// One page's matches for search `query`.
-    fn found(self: &Rc<Self>, query: u64, page: usize, found: Vec<pdf::Rect>) {
+    fn found(self: &Rc<Self>, query: u64, page: usize, found: Vec<Vec<pdf::Rect>>) {
         // A result for a query the user has already moved past.
         if query != self.query.get() || found.is_empty() {
             return;
@@ -185,7 +185,7 @@ impl PdfTab {
         // without sorting the list again per reply.
         let mut matches = self.matches.borrow_mut();
         let at = matches.partition_point(|(seen, _)| *seen <= page);
-        matches.splice(at..at, found.iter().map(|rect| (page, *rect)));
+        matches.splice(at..at, found.iter().map(|marks| (page, marks.clone())));
         drop(matches);
         let count = found.len();
         self.view.add_marks(page, found);

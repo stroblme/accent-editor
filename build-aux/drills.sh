@@ -366,7 +366,8 @@ drill_pdf_turned() {
 # double-clicked, leaves the query alone over two lines and over one typed in the bar, and takes a
 # line over an open bar; Ctrl+Shift+F takes a line to Search; the readout says it is searching
 # until the page has been, Match Whole Word ends a word where a buffer's `\b` does, a match is
-# marked a line of the font high, and with the bar put away F3 and Shift+F3 step on from the match
+# marked a line of the font high, one running onto the next line is one match marked on both lines,
+# and with the bar put away F3 and Shift+F3 step on from the match
 # it left shown, which a click on the page lets go of; the window draws a match and the current one
 # in the colours a note's editor paints them in, light and dark, and dims the current one on a page
 # left white under the dark theme. Then over a presented note a double click selects a word of the
@@ -390,6 +391,7 @@ drill_pdf_words() {
 		'bench words search seeded "second line here"' \
 		'bench words searching first="Searching…" then="No results"' \
 		'bench words whole x="1 of 1"' \
+		'bench words two_lines "1 of 1" lines=Some(2)' \
 		'bench words closed open=false next="3 of 8" previous="2 of 8" kept=8' \
 		'bench words clicked painted=false' \
 		'bench words preview double selected=Some("gamma")' \

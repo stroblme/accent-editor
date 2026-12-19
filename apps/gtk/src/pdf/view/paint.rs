@@ -363,10 +363,9 @@ impl imp::PdfView {
         // has the keyboard, and dimmed while the find bar has it.
         let current = self.current_mark.get().filter(|(at, _)| *at == index);
         let marks = self.marks.borrow();
-        let current = current.and_then(|(_, n)| marks.get(&index)?.get(n).copied());
+        let current = current.and_then(|(_, n)| marks.get(&index)?.get(n));
         let spot = self.spot.get().filter(|(at, _)| *at == index);
-        let chosen: Vec<_> = current
-            .into_iter()
+        let chosen: Vec<_> = (current.into_iter().flatten().copied())
             .chain(spot.map(|(_, spot)| spot))
             .collect();
         if !chosen.is_empty() {
@@ -397,7 +396,7 @@ impl imp::PdfView {
         let marks = self.marks.borrow();
         let marks = marks.get(&index).filter(|_| self.marks_shown.get());
         let spot = self.spot.get().filter(|(at, _)| *at == index);
-        let mut rects = (marks.into_iter().flatten()).chain(spot.as_ref().map(|s| &s.1));
+        let mut rects = (marks.into_iter().flatten().flatten()).chain(spot.as_ref().map(|s| &s.1));
         let Some(first) = rects.next() else {
             return;
         };
