@@ -22,7 +22,8 @@ pub type Page = ([u8; 3], [u8; 3]);
 /// the other half's page. Where that half shows a photo as it is too, as Light does for Dark,
 /// inverting would change nothing, so the photo goes onto the theme's page instead (user decision
 /// 2026-12-19). If its kind is not recoloured, the file shows as it is and an inverted one goes
-/// onto the theme's page.
+/// onto the theme's page, or under Light, which has none, onto the other half's, so Invert always
+/// changes something (user decision 2026-12-19).
 pub fn onto(
     auto: bool,
     document: bool,
@@ -34,7 +35,7 @@ pub fn onto(
         (true, false) => own.filter(|_| document),
         (true, true) if document => other,
         (true, true) => other.or(own),
-        (false, true) => own,
+        (false, true) => own.or(other),
         (false, false) => None,
     }
 }
@@ -375,8 +376,8 @@ mod tests {
     const PALETTES: [([u8; 3], [u8; 3]); 3] = [ADWAITA_DARK, SOLARIZED_LIGHT, SOLARIZED_DARK];
 
     /// Inverting flips whether a file is recoloured: onto the other half's page where its kind is
-    /// recoloured, onto the theme's own where it is left alone. Light leaves it alone unless it
-    /// is inverted with its kind recoloured.
+    /// recoloured, onto the theme's own where it is left alone, and under Light, which has none,
+    /// onto Dark's. Light leaves a file alone unless it is inverted.
     #[test]
     fn inverting_recolours_a_kind_left_alone_onto_the_theme() {
         let (own, other) = (Some(SOLARIZED_DARK), Some(SOLARIZED_LIGHT));
@@ -389,7 +390,7 @@ mod tests {
         assert_eq!(onto(true, true, false, light.0, light.1), None);
         assert_eq!(onto(true, true, true, light.0, light.1), light.1);
         assert_eq!(onto(false, true, false, light.0, light.1), None);
-        assert_eq!(onto(false, true, true, light.0, light.1), None);
+        assert_eq!(onto(false, true, true, light.0, light.1), light.1);
     }
 
     /// A photo shows as it is, and inverted it goes onto the other half's page, unless that half

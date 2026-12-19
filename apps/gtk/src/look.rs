@@ -3,7 +3,7 @@
 //! Theme recolouring puts document-like images on the page's paper and ink, leaving photos
 //! unchanged. Inversion uses the opposite theme half, as PDF pages do, or the theme's own page for
 //! a photo the opposite half leaves unchanged too. Disabling recolouring leaves images unchanged
-//! and puts inverted images on the theme page.
+//! and puts inverted images on the theme page, or under Light, which has none, on Dark's.
 //!
 //! [`Look::palette`] snapshots the theme on the main thread; workers decode, classify and
 //! recolour through GDK and `accent_core::recolour` ([`show`], [`serve`]).
@@ -960,10 +960,15 @@ pub(crate) mod tests {
             images: true,
             diagrams: true,
         };
-        // Images left alone: none recoloured, and an inverted one, photo or not, on the theme's.
+        // Images left alone: none recoloured, and an inverted one, photo or not, on the theme's,
+        // or under Light, which has none, on Dark's.
         let off = Look {
             images: false,
             ..dark
+        };
+        let light_off = Look {
+            images: false,
+            ..light
         };
         // (look, document, inverted) -> (palette, filled)
         let table = [
@@ -979,6 +984,8 @@ pub(crate) mod tests {
             (cream, false, true, Some((NIGHT, true))),
             (off, true, false, None),
             (off, false, true, Some((DARK, false))),
+            (light_off, true, false, None),
+            (light_off, false, true, Some((DARK, true))),
         ];
         for (look, document, inverted, want) in table {
             let got = look.palette(document, inverted).map(|p| (p, look.fills(p)));

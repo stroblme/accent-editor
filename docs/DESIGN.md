@@ -1381,6 +1381,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The bibliography's forms do the same (`dialogs::unfocus_on_background_press`), while the palette's entry keeps the keyboard it drives the list with.
 - Match Colours to Theme holds a switch each for Images, PDFs and Diagrams, all on (user decision 2026-10-09).
   A kind switched off shows its files as they are, and its Invert command recolours one file onto the theme's paper and ink instead (PDF, Image, Diagram).
+  Light has none, so there Invert takes the file onto Dark's and always changes something (user decision 2026-12-19).
   Images covers the images a note shows too, Diagrams the canvas and a note's embeds; a switch redoes for those files what a theme change does.
 - Editor holds Preview Font under Document Font, each a font button with a Reset, and Full-Width Preview under Column Width, off, since the preview's page follows that width (Preview).
   Paper Size under it, Automatic (the locale's paper, as GTK picks it), A4, Letter, Legal or A5, is what a note's PDF is laid out on and every printout is printed on, a diagram's too (user decision 2026-11-29).
@@ -1449,7 +1450,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   An open document whose file is overwritten with one that will not open, a failed LaTeX run, drops its pages for the waiting page, and comes back where the reader was.
   A file no watcher reports on, outside the vault or in a folder git ignores, is looked at every half second while it waits.
 - Pages are recoloured onto the theme's paper and ink: light leaves them alone, dark and both Solarized halves remap them, and no theme does with PDFs switched off in Preferences.
-  Invert PDF Colours puts one document the other way round: onto the other half's page (Image), or with PDFs off onto the theme's own.
+  Invert PDF Colours puts one document the other way round: onto the other half's page (Image), or with PDFs off onto the theme's own, Dark's under Light.
   A theme change, an inversion or the switch renders every tile again, the colours being baked in.
 - A drag selects the text under it, across page breaks as readily as within a page.
   A double click selects the word under it and a triple click its line, as in a note, and a drag on from either grows by words or by lines as GTK's text view does.
@@ -1706,7 +1707,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `accent_core::dimensions` reads that header, because gdk-pixbuf's own size query decodes the image under glycin.
 - Invert Image Colours does to one file what Invert PDF Colours does to a document: it goes onto the other half's page, from Light onto Dark's and from either Solarized half onto the other's, so under Dark, whose other half is Light, a document image shows as it is.
   A photo, which Light shows as it is too, would not change there, so under Dark it goes onto Dark's own page instead (user decision 2026-12-19).
-  With Images switched off it goes onto the theme's own page instead, whatever it shows.
+  With Images switched off it goes onto the theme's own page instead, whatever it shows, and under Light, which has none, onto Dark's.
   A page that is not the window's own fills the image's transparent parts with its paper, so a drawing on nothing reads as a page.
   It lasts until the app quits and is written nowhere.
 - A right-click on the image opens its menu with Copy Image and Invert Image Colours, checked while the image is inverted, both also palette commands with no chord.
@@ -1750,7 +1751,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A page with its page view off (`page="0"`) has no sheet, as in draw.io: the whole canvas takes the page's colour, the drawing's own bounds are what is fitted, scrolled over and turned from at the edge, and a move has no page middle to snap to.
 - Under Dark and either Solarized half every colour the canvas paints — fills and gradients, lines, shadows and shading, text and its runs, a label's background and border, the page — is moved onto the theme's paper and ink as a PDF page's pixels are, white onto paper and black onto ink, each keeping its chroma; a formula is coloured as its label's text is; an SVG and a document-like picture go through the same remap as a colour matrix, and a photo or a GIF stays as it is (Image).
   Light leaves the page alone, as every theme does with Diagrams switched off in Preferences.
-  Invert Diagram Colours paints one tab the other way round, as Invert PDF Colours does, until the tab closes: as the other half of the theme would, or with Diagrams off in the theme's own colours.
+  Invert Diagram Colours paints one tab the other way round, as Invert PDF Colours does, until the tab closes: as the other half of the theme would, or with Diagrams off in the theme's own colours, Dark's under Light.
   Only the canvas changes: the file, the model, undo and the Properties pane keep the file's colours, a theme switch leaves the tab clean, a printout or an export takes the file's own colours on its own page colour (`paint::Tint::FILE`), and the selection, handles and guides stay in the accent. draw.io's dark-mode hints (`adaptiveColors`, `light-dark()`'s dark half) are not read.
 - Print…, Export as PDF…, Export as PNG… and Export as SVG… (the tab menu and the palette) take the diagram as its tab holds it, unsaved edits and all, in the file's own colours on its page colour (white unless `background` says otherwise), whatever the theme or Invert Diagram Colours; what goes out is draw.io's default for each: a PDF has every page, each a PDF page the size of its sheet (pageWidth × pageHeight at 0.75 pt a unit, what is drawn past it cut off, so every page sits in the same place; the drawing alone on a page with no sheet); a PNG (2 px a unit) and an SVG (1 px a unit) are the page on screen cropped to its drawing; Print… puts every page, cut to its sheet as the PDF's are, on a sheet of paper of its own, the paper turned to the page's orientation, scaled up or down to fill it inside 20 mm margins and centred.
   The PDF's outline holds a bookmark for each page, in order and named as the Outline lists it ("Page 2" for a page with no name), and a printout none, since the print dialog picks and lays out its sheets.
