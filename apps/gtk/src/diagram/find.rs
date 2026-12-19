@@ -38,8 +38,8 @@ impl DiagramTab {
     }
 
     /// Show the next hit or the one before, round past either end; with none shown yet, the first
-    /// from the page shown. The labels are matched again first, as they may have changed since
-    /// the query was typed, the bar put away meanwhile or not (F3), the hit shown kept by its cell.
+    /// from the page shown. The labels are matched again first, as they may have changed with the
+    /// bar put away (F3), the hit shown kept by its cell.
     pub fn step_match(self: &Rc<Self>, forward: bool) {
         self.rematch();
         let next = {
@@ -65,6 +65,20 @@ impl DiagramTab {
         self.on_matches.emit(self);
     }
 
+    /// The labels changed (an edit, an undo or a redo): with the bar up they are matched again at
+    /// once, as a buffer's painted query is on an edit, so the paint and the readout follow, and
+    /// with it put away on the next step.
+    pub(super) fn find_again(self: &Rc<Self>) {
+        let up = {
+            let find = self.finding.borrow();
+            find.shown && !find.query.is_empty()
+        };
+        if up {
+            self.rematch();
+            self.on_matches.emit(self);
+        }
+    }
+
     /// Match every page's labels under the query, the hit shown kept by its cell.
     fn rematch(&self) {
         let (query, options) = {
@@ -73,7 +87,7 @@ impl DiagramTab {
         };
         let compiled = (!query.is_empty()).then(|| search::pattern(&query, options));
         let hits: Vec<_> = match &compiled {
-            Some(Ok(re)) => accent_drawio::text::labels(&self.file())
+            Some(Ok(re)) => accent_drawio::text::labels(self.editor.borrow().file())
                 .into_iter()
                 .filter(|label| re.is_match(&label.text))
                 .map(|label| (label.page, label.cell))

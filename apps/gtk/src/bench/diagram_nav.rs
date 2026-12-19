@@ -126,7 +126,8 @@ fn inside(r: &gdk::Rectangle, pane: &gtk::Widget) -> bool {
 /// the wheel (DESIGN.md, Diagram): each step prints the page it left the reader on, the furthest
 /// the page was pulled off its edge meanwhile and the pull once it has rested, presented last.
 /// `find:<rel>` writes three pages of labels and searches them in the pane's find bar, then goes
-/// to the last page through Go to Diagram Page…, printing the readout, the page and the selection.
+/// to the last page through Go to Diagram Page…, and edits a label under the bar and undoes it,
+/// printing the readout, the page and the selection.
 /// `links:<rel>` writes two pages whose shapes link to each other and to the web, and with real
 /// input shows a link with Ctrl held, selects a linked shape by Ctrl+click while editing, follows
 /// a link by a click on its popover, shown again after the last one went, and one by a click on a
@@ -282,6 +283,20 @@ fn find(app: &Rc<App>, rel: &str) {
         glib::timeout_future(Duration::from_millis(600)).await;
         let (dark, readable) = painted("e", [0x33; 3]);
         println!("bench nav find painted dark={dark} readable={readable}");
+        // A label edited under the bar is matched again at once, painted and counted, the hit
+        // shown kept though another now comes before it, and an undo takes it back.
+        tab.edit(|e, page| e.set_label_markdown(page, "d", "Gamma delta"));
+        let readout = || pane.find.readout().0;
+        until("nav", "find edited", 3_000, || readout() == "2 of 2").await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        say("edited");
+        let edited = painted("d", [255; 3]).0;
+        tab.undo();
+        until("nav", "find undone", 3_000, || readout() == "1 of 1").await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        say("undone");
+        let undone = painted("d", [255; 3]).0;
+        println!("bench nav find painted edited={edited} undone={undone}");
         bench_quit(&app);
     });
 }
