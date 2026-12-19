@@ -294,6 +294,14 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Its markdown cells are a second document joined the same way (`Notebook::prose`), one note opened as a note is under `<path>.md`, so a markdown cell completes, suggests, hovers and shows its hints through the notes provider as a note does (user decision 2026-11-03), its relative paths read from the notebook's folder as Ctrl+click reads them.
   Not the marimo file itself: there a cell is a function whose parameters carry no types, and the `def` lines kept as written go stale as cells are edited. Nor LSP 3.17's notebook sync: of the Python servers only basedpyright (1.27) reads cells as cells, pyright has none, and pylsp (1.8), jedi-language-server (0.44) and pyrefly join the cells as this does.
   IPython's own syntax is not Python: a line magic or a shell line (`%`, `!`) reads as a comment at the margin or a `pass` in a block, `x = !cmd` reads as `x = []`, and `obj?` as `obj`; a cell under a cell magic is blank lines, apart from `%%time`, `%%timeit` and `%%capture`, whose body is Python. pyright's warning that a cell's last expression is unused (`reportUnusedExpression`) is dropped: a notebook shows that value.
+- **Ebooks** (user decisions 2026-12-19). `accent_core::epub` reads an EPUB 2 or 3 with a zip reader of its own over the `miniz_oxide` SyncTeX already inflates with and the `quick-xml` the diagrams already parse with, since the format allows only stored and Deflate entries and the `zip` crate would bring a dozen crates for them.
+  Its spine documents become one note, written one after another by the writer a formatted paste uses (`markdown::from_html`), each link to a chapter or a heading pointed at that heading's slug and every picture linked from a folder beside the note.
+  An entry's name is only ever looked up and never becomes a path, and a picture is written under its own file name alone, and only where that name is a picture's, so a book writes nothing but pictures into its folder.
+  An entry inflates to 64 MiB at most, a book's chapters to 64 MiB together and everything read from one book to 512 MiB.
+  A book in ZIP64 is refused for now, and so is one whose chapters `encryption.xml` names, which is DRM, while an obfuscated font is passed over.
+  Opening a book writes nothing into the vault, and its conversion goes to `~/.cache/accent/books` (`cacheDir/books` on Android) under the digest of the converter's version, the vault, the path and the book's stat, so a book opened again costs one stat and a remote one downloads nothing.
+  A conversion is written under a `.part` name and renamed once whole, and the cache keeps to 1 GiB, the folders used longest ago going first and a book open in any window never.
+  Convert to Note writes the same note into the vault beside the book, with front matter (Ebook).
 - **MCP**: `accent-cli mcp` serves the shared core and index over stdio while the app is closed; writes reach an open window through the shared index.
   Its tools include `explore`, reads, `render_diagram` and etag-checked writes; `--read-only` omits mutation tools.
   `search_notes` gives a PDF's rows a 1-based `page` and no line, one a page, and `accent-cli search` writes one as `paper.pdf#page=12`.
@@ -959,6 +967,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A link naming the heading by its text, `[text](#My%20Section)`, is pointed at its slug and scrolls there too, as the editor resolves it — with no Back entry, like every same-page link.
   A jump — such a link, an Outline row, the note's caret beside it — lands at once, not eased.
 - A preview out of sight for five minutes is let go, its text and pictures with it; showing it again builds another and renders the note at the caret, as any render does, a moment slower.
+- **An ebook's tab is a preview tab of its own** (user decisions 2026-12-19), its note the book's conversion in the cache and read only, under the book's name and file icon with Ebook in the status bar (Ebook).
+  It finds, zooms and restyles as a note's preview does and is let go out of sight the same way, its page coming back at the place it was left, which the session keeps by the book's key (`Session.book`) as the line of its note at the top of the page.
+  Its Outline is the note's headings, worked out once as it opens, and a row scrolls the page while the list follows the page as it scrolls.
+  Print…, the exports and Open in Browser take its note, a PDF named after the book, and Convert to Note follows the exports.
   Five minutes, so going back and forth between a note and its preview finds it there.
 - A render that panics shows "Cannot Preview Note.md" in the page's place, over what the panic said and with Retry, as a file that fails to load does (Loading).
   Any later render of the note tries again too, and the page comes back once one goes through.
@@ -1707,6 +1719,22 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   An embedded diagram is drawn the same way, as the SVG of its page (Diagram).
   Its menu over a picture ends with Copy Image, which copies the file whole even where the preview holds it reduced and a diagram as the SVG of its page, and Invert Image Colours, the same toggle as the palette's.
 
+### Ebook
+
+- Clicking an `.epub` opens it in a tab that reads it as one note (Preview), converted into the cache the first time and found there after (Architecture, Ebooks).
+  A conversion that takes a moment says "Opening book.epub…" in the status bar, a remote book's download counting its megabytes there, while the tab shows its spinner (Loading).
+  A book changed on disk is converted again into a new folder and shown at the same line, a deleted one closes its tab and a renamed one keeps it under the new name.
+- A link between chapters scrolls the page to the heading it lands on, a link to a chapter landing on its first heading, and a link out of the book goes to the system.
+  A chapter with no heading of its own takes its table of contents entry as one, so every chapter the contents name is in the Outline, and a cover behind an SVG page, as Project Gutenberg wraps one, leads the note as a picture.
+- Convert to Note writes `book.md` beside the book, with its `title`, `author` and `source: "[[book.epub]]"` in front matter, and its pictures in `book/`, each under the first free name (`book 1.md`, `book 1/`), and then opens it (user decision 2026-12-19).
+  It is in the palette and on the book's tab and file menus after the exports, and greyed for a book outside the vault.
+  On a remote vault the book crosses once to be converted here, and each picture goes back over the master as a pasted one does.
+- What a note cannot hold is left out, which is MathML, inline SVG but a cover, the styling a book's CSS classes give and its footnotes, whose marks stay text.
+  A book's text is not indexed until it is converted (user decision 2026-12-19).
+- War and Peace converts in 0.6–0.8 s to a 3.2 MB note of 387 headings, whose Outline takes 17–24 ms (AMCOMP's 20-core Xeon E5-2683 v4 under a load of 40–50, 2026-12-19).
+  A book is one page, as a note is (user decision 2026-12-19), and War and Peace's page first goes in over 10–13 s of the main thread, in batches the window draws between, and goes in again at its place in 7–8 s once the preview was let go, while Pride and Prejudice, 0.7 MB and 163 pictures, takes 2 s either way and a generated book of 2.7 MB in 360 chapters 4–6 s (`ACCENT_BENCH_EBOOK=time:`, a load of 14–19).
+  The 1 MB generated note's first render takes 2.4–2.7 s of the main thread on the same host, where the laptop takes 741 ms.
+
 ### Diagram
 
 - A draw.io file (`.drawio`, `.dio`, `.drawio.xml`, or an `.xml` whose first element says so) in a tab of its own, on a canvas painting `accent-drawio`'s display list: fitted to the window on open and at `Ctrl+0`, its width or its height alone by Fit Width and Fit Height from the zoom readout's right-click and the palette as a PDF's, zoomed around the pointer and scrolled like a PDF, panned by middle-drag or Space+drag.
@@ -2330,7 +2358,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **Open in Terminal begins a folder row's menu**, where a file's has Open: a shell in that folder, as `Ctrl+J` opens one at the vault root — on the host for a remote vault, the host's in the Flatpak (Terminal).
 - **Reload** ends a folder row's first section, after Leave Out of Search (Sidebar, Files).
 - **A code tab's text menu** ends with Quick Fix… and Source Action…, asked at the caret the press put there; a note's ends with its spelling suggestions instead (Language servers).
-- **Print… and the exports are a section of every file's menu**, after the names, as they make something of the file rather than name it: a note and a notebook have Print…, Export as PDF… and Export as HTML…, a PDF Print… and Export as PDF…, a diagram Print…, Export as PDF…, Export as PNG… and Export as SVG…, anything else none, and a loose file's tab as much as a vault's.
+- **Print… and the exports are a section of every file's menu**, after the names, as they make something of the file rather than name it: a note and a notebook have Print…, Export as PDF… and Export as HTML…, an ebook those and Convert to Note, a PDF Print… and Export as PDF…, a diagram Print…, Export as PDF…, Export as PNG… and Export as SVG…, anything else none, and a loose file's tab as much as a vault's.
   A tree or Git row tells the kind by the name, so a marimo notebook and a diagram saved as `.xml`, which only their bytes tell apart, offer them on their tab alone.
   From a row whose file is not open the file opens as a kept tab first, and the print or the export runs on it once it lands (user decision 2026-11-03).
 - **Move to…** sits with Cut and Copy, on a row's menu and a marked set's: the dialog is a folder path in the vault's path field, from the vault root, opening on the folder the first path is in.
@@ -2517,7 +2545,7 @@ The `Ctrl` chords for application and document commands use GTK's `<Primary>` mo
 
 ### Files
 
-- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG… and Export as SVG… (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Add Folder to Sidebar (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
+- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG…, Export as SVG… and Convert to Note (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Add Folder to Sidebar (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
 - Open in New Window, Open Folder in Terminal, Cut File, Copy File, Move File to…, Paste Files, Download File… (a remote vault's), Leave Folder Out of Search and Reload Folder are the Files tree's own commands, all unbound (user decision 2026-11-03).
   Each acts on the selected row, else on the vault file in front, as Rename does, and Paste, the terminal, Leave Out of Search and Reload on the folder that is, or that the file is in.
 - Print… and the exports act on the tab the menu was opened on, else the tab in front (Preview, Notebook, PDF, Diagram); over any tab but a note, a notebook, a PDF or a diagram they do nothing, as Save As… does, and one a tab has no such file for (PNG and SVG for a note or a notebook, HTML for a PDF or a diagram, PNG and SVG for a PDF) does nothing over it.
@@ -2983,7 +3011,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - The Search pane's Filter menu is `search-filter-symbolic`, tabler's `filter`, as the theme has no funnel.
 - Sort Files is `files-sort-symbolic`, tabler's `sort-descending`, because the theme's sort glyph is a solid arrow filling its grid and reads heavier than the outlined glyphs beside it.
 - **Every file list leads its rows with a file-type icon** — the Files tree and its vault row, the palette's file rows, the Git pane's folders and files, search results, a tag's files, References — and a file's tab leads with the same one (user decision 2026-11-03).
-  The kind comes from the name (note, PDF, diagram, notebook, table, image, code, config, text, anything else) and is drawn by `filetype-<kind>-symbolic`: tabler's `markdown`, `file-type-pdf`, `sitemap`, `notebook`, `file-spreadsheet`, `photo`, `file-code`, `file-settings` and `file-text`, with `filetype-folder-symbolic` and `filetype-file-symbolic`.
+  The kind comes from the name (note, PDF, diagram, notebook, table, image, ebook, code, config, text, anything else) and is drawn by `filetype-<kind>-symbolic`: tabler's `markdown`, `file-type-pdf`, `sitemap`, `notebook`, `file-spreadsheet`, `photo`, `book`, `file-code`, `file-settings` and `file-text`, with `filetype-folder-symbolic` and `filetype-file-symbolic`.
   The PDF one letters `PDF` into the page, kept over `file-description`, which would make a PDF and a text file look alike.
 - The prefix is `filetype-`, not `file-`: a GResource is searched as part of hicolor, after the user's theme, and themes ship `file-*` names of their own.
 - **The name is ours, the artwork is not**: a theme may redraw any Adwaita name, so prefer a name that says what the control does over one that says which way a panel opens — `edit-find-replace-symbolic` for the Replace toggle.

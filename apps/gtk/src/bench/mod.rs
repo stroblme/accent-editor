@@ -18,6 +18,7 @@ mod diagnostics;
 mod diagram;
 mod diagram_nav;
 mod dismiss;
+mod ebook;
 mod export;
 mod files;
 mod find;
@@ -280,6 +281,12 @@ use user_commands::bench_commands;
 ///   timer stopped where hidden (`animation::bench_animation`).
 /// - `ACCENT_BENCH_PREVIEW=render`: the preview's page of a note it writes, against `preview.expected`; `saved`: a saved search's rows as the vault changes and a link to a search's results followed into the Search pane (a scratch vault); `tasks`: each kind of task box clicked through XTEST, beside its note, alone and presented (a scratch vault, `tasks::run`); `time:<rel>`: its render, patch and scroll
 ///   costs (`native::bench_preview`).
+/// - `ACCENT_BENCH_EBOOK=open`: an ebook written into a scratch vault and read in its tab, its
+///   Outline, pictures and links, a link to a heading followed through XTEST, the vault left as it
+///   was, a second opening found in the cache, and a place deep in it kept; `back`: that place put
+///   back by the next launch; `convert`: Convert to Note twice, `book.md` then `book 1.md`;
+///   `time:<chapters>`: a generated book's first render, its page rebuilt at its place after the
+///   preview was let go, and a jump, as `bench ebook-time` (`ebook::bench_ebook`).
 /// - `ACCENT_BENCH_COAST=1`: a zoom while the scrolled window coasts from a fling, in a diagram,
 ///   an image, a notebook, a note and its preview, by pinch, Ctrl+wheel and chord
 ///   (`coast::bench_coast`). Writes `coast.*` into a scratch vault.
@@ -609,6 +616,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_PREVIEW") {
         return native::bench_preview(app, &arg);
+    }
+    if let Ok(step) = std::env::var("ACCENT_BENCH_EBOOK") {
+        return ebook::bench_ebook(app, &step);
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_PAPER") {
         return paper::bench_paper(app, &arg);

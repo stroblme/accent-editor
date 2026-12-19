@@ -59,6 +59,15 @@ drill_picture_arrives() {
 	fi
 }
 
+# An ebook read in its own tab from the cache outside the vault, its place put back by the next
+# launch, and converted to a note beside it twice (DESIGN.md, Ebook).
+drill_ebook() {
+	launch 60 ACCENT_BENCH_EBOOK=open >"$dir/ebook"
+	launch 60 ACCENT_BENCH_EBOOK=back >>"$dir/ebook"
+	launch 60 ACCENT_BENCH_EBOOK=convert >>"$dir/ebook"
+	expect ebook
+}
+
 drill_close() {
 	echo "# Note" >"$vault/note.md"
 	launch 60 ACCENT_BENCH_CLOSE=1

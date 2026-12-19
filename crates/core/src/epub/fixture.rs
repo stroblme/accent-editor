@@ -143,7 +143,11 @@ says<a href="three%20b.xhtml#fn1">1</a>.</p>
 <p>Again, back to <a href="one.xhtml">the start</a> and on to <a href="three%20b.xhtml">the
 interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
     );
-    let three = xhtml(r#"<p>Plain words only.</p><p id="fn1">1. A note.</p>"#);
+    // Longer than a window, so a place in it can be scrolled to and put back.
+    let more = "<p>The interlude goes on.</p>".repeat(40);
+    let three = xhtml(&format!(
+        r#"<p>Plain words only.</p><p id="fn1">1. A note.</p>{more}"#
+    ));
     epub(
         &package(metadata, manifest, spine),
         &[

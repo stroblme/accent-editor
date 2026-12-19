@@ -95,6 +95,8 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - A tapped link goes where the desktop preview sends it (`markdown::click`): a wikilink or a link to a vault file opens it, an anchor into the note scrolls there, a tag opens Browse on its notes, and an address the desktop hands to the system goes to whichever app opens it, on a tap only.
   A PDF's own links keep their shorter list (http, https, mailto, tel).
 - A tapped task's box flips as on the desktop (`markdown::click_box`), an edit of the note's text that the autosave writes, and the box is a link to its line on the page because the WebView runs no script to hear a checkbox.
+- An ebook reads as a note without Edit, its conversion read from the app's cache and written as a page off the main thread, its pictures served from the cache folder beside it (DESIGN.md, Ebook).
+  The command palette's Convert to Note writes the note into the vault beside the book and opens it.
 - Editing: the same text with the same styling spans, markup visible and dimmed.
 - Paste writes formatted text another app copied beside its plain text, a browser's or an office suite's, as the note's Markdown or org, as the desktop's `Ctrl+V` does (DESIGN.md, Editing).
   The plain text goes in where the HTML marks nothing, in a code block, the front matter or a table row, in a file that is no note, and where text is dropped.
@@ -257,6 +259,7 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **PDF rules**: use the shared core for highlights, links and annotation data; Compose handles gestures and drawing.
 - **A page zoomed past 8 Mpx is drawn as one tile of the screen**, drawn again every 180 ms while a pan or fling moves it, over the page's fit-width render stretched to the zoom, so the edge the screen reaches before its tile is blurred, as on the desktop, and never blank.
   That stand-in comes from the page cache, or is rendered once after the tile when the cache has let it go, and costs one fit-width bitmap per page on screen.
+- **An ebook is converted into `cacheDir/books`**, which Android empties under pressure, so a book there is converted again when it is opened next, and a book read since the vault opened is kept from the cache's own pruning (DESIGN.md, Architecture, Ebooks).
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.
 - **A tab is a descriptor** (`Tab`), a file's path and the place the reader left it, and only the front is composed, made again from its descriptor on a switch, through the path Back from a backlink takes.

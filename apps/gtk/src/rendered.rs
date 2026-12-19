@@ -279,6 +279,18 @@ impl Rendered {
     }
 }
 
+/// What a drill does to a tab.
+#[cfg(feature = "bench")]
+impl Rendered {
+    /// The page let go, as five minutes out of sight let it go, and built again, as the tab
+    /// coming back on screen builds it.
+    pub fn bench_rebuild(self: &Rc<Self>, app: &Rc<App>) {
+        self.frame.set_child(gtk::Widget::NONE);
+        self.preview.take();
+        app.show_rendered(self);
+    }
+}
+
 impl Drop for Rendered {
     fn drop(&mut self) {
         if let (Some(note), Some(named)) = (self.note.upgrade(), self.named.take()) {
