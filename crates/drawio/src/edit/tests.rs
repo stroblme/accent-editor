@@ -589,6 +589,28 @@ fn a_group_holds_its_cells_where_they_were_and_ungrouping_lets_them_go() {
     );
 }
 
+/// Ungrouping a port that holds cells keeps them where they are drawn, placed from the port's
+/// corner and not its parent's.
+#[test]
+fn ungrouping_a_port_keeps_what_it_holds_in_place() {
+    let mut port = Cell::new_vertex("p", "a", Rect::new(0.5, 0.5, 10.0, 10.0), "", "");
+    port.geometry.as_mut().unwrap().relative = true;
+    let mut e = open([
+        Cell::new_vertex("a", "1", Rect::new(15.0, 25.0, 40.0, 30.0), "", ""),
+        port,
+        Cell::new_vertex("q", "p", Rect::new(2.0, 3.0, 4.0, 4.0), "", ""),
+    ]);
+    // The port at a's middle, 35,40; q 2,3 in from that, inside a once it holds it.
+    let q = Rect::new(37.0, 43.0, 4.0, 4.0);
+    let drawn = |e: &Editor| scene(e.page(0).unwrap()).bounds_of("q");
+    assert_eq!(drawn(&e), Some(q.grow(0.5)));
+    e.ungroup(0, &list(&["p"])).unwrap();
+    let page = e.page(0).unwrap();
+    assert_eq!(page.cell("q").unwrap().parent.as_deref(), Some("a"));
+    assert_eq!(page.absolute_rect("q"), Some(q));
+    assert_eq!(drawn(&e), Some(q.grow(0.5)));
+}
+
 #[test]
 fn a_paste_into_a_group_is_placed_from_its_corner() {
     let mut e = open([
