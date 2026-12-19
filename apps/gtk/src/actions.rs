@@ -1440,7 +1440,6 @@ pub fn tab_menu() -> gio::Menu {
 /// Update the existing model because AdwTabView and its popover retain it across pages
 /// (`wire::wire_pane`, `setup-menu`).
 pub fn fill_tab_menu(menu: &gio::Menu, tab: &TabMenu) {
-    menu.remove_all();
     // Each submenu says "Split" or "Move Tab" already, so an item names only its side, as the
     // Export As submenu once did.
     let sides = |prefix: &str, title: &str| {
@@ -1453,9 +1452,32 @@ pub fn fill_tab_menu(menu: &gio::Menu, tab: &TabMenu) {
         }
         submenu
     };
-    let tabs = gio::Menu::new();
-    tabs.append_submenu(Some("Split"), &sides("split", "Split"));
-    tabs.append_submenu(Some("Move Tab"), &sides("move-tab", "Move Tab"));
+    // The first section, with its two submenus, stays from one filling to the next: GTK's popover
+    // keeps a removed section's submenus as pages of its own, so a new section would add two more
+    // pages under names its stack already holds on every filling (ISSUES.md, GtkPopoverMenu).
+    // GMenu does not check the index it is asked for.
+    let kept = match menu.n_items() {
+        0 => None,
+        _ => menu.item_link(0, gio::MENU_LINK_SECTION),
+    };
+    let tabs = match kept.and_downcast::<gio::Menu>() {
+        Some(tabs) => {
+            for _ in 2..tabs.n_items() {
+                tabs.remove(2);
+            }
+            tabs
+        }
+        None => {
+            let tabs = gio::Menu::new();
+            tabs.append_submenu(Some("Split"), &sides("split", "Split"));
+            tabs.append_submenu(Some("Move Tab"), &sides("move-tab", "Move Tab"));
+            menu.append_section(None, &tabs);
+            tabs
+        }
+    };
+    for _ in 1..menu.n_items() {
+        menu.remove(1);
+    }
     if tab.movable {
         let action = "win.move-to-new-window";
         tabs.append(Some(label_of(action)), Some(action));
@@ -1466,7 +1488,6 @@ pub fn fill_tab_menu(menu: &gio::Menu, tab: &TabMenu) {
         false => "win.pin-tab",
     };
     tabs.append(Some(label_of(pin)), Some(pin));
-    menu.append_section(None, &tabs);
     if let Some(action) = tab.view {
         let view = gio::Menu::new();
         view.append(Some(label_of(action)), Some(action));

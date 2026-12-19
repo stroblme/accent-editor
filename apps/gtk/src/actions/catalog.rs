@@ -660,6 +660,34 @@ mod tests {
         assert_eq!(tab_menu().n_items(), 1);
     }
 
+    /// Filled again, the menu keeps the section holding Split ▸ and Move Tab ▸, the models GTK's
+    /// popover made pages for: a new one would leave those pages behind and add two more under the
+    /// same names (ISSUES.md, GtkPopoverMenu). What it then holds is what a fresh menu would.
+    #[test]
+    fn the_tab_menu_keeps_its_submenus_when_filled_again() {
+        let menu = gio::Menu::new();
+        let movable = TabMenu {
+            movable: true,
+            view: Some("win.open-as-text"),
+            ..TabMenu::default()
+        };
+        fill_tab_menu(&menu, &movable);
+        let section = menu.item_link(0, "section");
+        let loose = || TabMenu {
+            pinned: true,
+            file: TabFile::Loose(Some(Kind::Pdf), false),
+            ..TabMenu::default()
+        };
+        fill_tab_menu(&menu, &loose());
+        assert_eq!(menu.item_link(0, "section"), section);
+        let fresh = gio::Menu::new();
+        fill_tab_menu(&fresh, &loose());
+        assert_eq!(
+            menu_actions(menu.upcast_ref()),
+            menu_actions(fresh.upcast_ref())
+        );
+    }
+
     /// A vault file's tab has the tree's file part through the window's `fileops` actions, a loose
     /// file only what names, shows and prints it.
     #[test]
