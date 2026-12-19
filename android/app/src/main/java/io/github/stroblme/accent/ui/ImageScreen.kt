@@ -14,7 +14,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.stroblme.accent.OpenImage
 import io.github.stroblme.accent.VaultModel
@@ -25,10 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
- * Show an image with the document bar and pinch zoom. [served] applies note image theming;
- * Invert overrides it for this session.
+ * Show an image with the document bar, pinch zoom and one-finger zoom. [served] applies note image
+ * theming; Invert overrides it for this session.
  */
 @Composable
 fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
@@ -41,6 +44,7 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
     // Read by the loading thread, whose client is built once with the view.
     val serving by rememberUpdatedState(dark)
     val shown by rememberUpdatedState(image)
+    var web by remember { mutableStateOf<WebView?>(null) }
     DocumentFrame(
         barShown = chrome.shown,
         bar = {
@@ -58,9 +62,19 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
         },
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize().onTap(chrome),
+            modifier = Modifier
+                .fillMaxSize()
+                .onTap(chrome)
+                .pointerInput(Unit) {
+                    // The fraction of a pixel the last step's scroll could not take.
+                    var rest = Offset.Zero
+                    oneFingerZoom(
+                        onZoom = { anchor, step -> web?.let { rest = it.zoomAt(anchor, step, rest) } },
+                        onEnd = { rest = Offset.Zero },
+                    )
+                },
             factory = { ctx ->
-                WebView(ctx).apply {
+                WebView(ctx).also { web = it }.apply {
                     // The screen's size, not AndroidView's default wrap_content: a WebView whose
                     // height wraps its content lays the page out zero pixels tall, and the image,
                     // at 100 % of that, is not drawn at all.
@@ -104,6 +118,23 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
         val stat = model.stat(image.rel)
         fileDetails(stat, context) + withContext(Dispatchers.IO) { imageDetails(image.path) }
     }
+}
+
+/**
+ * Zoom by [step] about [anchor], within the WebView's own limits. [WebView.zoomBy] zooms about the
+ * view's centre, so the scroll then moves the anchor back by what the zoom moved it, plus the [rest]
+ * the last step's scroll left; what is left of a whole pixel this time is returned, since a finger's
+ * small steps would otherwise each lose it and the anchor drift towards the centre.
+ */
+@Suppress("DEPRECATION") // `scale`: the zoom just applied, synchronously, is what the scroll needs.
+private fun WebView.zoomAt(anchor: Offset, step: Float, rest: Offset): Offset {
+    val before = scale
+    zoomBy(step)
+    val moved = (anchor - Offset(width / 2f, height / 2f)) * (scale / before - 1) + rest
+    val x = moved.x.roundToInt()
+    val y = moved.y.roundToInt()
+    scrollBy(x, y)
+    return moved - Offset(x.toFloat(), y.toFloat())
 }
 
 /** Fit the image to the screen, enlarging small images and sizing dimensionless SVGs. */

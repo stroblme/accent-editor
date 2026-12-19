@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** A row the whole width of the screen is tappable. */
@@ -143,6 +144,59 @@ fun Modifier.onTap(
         }
     }
 }
+
+/**
+ * One-finger zoom, as Google Maps has it: a double tap whose second press stays down and drags
+ * zooms about where that press landed, down in and up out, [onZoom] taking each move's factor
+ * ([dragZoom]) and [onEnd] the release. Past the slop it consumes the gesture, so the pan, a long
+ * press and a WebView below drop it; a plain double tap is left to the taps, and a second press
+ * something else [claimed], a selection's handle, to that.
+ */
+suspend fun PointerInputScope.oneFingerZoom(
+    claimed: (Offset) -> Boolean = { false },
+    onZoom: (anchor: Offset, step: Float) -> Unit,
+    onEnd: () -> Unit = {},
+) {
+    // Where and when the last tap lifted, which the second press has to follow closely.
+    var lastTap: Pair<Offset, Long>? = null
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var second = lastTap?.let { (at, up) ->
+            down.uptimeMillis - up <= viewConfiguration.doubleTapTimeoutMillis &&
+                (down.position - at).getDistance() <= DoubleTapSlop.toPx()
+        } == true && !claimed(down.position)
+        lastTap = null
+        var moved = false
+        var zooming = false
+        var fingers = 1
+        var up = down.uptimeMillis
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            fingers = max(fingers, event.changes.size)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            up = change.uptimeMillis
+            // Held that long before it moved, the second press is a long press, which selects.
+            if (!moved && up - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) second = false
+            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+            if (second && moved && fingers == 1 && change.pressed) {
+                zooming = true
+                onZoom(down.position, dragZoom(change.position.y - change.previousPosition.y, ZoomDoubling.toPx()))
+                change.consume()
+            }
+        } while (event.changes.any { it.pressed })
+        val tapped = !moved && fingers == 1 && up - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
+        if (zooming) onEnd() else if (tapped) lastTap = down.position to up
+    }
+}
+
+/** The factor a one-finger zoom's drag of [dy] pixels, down positive, zooms by: 2 every [doubling]. */
+internal fun dragZoom(dy: Float, doubling: Float): Float = 2f.pow(dy / doubling)
+
+/** How far apart a double tap's presses may land: Android's own `ViewConfiguration` slop. */
+private val DoubleTapSlop: Dp = 100.dp
+
+/** How far a one-finger zoom drags to double or halve the zoom: 1× to the PDF's 8× in 300 dp. */
+private val ZoomDoubling: Dp = 100.dp
 
 /** Floating action in the system accent, as the app's other primary actions are (`Button`). */
 @Composable

@@ -123,7 +123,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 ### Image
 
 - An image file — from the files, the switcher, a link, or a tap on it in a note — opens on a screen of its own rather than as a note: the image fitted whole to the screen on the page colour, under the document's bar.
-  A pinch zooms it, the WebView's own, and Back from one tapped in a note returns to the note where it was left.
+  A pinch zooms it, the WebView's own, and so does one finger after a double tap (Gestures), and Back from one tapped in a note returns to the note where it was left.
 - It is drawn by the note's rule (Colour), and the bar's one action is Invert, which sends this file to the other theme's page for as long as the app runs, as a long press on the image in a note does.
   A photo in the dark theme, which the light page would show as it is too, goes onto the dark page instead.
 - A TIFF is not an image here (`imageKind`), unlike on the desktop: neither `BitmapFactory` nor the WebView reads one, so it opens as any other file, and an embed of one in a note, which the shared markdown makes an image, shows as one that did not load.
@@ -177,6 +177,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 | Tap an image in a note | Opens it on its own screen, to zoom and invert; an image inside a link follows the link | The image |
 | Long press on an image in a note | Inverts its colours against the recolouring rule, until the app is closed | Invert on the image's own screen, a tap away |
 | Pinch on an image | Zooms it, the WebView's own | — |
+| Double tap and drag on a page or an image | Zooms about the second tap as the finger moves, down in and up out, within the pinch's limits, as Google Maps does | — |
 
 - Use the WebView hit test for image taps and long presses; an image inside a link follows the link on tap, while a long press inverts a still image.
   Elsewhere, a tap toggles chrome and a long press selects text.
@@ -184,6 +185,10 @@ Provide a visible control for each action that otherwise depends on a gesture.
   Back also closes it.
 - Open Browse with its floating button, and the tabs with the count beside it, which hide with the chrome or keyboard; avoid an undiscoverable edge gesture.
 - Feed both axes of PDF panning to one gesture handler so diagonal drags follow the hand.
+- Zoom with one finger only once the second press of a double tap has moved past the slop, so a plain double tap stays two taps (`oneFingerZoom`).
+  The first tap still moves the chrome, since waiting to see whether a second follows would delay every tap.
+  On a page the drag is a pinch that never pans.
+  The image's WebView offers no double-tap zoom on a page fitted to the screen, so the drag goes to `WebView.zoomBy`, which zooms about the view's centre, and a scroll puts the second tap back under the finger.
 - During a pinch, scale the page layer without relaying out the column; commit the zoom on release while keeping the point beneath the fingers fixed.
 
 ## The document

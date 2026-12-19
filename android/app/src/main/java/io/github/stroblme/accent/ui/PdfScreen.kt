@@ -608,6 +608,15 @@ private fun Pages(
                     cornerRadius = LOUPE_CORNER,
                 )
                 .onTap(chrome, claimed = ::claimed)
+                // One finger's zoom is a pinch about the second tap that never pans, so each step
+                // may say it began: the pivot it sets is that same point.
+                .pointerInput(doc, view.size) {
+                    oneFingerZoom(
+                        claimed = { text.heldAt(it, view) != null },
+                        onZoom = { anchor, step -> view.pinch(anchor, Offset.Zero, step, maxZoom, began = true) },
+                        onEnd = { view.commit(maxZoom) },
+                    )
+                }
                 .pointerInput(doc, view.size) {
                     val decay = exponentialDecay<Float>()
                     // Not `live != 1f`: at either end of the zoom the layer is held at 1 while the
