@@ -32,6 +32,27 @@ pub(crate) fn convert<S: Syntax>(html: &str) -> Option<String> {
     (!out.is_empty() && writer.address.as_ref() != Some(&out)).then_some(out)
 }
 
+/// An ebook's page as Markdown, and the ids landing on each heading written, in order (see
+/// [`Writer::anchor`]). Unlike a paste it is written whatever formatting it carries, and
+/// `resolve` gives each relative address of a link or a picture its destination, `None`
+/// keeping the link's text or the picture's description.
+pub(crate) fn ebook_page(html: &str, resolve: &Resolve<'_>) -> (String, Vec<Vec<String>>) {
+    let root = parse(copied(html));
+    let mut writer = Writer::<Markdown> {
+        resolve: Some(resolve),
+        ..Writer::default()
+    };
+    let out = join(&writer.blocks(&root.children, &root), false);
+    (out, writer.ids)
+}
+
+/// A Markdown heading of `level` over `text`, escaped where it would read as markup.
+pub(crate) fn heading(level: usize, text: &str) -> String {
+    let mut escaped = String::new();
+    escape(&mut escaped, text);
+    Markdown::heading(level, &escaped)
+}
+
 /// What a note's syntax writes for each thing [`convert`] reads off the HTML: Markdown's here,
 /// org's in `crate::org::from_html`.
 pub(crate) trait Syntax: Default {
@@ -562,9 +583,12 @@ fn join(blocks: &[Block], tight: bool) -> String {
     out
 }
 
+/// Where a relative address in an ebook's page leads ([`ebook_page`]).
+type Resolve<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
 /// Writes the tree in the syntax `S`.
 #[derive(Default)]
-struct Writer<S> {
+struct Writer<'a, S> {
     /// In a table's cell, where a line break is [`Syntax::CELL_BREAK`] and every block shares the
     /// cell's line.
     cell: bool,
@@ -574,10 +598,33 @@ struct Writer<S> {
     nested: bool,
     /// The last link written that shows its own address, as it is written.
     address: Option<String>,
+    /// Where a relative address leads, for an ebook's page ([`ebook_page`]).
+    resolve: Option<&'a Resolve<'a>>,
+    /// The ids landing on each heading written so far, in order ([`Writer::anchor`]).
+    ids: Vec<Vec<String>>,
+    /// The ids met since the last block was written.
+    pending: Vec<String>,
     syntax: PhantomData<S>,
 }
 
-impl<S: Syntax> Writer<S> {
+impl<S: Syntax> Writer<'_, S> {
+    /// Note `e`'s id, and an old `<a name>`'s, as landing on the next heading written, unless a
+    /// block of another kind is written first: its own, one inside it (`<h2><a id/>…</h2>`), one
+    /// just before it (`<a id/><h2>`), and that of an element it is the first block of
+    /// (`<div id><h2>`).
+    fn anchor(&mut self, e: &Element) {
+        let name = (e.name == "a").then(|| attr(&e.attrs, "name")).flatten();
+        for id in [attr(&e.attrs, "id"), name].into_iter().flatten() {
+            self.pending.push(id.to_string());
+        }
+    }
+
+    /// The destination of a link or a picture at `address`, which is not on the web: `None`
+    /// outside an ebook's page.
+    fn resolved(&self, address: &str) -> Option<String> {
+        self.resolve.and_then(|resolve| resolve(address.trim()))
+    }
+
     /// `nodes`, children of `parent`, as blocks: runs of inline content as paragraphs, each block
     /// element as what it is.
     fn blocks(&mut self, nodes: &[Node], parent: &Element) -> Vec<Block> {
@@ -588,6 +635,7 @@ impl<S: Syntax> Writer<S> {
                 Node::Text(text) => push_text(&mut line, text, parent.look),
                 Node::Element(e) if is_block(&e.name) || e.holds_block => {
                     self.paragraphs(&mut line, &mut out);
+                    self.anchor(e);
                     self.block(e, parent, &mut out);
                 }
                 Node::Element(e) => self.inline(e, &mut line),
@@ -619,6 +667,8 @@ impl<S: Syntax> Writer<S> {
                 if !text.is_empty() {
                     let level = usize::from(e.name.as_bytes()[1] - b'0');
                     out.push(paragraph(S::heading(level, &text)));
+                    let ids = std::mem::take(&mut self.pending);
+                    self.ids.push(ids);
                 }
             }
             "ul" | "ol" | "li" if !self.cell => {
@@ -640,9 +690,15 @@ impl<S: Syntax> Writer<S> {
                     out.push(paragraph(S::quote(&inner)));
                 }
             }
-            "pre" => out.push(paragraph(self.code_block(e, parent))),
+            "pre" => {
+                self.pending.clear();
+                out.push(paragraph(self.code_block(e, parent)))
+            }
             "table" if !self.cell => out.extend(self.table(e)),
-            "hr" if !self.cell => out.push(paragraph(S::RULE.into())),
+            "hr" if !self.cell => {
+                self.pending.clear();
+                out.push(paragraph(S::RULE.into()))
+            }
             _ => out.extend(self.blocks(&e.children, e)),
         }
     }
@@ -763,13 +819,17 @@ impl<S: Syntax> Writer<S> {
 
     /// The inline content of `e` added to `line`.
     fn inline(&mut self, e: &Element, line: &mut Vec<Piece>) {
+        self.anchor(e);
         match e.name.as_str() {
             "br" => line.push(Piece::Break),
             "img" => {
                 let alt = attr(&e.attrs, "alt").unwrap_or_default();
-                match web_src(e) {
+                let src = web_src(e)
+                    .map(str::to_string)
+                    .or_else(|| attr(&e.attrs, "src").and_then(|src| self.resolved(src)));
+                match src {
                     Some(src) => {
-                        let md = S::image(src, &collapse(alt), self.link);
+                        let md = S::image(&src, &collapse(alt), self.link);
                         line.push(Piece::Markdown(md, e.look));
                     }
                     None => push_text(line, alt, e.look),
@@ -790,12 +850,16 @@ impl<S: Syntax> Writer<S> {
                 line.push(Piece::Markdown(tick.into(), Look::default()));
             }
             "a" => {
-                let href = attr(&e.attrs, "href")
-                    .map(str::trim)
-                    .filter(|h| linkable(h));
+                let href = attr(&e.attrs, "href").map(str::trim);
+                let href = match href {
+                    Some(h) if linkable(h) => Some(h.to_string()),
+                    Some(h) => self.resolved(h),
+                    None => None,
+                };
                 let Some(href) = href.filter(|_| !self.link) else {
                     return self.contents(e, line);
                 };
+                let href = href.as_str();
                 let mut inner = Vec::new();
                 self.link = true;
                 self.contents(e, &mut inner);
@@ -843,6 +907,7 @@ impl<S: Syntax> Writer<S> {
                 .unwrap_or(rest.len());
             let md = self.render(&rest[..end], Look::default(), breaks);
             if !md.is_empty() {
+                self.pending.clear();
                 out.push(Block { md, list: false });
             }
             let skip = rest[end..]

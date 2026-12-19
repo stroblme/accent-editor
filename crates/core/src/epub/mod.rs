@@ -5,6 +5,8 @@
 //! A book whose chapters are encrypted is refused as DRM; an obfuscated font is no chapter and
 //! is ignored, as is a picture that is encrypted (OCF 3.3 §4.2.6.3.2).
 
+mod cache;
+mod note;
 mod zip;
 
 use std::collections::{HashMap, HashSet};
@@ -17,6 +19,8 @@ use crate::markdown::percent_decode;
 use crate::path::{parent_dir, resolve};
 use crate::{Error, Result};
 
+pub use cache::{Cached, Held, cache};
+pub use note::{Converted, Options};
 pub use zip::{MAX_BOOK, MAX_ENTRY};
 
 /// What every spine document of one book may come to together.
