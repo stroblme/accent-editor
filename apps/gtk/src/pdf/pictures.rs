@@ -74,7 +74,7 @@ impl Incoming {
 
     /// The SVG `source` both ways, as its vectors and as pixels at twice its size, kept as
     /// whichever comes out smaller in the file ([`Picture::lighter_than`]).
-    fn svg(source: Vec<u8>) -> Option<Incoming> {
+    pub fn svg(source: Vec<u8>) -> Option<Incoming> {
         let pixels = look::rasterise(&source, SVG_SCALE, 1.0)
             .inspect_err(|e| tracing::debug!("drawing an SVG: {e}"))
             .ok()

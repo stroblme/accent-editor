@@ -9,7 +9,7 @@ use accent_core::pdf::{Clip, InkStyle, Matrix, Typed, pasted, then};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use super::copied::{Copied, PNG};
+use super::copied::{Copied, PNG, SVG};
 use super::pictures::Incoming;
 use super::protocol::{Clipping, Request, fresh_id};
 use super::tab::PdfTab;
@@ -105,6 +105,7 @@ impl PdfTab {
         let formats = self.view.clipboard().formats();
         self.copying.get() > 0
             || formats.contain_mime_type(MIME)
+            || formats.contain_mime_type(SVG)
             || formats.contain_mime_type(JPEG)
             || formats.contains_type(gdk::Texture::static_type())
             || formats.contains_type(glib::Type::STRING)
@@ -171,8 +172,9 @@ impl PdfTab {
         }
     }
 
-    /// Our drawing first, then a JPEG's bytes where they are the source's own, which go into the
-    /// file as they are, then any picture, decoded by GDK, and last text.
+    /// Our drawing first, then an SVG, which goes in as an SVG file inserted does, then a JPEG's
+    /// bytes where they are the source's own, which go into the file as they are, then any
+    /// picture, decoded by GDK, and last text.
     fn paste_at(self: &Rc<Self>, page: Option<usize>) {
         let clipboard = self.view.clipboard();
         let tab = Rc::downgrade(self);
@@ -203,16 +205,30 @@ impl PdfTab {
                 }
                 return;
             }
-            // A source offering PNG too encodes both from its pixels, GTK's from every image
-            // it copies, and its JPEG would lose detail and every clear pixel.
-            let jpeg = match formats.contain_mime_type(JPEG) && !formats.contain_mime_type(PNG) {
-                true => read(&clipboard, JPEG).await.and_then(Incoming::jpeg),
+            // An SVG before its pixels, which a source such as Inkscape offers beside it.
+            let svg = match formats.contain_mime_type(SVG) {
+                true => read(&clipboard, SVG).await,
                 false => None,
             };
-            let incoming = match jpeg {
-                Some(jpeg) => Some(jpeg),
-                None => picture(&clipboard).await,
+            let mut incoming = match svg {
+                Some(svg) => {
+                    (crate::work::off_thread("read the pasted SVG", move || Incoming::svg(svg)))
+                        .await
+                        .flatten()
+                }
+                None => None,
             };
+            // A source offering PNG too encodes both from its pixels, GTK's from every image
+            // it copies, and its JPEG would lose detail and every clear pixel.
+            if incoming.is_none()
+                && formats.contain_mime_type(JPEG)
+                && !formats.contain_mime_type(PNG)
+            {
+                incoming = read(&clipboard, JPEG).await.and_then(Incoming::jpeg);
+            }
+            if incoming.is_none() {
+                incoming = picture(&clipboard).await;
+            }
             if let Some(incoming) = incoming {
                 if let Some(tab) = tab.upgrade() {
                     tab.land_picture(incoming, page);

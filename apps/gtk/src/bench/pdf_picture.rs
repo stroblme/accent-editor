@@ -2,7 +2,8 @@
 //! the clipboard through XTEST, pasted again and undone, stretched by a corner and by an edge,
 //! turned by the ring with Shift, copied, cut and pasted again; a PNG and a JPEG, and an image
 //! itself, dropped as another application drops them; a PNG through Insert Picture…, past its
-//! dialog, an SVG as its vectors, copied and pasted back, and one as pixels; an image row dragged from the Files tree; an eraser pass over a picture; each against
+//! dialog, an SVG as its vectors, copied and pasted back, and one as pixels, and an SVG off the
+//! clipboard as its vectors; an image row dragged from the Files tree; an eraser pass over a picture; each against
 //! the file. A held picture is pictured light and dark into `$TMPDIR`. Last, a 12-megapixel JPEG pasted as one: the render thread's time to draw
 //! the screen again over it, a tile's alone, and the main loop's longest hold as it is copied. Writes the file, and `picture-drill.png` into the
 //! vault.
@@ -415,6 +416,25 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
             b.height(),
             images() - had,
             sources() - kept
+        );
+        run("win.pdf-undo").await;
+        // An SVG on the clipboard beside its pixels, as Inkscape copies one, goes in as one
+        // inserted does: as its vectors, with its source. Yellow, so it shares none written.
+        let yellow = SVG_DRILL.replace("#fff", "#ff0");
+        let provider = gdk::ContentProvider::new_union(&[
+            gdk::ContentProvider::for_bytes("image/svg+xml", &glib::Bytes::from_owned(yellow)),
+            gdk::ContentProvider::for_value(&half_red().to_value()),
+        ]);
+        let _ = clipboard.set_content(Some(&provider));
+        let (had, kept) = (images(), sources());
+        let _ = WidgetExt::activate_action(&app.window, "win.pdf-paste", None);
+        until("picture", "svg pasted", 5000, || filed(&path).len() > count).await;
+        save().await;
+        println!(
+            "bench picture svg_clipboard +{} sources=+{} images=+{}",
+            filed(&path).len() - count,
+            sources() - kept,
+            images() - had
         );
         run("win.pdf-undo").await;
         let _ = std::fs::remove_file(&svg);
