@@ -441,7 +441,8 @@ impl Overlay<'_> {
                 }
             }
             Drag::Resize { .. } => guide_lines(snapshot, frame, lines, &accent),
-            Drag::Rotate { .. }
+            Drag::Click { .. }
+            | Drag::Rotate { .. }
             | Drag::Connect { .. }
             | Drag::End { .. }
             | Drag::Knob { .. }

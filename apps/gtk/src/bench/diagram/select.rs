@@ -41,7 +41,8 @@ const GROUPS: &str = r#"<mxfile host="accent">
 /// selected group's empty middle, first clicks under the three parents draw.io's
 /// `isPropagateSelectionCell` treats apart, the clicks out of a group whose bounds are its
 /// shapes' and back, drags from a cell not selected banding and from a selected one moving it,
-/// Select All, and pastes inside a group and outside it. Then it prints how
+/// a drag of a pinned cell alone showing no move and beside one that can move moving that one,
+/// a Ctrl+click on the pinned cell letting go of it, Select All, and pastes inside a group and outside it. Then it prints how
 /// the groups fit what they hold as the keys move a shape out of one and delete what it holds,
 /// move the group whose bounds are its shapes', and a group's handle scales what it holds.
 pub(super) fn select(app: &Rc<App>, rel: &str) {
@@ -190,6 +191,39 @@ pub(super) fn select(app: &Rc<App>, rel: &str) {
         );
         tab.undo();
         println!("bench diagram select undone {}", frames() == still);
+        // A drag of cells that are all pinned moves nothing and shows nothing of a move, neither
+        // the grid nor guides, while a Ctrl+click on one still lets go of it; from a pinned cell
+        // selected beside one that can move, the drag moves that one alone.
+        tab.edit(|e, page| e.set_style(page, &["s2".to_string()], "movable", Some("0")));
+        tab.select(vec!["s2".into()]);
+        let held = format!(
+            "move {}; down; move {}; move {}",
+            at(600.0, 190.0),
+            at(620.0, 190.0),
+            at(640.0, 190.0)
+        );
+        super::super::git::xtest_now(&held).await;
+        until("select", "the pinned drag", 3_000, || tab.drag_shows().0).await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        let (_, grid, guides) = tab.drag_shows();
+        super::super::git::xtest("up").await;
+        println!(
+            "bench diagram select drag pinned s2 grid={grid} guides={guides} s2={:?}",
+            tab.frame_of("s2").map(|r| (r.x, r.y))
+        );
+        tab.select(vec!["s1".into(), "s2".into()]);
+        super::super::git::xtest(&band((600.0, 190.0), (640.0, 190.0))).await;
+        println!(
+            "bench diagram select drag pinned s2 beside s1 s1={:?} s2={:?}",
+            tab.frame_of("s1").map(|r| (r.x, r.y)),
+            tab.frame_of("s2").map(|r| (r.x, r.y))
+        );
+        tab.undo();
+        tab.select(vec!["s2".into()]);
+        let ctrl_click = format!("keydown ctrl; move {}; down; up; keyup ctrl", on("s2"));
+        super::super::git::xtest(&ctrl_click).await;
+        say("ctrl click pinned s2");
+        tab.undo();
         super::super::git::xtest("key ctrl+a").await;
         say("select all");
         // A group is open while the selection is inside it: its outline shows and a paste goes

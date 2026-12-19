@@ -1217,6 +1217,12 @@ impl DiagramTab {
         self.view.bench_move(ids, delta)
     }
 
+    /// What a drag held on the canvas shows (`DiagramView::drag_shows`).
+    #[cfg(feature = "bench")]
+    pub fn drag_shows(&self) -> (bool, bool, usize) {
+        self.view.drag_shows()
+    }
+
     /// A cell's frame on the page: what the selection box is drawn around.
     #[cfg(feature = "bench")]
     pub fn frame_of(&self, id: &str) -> Option<accent_drawio::Rect> {

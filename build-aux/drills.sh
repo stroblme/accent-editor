@@ -1014,7 +1014,8 @@ drill_diagram_outline() {
 }
 
 # What real clicks and bands select among a diagram's groups, as draw.io selects, a drag moving
-# only what is selected, and how the groups fit what they hold (DESIGN.md, Diagram).
+# only what is selected and can move, showing no move where nothing can, and how the groups fit
+# what they hold (DESIGN.md, Diagram).
 drill_diagram_select() {
 	launch 60 ACCENT_BENCH_DIAGRAM=select:select.drawio >"$dir/select"
 	has "$dir/select" \
@@ -1046,6 +1047,9 @@ drill_diagram_select() {
 		'bench diagram select drag c of selected g ["g"]' \
 		'bench diagram select drag c of selected g g=Some((40.0, 80.0))' \
 		'bench diagram select undone true' \
+		'bench diagram select drag pinned s2 grid=false guides=0 s2=Some((560.0, 160.0))' \
+		'bench diagram select drag pinned s2 beside s1 s1=Some((600.0, 40.0)) s2=Some((560.0, 160.0))' \
+		'bench diagram select ctrl click pinned s2 []' \
 		'bench diagram select select all ["g", "c", "d", "G", "g1", "c1", "c2", "g2", "d1", "d2", "p", "p1", "tb", "t1", "t2", "s1", "s2", "x", "xl"]' \
 		'bench diagram select open inside g Some("g")' \
 		'bench diagram select paste inside g [Some("g")] open=Some("g")' \

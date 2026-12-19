@@ -380,6 +380,25 @@ impl DiagramView {
         self.relayout();
     }
 
+    /// Whether the drag under way places something past its slop, which draws the grid: anything
+    /// moved, resized, turned or drawn, an arrow's ends and bends included.
+    fn placing(&self) -> bool {
+        let imp = self.imp();
+        imp.moved.get()
+            && !matches!(
+                imp.drag.borrow().as_ref(),
+                None | Some(Drag::Band { .. } | Drag::Click { .. } | Drag::Pan { .. })
+            )
+    }
+
+    /// Whether the drag under way is past its slop, whether it draws the grid, and how many guide
+    /// lines it draws, for a drill holding a drag.
+    #[cfg(feature = "bench")]
+    pub fn drag_shows(&self) -> (bool, bool, usize) {
+        let lines = self.imp().dragged.borrow().1.len();
+        (self.imp().moved.get(), self.placing(), lines)
+    }
+
     /// The cell a secondary click at widget `(x, y)` is about: the selected one under it, else
     /// the one a click there would select (`Sheet::pick`); `None` over empty page.
     pub fn cell_at(&self, x: f64, y: f64) -> Option<CellId> {
@@ -574,7 +593,10 @@ impl DiagramView {
             let (x, y) = imp.at.get();
             let (w, h) = (f64::from(view.width()), f64::from(view.height()));
             let by = (edge_speed(x, w), edge_speed(y, h));
-            let dragging = !matches!(*imp.drag.borrow(), None | Some(Drag::Pan { .. }));
+            let dragging = !matches!(
+                *imp.drag.borrow(),
+                None | Some(Drag::Click { .. } | Drag::Pan { .. })
+            );
             if !dragging || by == (0.0, 0.0) {
                 imp.ticking.set(false);
                 return glib::ControlFlow::Break;
@@ -1054,14 +1076,9 @@ mod imp {
             // Only what is on screen, a prim's box being known from when the page was shown.
             let near = frame.to_page(Point::new(sx, sy));
             let visible = Rect::new(near.x, near.y, w / frame.scale, h / frame.scale);
-            // The grid, while anything is moved, resized, turned or drawn, an arrow's ends and
-            // bends included, or always with Show Grid on, except on a page presented.
-            let placing = self.moved.get()
-                && !matches!(
-                    self.drag.borrow().as_ref(),
-                    None | Some(Drag::Band { .. } | Drag::Pan { .. })
-                );
-            let shown = placing || (self.show_grid.get() && !self.read_only.get());
+            // The grid, while anything is placed, or always with Show Grid on, except on a page
+            // presented.
+            let shown = obj.placing() || (self.show_grid.get() && !self.read_only.get());
             if let Some(step) = obj.grid(false).filter(|_| shown)
                 && let Some(area) = intersection(&visible, &sheet.page_rect.unwrap_or(visible))
             {

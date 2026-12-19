@@ -59,6 +59,11 @@ pub(super) enum Drag {
         bounds: Rect,
         guides: Vec<Rect>,
     },
+    /// A press on a selection whose cells are all pinned, which moves nothing: a release that
+    /// did not move selects `click` instead, when there is one, as a move's does.
+    Click {
+        click: Option<Vec<CellId>>,
+    },
     Resize {
         from: Point,
         id: CellId,
@@ -232,6 +237,10 @@ impl DiagramView {
                     .into_iter()
                     .filter(|id| !sheet.is_pinned(id))
                     .collect();
+                // With nothing to move the press only clicks, showing no grid or guides.
+                if ids.is_empty() {
+                    return Some(Drag::Click { click });
+                }
                 let bounds = ids
                     .iter()
                     .filter_map(|id| sheet.guide_box(id))
@@ -514,7 +523,6 @@ impl DiagramView {
                 let line = source.0.is_some() || target.0.is_some() || source.1 != target.1;
                 line.then_some(Edit::Connect { source, target })
             }
-            // A move of only pinned cells makes no edit, its guides showing all the same.
             Drag::Move {
                 from,
                 ids,
@@ -525,7 +533,7 @@ impl DiagramView {
                 let (delta, snapped) = self.move_delta(*from, p, bounds, guides, mods);
                 lines = snapped;
                 let ids = ids.clone();
-                (!ids.is_empty()).then_some(match mods.copy {
+                Some(match mods.copy {
                     true => Edit::Copy { ids, delta },
                     false => Edit::Move { ids, delta },
                 })
@@ -677,6 +685,7 @@ impl DiagramView {
             Drag::Move {
                 click: Some(ids), ..
             } if !moved => self.emit(Edit::Select(ids)),
+            Drag::Click { click: Some(ids) } if !moved => self.emit(Edit::Select(ids)),
             // A click on a presented page follows a link, as one on a PDF read does.
             Drag::Pan { .. } if !moved && !self.imp().panning.get() => {
                 if let Some(link) = sheet.link_at(p, TOLERANCE / self.scale()) {
