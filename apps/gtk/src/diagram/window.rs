@@ -244,8 +244,12 @@ impl App {
             tab,
             move |uri| app.follow_diagram_link(&tab, uri)
         ));
+        // Only while it is what its pane shows: one left behind another tab with the bar up is
+        // matched again as it is read from disk, and the readout is the other document's.
         tab.connect_matches(on(|app, tab| {
-            if let Some(pane) = app.pane_of(&tab.page) {
+            if let Some(pane) = app.pane_of(&tab.page)
+                && app.diagram_of(&pane).is_some_and(|d| Rc::ptr_eq(&d, tab))
+            {
                 pane.find.set_matches_text(&tab.matches_label());
             }
         }));

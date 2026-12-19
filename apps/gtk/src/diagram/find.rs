@@ -65,9 +65,9 @@ impl DiagramTab {
         self.on_matches.emit(self);
     }
 
-    /// The labels changed (an edit, an undo or a redo): with the bar up they are matched again at
-    /// once, as a buffer's painted query is on an edit, so the paint and the readout follow, and
-    /// with it put away on the next step.
+    /// The labels changed (an edit, an undo, a redo or the file read again): with the bar up they
+    /// are matched again at once, as a buffer's painted query is on an edit, so the paint and the
+    /// readout follow, and with it put away on the next step.
     pub(super) fn find_again(self: &Rc<Self>) {
         let up = {
             let find = self.finding.borrow();

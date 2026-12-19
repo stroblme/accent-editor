@@ -2,6 +2,7 @@
 
 use super::diagram::{middle_on_screen, on_screen};
 use super::*;
+use crate::editor::Saves;
 
 /// `count` empty pages of `height`: fitted, so each is at both its edges, or zoomed in to scroll
 /// through.
@@ -30,6 +31,9 @@ const LABELS: &str = r#"<mxfile host="accent">
   </root></mxGraphModel></diagram>
 </mxfile>
 "#;
+
+/// The note `find:` puts in front of the diagram in its pane.
+const FIND_NOTE: &str = "find-note.md";
 
 /// Two pages whose shapes link to each other, one to the web and one to the note `linked.md`
 /// beside the diagram.
@@ -126,8 +130,9 @@ fn inside(r: &gdk::Rectangle, pane: &gtk::Widget) -> bool {
 /// the wheel (DESIGN.md, Diagram): each step prints the page it left the reader on, the furthest
 /// the page was pulled off its edge meanwhile and the pull once it has rested, presented last.
 /// `find:<rel>` writes three pages of labels and searches them in the pane's find bar, then goes
-/// to the last page through Go to Diagram Page…, and edits a label under the bar and undoes it,
-/// printing the readout, the page and the selection.
+/// to the last page through Go to Diagram Page…, edits a label under the bar and undoes it, and
+/// changes it on disk, with the diagram in front and behind a note, printing the readout, the
+/// page and the selection.
 /// `links:<rel>` writes two pages whose shapes link to each other and to the web, and with real
 /// input shows a link with Ctrl held, selects a linked shape by Ctrl+click while editing, follows
 /// a link by a click on its popover, shown again after the last one went, and one by a click on a
@@ -179,6 +184,7 @@ async fn opened(app: &Rc<App>, rel: &str, text: &str) -> Option<Rc<crate::diagra
 
 fn find(app: &Rc<App>, rel: &str) {
     let (app, rel) = (app.clone(), rel.to_string());
+    std::fs::write(app.root().join(FIND_NOTE), "Nothing to find\n").expect("write the note");
     glib::spawn_future_local(async move {
         let Some(tab) = opened(&app, &rel, LABELS).await else {
             return bench_quit(&app);
@@ -297,6 +303,43 @@ fn find(app: &Rc<App>, rel: &str) {
         say("undone");
         let undone = painted("d", [255; 3]).0;
         println!("bench nav find painted edited={edited} undone={undone}");
+        // Read again from disk once the undo is saved, a label changed there is matched again as
+        // an edit's is.
+        until("nav", "find saved", 5_000, || {
+            !tab.save_state().modified.get()
+        })
+        .await;
+        glib::timeout_future(Duration::from_millis(1500)).await;
+        let path = app.root().join(&rel);
+        let written = |label: &str| {
+            let text = LABELS.replace(r#"value="Gamma""#, &format!(r#"value="{label}""#));
+            std::fs::write(&path, text).expect("write the diagram");
+        };
+        written("Gamma delta");
+        until("nav", "find reloaded", 5_000, || {
+            tab.text().contains("Gamma delta")
+        })
+        .await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        say("reloaded");
+        println!(
+            "bench nav find painted reloaded={}",
+            painted("d", [255; 3]).0
+        );
+        // Behind a note in its pane, it is read again without its count taking the bar's.
+        opened_tab(&app, "nav", FIND_NOTE, files::WAIT).await;
+        until("nav", "the note found", 3_000, || readout() == "No results").await;
+        written("Gamma");
+        until("nav", "find reloaded behind", 5_000, || {
+            !tab.text().contains("Gamma delta")
+        })
+        .await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        println!(
+            "bench nav find behind readout={:?} diagram={:?}",
+            readout(),
+            tab.matches_label()
+        );
         bench_quit(&app);
     });
 }

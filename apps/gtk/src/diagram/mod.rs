@@ -1492,6 +1492,7 @@ impl DiagramTab {
         self.banner.set_revealed(false);
         self.set_title();
         self.refresh();
+        self.find_again();
         self.show_picks();
         self.strip.set_pages(self.editor.borrow().file());
         self.sync_web();
