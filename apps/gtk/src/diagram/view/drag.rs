@@ -744,10 +744,12 @@ impl DiagramView {
                     Some((Grip::Rotate, _)) => Some("grab"),
                     // A turned handle shows the cursor of the way it now points.
                     Some((Grip::Resize(h), rotation)) => Some(h.turned(rotation).cursor()),
-                    // Only over what is selected, which alone a drag moves.
+                    // Only over what is selected, which alone a drag moves, and not while all
+                    // of it is pinned, which a drag leaves where it is.
                     None => sheet
                         .pick(p, TOLERANCE / frame.scale, &selection)
                         .filter(|pick| pick.held.is_some())
+                        .filter(|_| selection.iter().any(|id| !sheet.is_pinned(id)))
                         .map(|_| "move"),
                 }
             }

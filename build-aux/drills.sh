@@ -1069,6 +1069,7 @@ drill_diagram_select() {
 		'bench diagram select drag c of selected g g=Some((40.0, 80.0))' \
 		'bench diagram select undone true' \
 		'bench diagram select drag pinned s2 grid=false guides=0 s2=Some((560.0, 160.0))' \
+		'bench diagram select cursor pinned s2=None beside s1=Some("move")' \
 		'bench diagram select drag pinned s2 beside s1 s1=Some((600.0, 40.0)) s2=Some((560.0, 160.0))' \
 		'bench diagram select ctrl click pinned s2 []' \
 		'bench diagram select select all ["g", "c", "d", "G", "g1", "c1", "c2", "g2", "d1", "d2", "p", "p1", "tb", "t1", "t2", "s1", "s2", "x", "xl"]' \
