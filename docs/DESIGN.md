@@ -963,6 +963,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A table wider than the page scrolls sideways on its own, once its cells have wrapped as far as they can; the page never does.
 - An edit is rendered 300 ms after the last key by replacing only the blocks it changed, so the reading position, a selection, the find's place and a picture stay wherever their block did not change (the 207 KB bench note: 8–14 ms of the main thread an edit, about 100 ms as a new page, measured 2026-10-29).
   Another note goes in from the top by batches of 8 ms, so the window keeps drawing meanwhile; a new look recolours the page in place.
+  A place asked for meanwhile, the caret's or a book's reading place, is jumped to from the batch that writes it with a page of text under it, the later batches going on below, since GTK keeps the view's first paragraph where it is as it measures the lines above, while with less under it GTK would hold the view to the end of the text so far, a page short (user decision 2026-12-19).
   Its tables past the first batch go in after its text, by batches too, or at once when the reader scrolls meanwhile (user decision 2026-10-30): GTK goes over every widget in a text view on each frame, so a table put in early costs every frame of the render after it.
 - A block's `^id` is not shown: its block carries it as its anchor, so `[text](#^id)` scrolls there as `[text](#slug)` does to a heading.
   A link naming the heading by its text, `[text](#My%20Section)`, is pointed at its slug and scrolls there too, as the editor resolves it — with no Back entry, like every same-page link.
@@ -1745,7 +1746,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - What a note cannot hold is left out, which is MathML, inline SVG but a cover, the styling a book's CSS classes give and its footnotes, whose marks stay text.
   A book's text is not indexed until it is converted (user decision 2026-12-19).
 - War and Peace converts in 0.6–0.8 s to a 3.2 MB note of 387 headings, whose Outline takes 17–24 ms (AMCOMP's 20-core Xeon E5-2683 v4 under a load of 40–50, 2026-12-19).
-  A book is one page, as a note is (user decision 2026-12-19), and War and Peace's page first goes in over 10–13 s of the main thread, in batches the window draws between, and goes in again at its place in 7–8 s once the preview was let go, while Pride and Prejudice, 0.7 MB and 163 pictures, takes 2 s either way and a generated book of 2.7 MB in 360 chapters 4–6 s (`ACCENT_BENCH_EBOOK=time:`, a load of 14–19).
+  A book is one page, as a note is (user decision 2026-12-19), and War and Peace's page goes in over 6–7 s of the main thread, in batches the window draws between.
+  Its reading place, opened again or built again once the preview was let go, is jumped to from the batch that writes it with a page under it (user decision 2026-12-19), after 0.8 s of the main thread for a place a tenth into the book, 2.1 s a third in and 4.4–4.8 s five sixths in, where it waited for the whole page before, 5.1–5.6 s wherever it was (`ACCENT_BENCH_EBOOK=time:<book>@<percent>`, a load of 1–2).
+  Pride and Prejudice, 0.7 MB and 163 pictures, goes in whole in 2 s and a generated book of 2.7 MB in 360 chapters in 4–6 s (a load of 14–19).
   The 1 MB generated note's first render takes 2.4–2.7 s of the main thread on the same host, where the laptop takes 741 ms.
 
 ### Diagram

@@ -235,10 +235,16 @@ async fn convert(app: &Rc<App>) {
 }
 
 /// `book`, a generated book of that many chapters of about 8 KB of markdown each or the path of
-/// an ebook: its first render, its page rebuilt at the place it was left after the preview was let
-/// go, and a jump to its top and back, as `bench ebook-time` (DESIGN.md, Ebook).
+/// an ebook, then `@` and how far in its place is, in percent of its headings (83 unless said):
+/// its first render; then, that place taken, how long it takes its page to show
+/// that place and to be all in when the book is opened again and when its preview, let go, is
+/// built again; and a jump to its top and back, as `bench ebook-time` (DESIGN.md, Ebook).
 async fn time(app: &Rc<App>, book: &str) {
     const LONG: &str = "long.epub";
+    let (book, depth) = match book.rsplit_once('@') {
+        Some((book, depth)) => (book, depth.parse().unwrap_or(83)),
+        None => (book, 83),
+    };
     let bytes = match book.parse() {
         Ok(chapters) => Ok(accent_core::epub::fixture::large(chapters)),
         Err(_) => std::fs::read(book),
@@ -256,35 +262,39 @@ async fn time(app: &Rc<App>, book: &str) {
     let Some(book) = rendered.book() else { return };
     let rows = book.rows();
     let deep = rows
-        .get(rows.len() * 5 / 6)
+        .get(rows.len() * depth / 100)
         .map_or(1, |(_, _, at)| at.line + 1);
     rendered.scroll_to_line(deep);
     until("ebook-time", "the place taken", 30_000, || {
         book.place() != 1
     })
     .await;
+    glib::timeout_future(Duration::from_millis(500)).await;
     let at = book.place();
-    let back = || {
-        let p = rendered.preview();
-        p.as_ref()
-            .filter(|p| p.settled())
-            .and_then(|p| p.line_at_top())
-    };
-    let (rebuilt, beat) = (Instant::now(), native::Beat::start());
+    app.save_session();
+    // The book closed and opened again, and its page let go and built again, each timed to its
+    // place at the top and to its last batch.
+    app.close_page(&rendered.page);
+    drop((rendered, book));
+    let tab = || app.doc_for(LONG).and_then(|d| d.rendered().cloned());
+    let top = || tab()?.preview().as_ref()?.line_at_top();
+    let all_in = || tab().is_some_and(|r| r.preview().as_ref().is_some_and(|p| p.settled()));
+    let reopen = Placed::start();
+    app.open_path(LONG);
+    let reopen = reopen.at(|| top() == Some(at), all_in).await;
+    let reopen_at = top();
+    let Some(rendered) = tab() else { return };
+    let Some(book) = rendered.book() else { return };
+    let rebuild = Placed::start();
     rendered.bench_rebuild(app);
-    until("ebook-time", "the page rebuilt", 120_000, || {
-        back() == Some(at)
-    })
-    .await;
-    let rebuild_ms = ms_since(rebuilt);
-    let (_, rebuild_busy) = beat.stop();
-    let back_at = back();
+    let rebuild = rebuild.at(|| top() == Some(at), all_in).await;
+    let back_at = top();
     let beat = native::Beat::start();
     rendered.scroll_to_line(1);
-    until("ebook-time", "the top", 10_000, || back() == Some(1)).await;
+    until("ebook-time", "the top", 10_000, || top() == Some(1)).await;
     rendered.scroll_to_line(at);
     until("ebook-time", "the place again", 10_000, || {
-        back() == Some(at)
+        top() == Some(at)
     })
     .await;
     // The frames the two jumps drew, and what else the main thread did meanwhile.
@@ -295,10 +305,51 @@ async fn time(app: &Rc<App>, book: &str) {
     let loaded = pictures.iter().filter(|(_, loaded)| *loaded).count();
     println!(
         "bench ebook-time bytes={} blocks={blocks} headings={} pictures={loaded}/{} \
-         first_ms={first_ms:.0} first_busy_ms={first_busy:.0} rebuild_ms={rebuild_ms:.0} \
-         rebuild_busy_ms={rebuild_busy:.0} jump_busy_ms={jump_busy:.0} at={at} back_at={back_at:?}",
+         first_ms={first_ms:.0} first_busy_ms={first_busy:.0} reopen {reopen} \
+         rebuild {rebuild} jump_busy_ms={jump_busy:.0} at={at} reopen_at={reopen_at:?} back_at={back_at:?}",
         book.text().len(),
         rows.len(),
         pictures.len()
     );
+}
+
+/// How long a page took to show its place and to be all in: wall and main thread to the place,
+/// and wall to the last batch.
+struct Placed {
+    started: Instant,
+    beat: native::Beat,
+    place: (f64, f64),
+    all_in: f64,
+}
+
+impl Placed {
+    fn start() -> Placed {
+        Placed {
+            started: Instant::now(),
+            beat: native::Beat::start(),
+            place: (0.0, 0.0),
+            all_in: 0.0,
+        }
+    }
+
+    /// Wait for `placed`, then for `all_in`.
+    async fn at(mut self, placed: impl Fn() -> bool, all_in: impl Fn() -> bool) -> Placed {
+        until("ebook-time", "the place", 120_000, &placed).await;
+        let wall = ms_since(self.started);
+        let beat = std::mem::replace(&mut self.beat, native::Beat::start());
+        self.place = (wall, beat.stop().1);
+        until("ebook-time", "the last batch", 120_000, all_in).await;
+        self.all_in = ms_since(self.started);
+        self
+    }
+}
+
+impl std::fmt::Display for Placed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let ((wall, busy), all_in) = (self.place, self.all_in);
+        write!(
+            f,
+            "place_ms={wall:.0} place_busy_ms={busy:.0} all_in_ms={all_in:.0}"
+        )
+    }
 }

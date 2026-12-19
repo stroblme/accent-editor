@@ -200,8 +200,12 @@ struct Page {
     declared: RefCell<Rc<str>>,
     /// The latest render's number: an older one's worker answer, or batch, is dropped.
     generation: Cell<u64>,
-    /// Whether the latest render is all in; a scroll asked before waits in `pending`.
+    /// Whether the latest render is all in; a scroll asked before its line is in waits in
+    /// `pending`.
     settled: Cell<bool>,
+    /// Whether the blocks on show are the latest render's, going in by batches, so a place among
+    /// those in already can be jumped to before the last batch.
+    filling: Cell<bool>,
     /// Whether the blocks on show are a whole page, which a render can patch.
     whole: Cell<bool>,
     pending: Cell<Option<u32>>,
@@ -371,6 +375,7 @@ impl Page {
             declared: RefCell::new("".into()),
             generation: Cell::new(0),
             settled: Cell::new(true),
+            filling: Cell::new(false),
             whole: Cell::new(false),
             pending: Cell::new(None),
             defer: Cell::new(false),
@@ -472,7 +477,8 @@ impl Preview {
     }
 
     /// Bring source line `line` (1-based) to the top: the start of the element it is in; the
-    /// first, the page's own top. Waits for a render still landing and a view not laid out yet.
+    /// first, the page's own top. Waits for a render still landing to write that element, and
+    /// for a view not laid out yet.
     pub fn scroll_to_line(&self, line: u32) {
         self.page.scroll_to_line(line);
     }
@@ -583,7 +589,8 @@ impl Preview {
     /// `None` while a render or a jump is still landing, whose top is nobody's place.
     pub fn line_at_top(&self) -> Option<u32> {
         let page = &self.page;
-        if !page.settled.get() || page.pending.get().is_some() || page.view.height() == 0 {
+        let unwritten = !page.settled.get() && !page.filling.get();
+        if unwritten || page.pending.get().is_some() || page.view.height() == 0 {
             return None;
         }
         let (top, _) = page.view.line_at_y(page.view.visible_rect().y());
@@ -793,6 +800,7 @@ impl Page {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         self.settled.set(false);
+        self.filling.set(false);
         let page = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let laid = crate::work::caught("preview page", lay).await;
@@ -881,6 +889,7 @@ impl Page {
     fn show(self: &Rc<Self>, laid: Vec<Laid>, source: Rc<str>, generation: u64) {
         self.clear();
         self.whole.set(false);
+        self.filling.set(true);
         if let Some(frame) = &self.frame {
             frame.scroller.vadjustment().set_value(0.0);
         }
@@ -901,6 +910,7 @@ impl Page {
                 let shown = page.write(&mut end, next, &source);
                 page.shown.borrow_mut().push(shown);
             }
+            page.land_pending();
             if laid.peek().is_some() {
                 if std::mem::take(&mut first) {
                     page.defer.set(true);
@@ -1015,6 +1025,7 @@ impl Page {
     /// not estimated.
     fn settle(self: &Rc<Self>) {
         self.settled.set(true);
+        self.filling.set(false);
         code::settled();
         if self.frame.is_none() && self.sheet.is_none() {
             text::collapse_top(self);
@@ -1037,16 +1048,59 @@ impl Page {
         });
     }
 
+    /// Bring source line `line` to the top as soon as its block is in: at once, or from the batch
+    /// that writes it while a render goes in, the batches after it going on below. The blocks
+    /// above are in already, and GTK keeps the view's first paragraph where it is as it measures
+    /// them ([`jump`](Self::jump)), as it does while a picture above it is read.
+    ///
+    /// While the render goes in, the place also waits for a page of text written under it: GTK
+    /// clamps the view to the end of the text so far, which would leave the place up to a page
+    /// down the screen, and that place would then be taken as where the reader is.
     fn scroll_to_line(self: &Rc<Self>, line: u32) {
-        if !self.settled.get() || self.view.height() == 0 {
+        let at = (self.view.height() != 0 && self.holds_line(line)).then(|| {
+            self.iter_of_line(line)
+                .filter(|(_, top)| !top)
+                .map(|(at, _)| at)
+        });
+        let ready = at.as_ref().is_some_and(|at| {
+            self.settled.get() || at.as_ref().is_none_or(|at| self.page_under(at))
+        });
+        let Some(at) = at.filter(|_| ready) else {
             let first = self.pending.replace(Some(line)).is_none();
             if self.settled.get() && first {
                 self.when_laid_out();
             }
             return;
+        };
+        self.jump(at);
+    }
+
+    /// Whether a page of text is written under `at`, by GTK's measure of it so far, which only
+    /// grows as it measures the lines it has not yet.
+    fn page_under(&self, at: &gtk::TextIter) -> bool {
+        let below =
+            self.view.iter_location(&self.buffer.end_iter()).y() - self.view.iter_location(at).y();
+        below >= self.view.visible_rect().height()
+    }
+
+    /// Whether the block source line `line` is in has been written by the latest render: every
+    /// block of a settled one, or a filling one's as far as its batches have come.
+    fn holds_line(&self, line: u32) -> bool {
+        let written = || {
+            let shown = self.shown.borrow();
+            shown.last().is_some_and(|s| s.laid.block.lines.end > line)
+        };
+        self.settled.get() || (self.filling.get() && written())
+    }
+
+    /// The place asked for while a render goes in, once a batch has written its block.
+    fn land_pending(self: &Rc<Self>) {
+        if let Some(line) = self.pending.get()
+            && self.view.height() != 0
+            && self.holds_line(line)
+        {
+            self.scroll_to_line(line);
         }
-        let at = self.iter_of_line(line).filter(|(_, top)| !top);
-        self.jump(at.map(|(at, _)| at));
     }
 
     /// Where source line `line` (1-based) shows: the start of the element it is in, and whether
