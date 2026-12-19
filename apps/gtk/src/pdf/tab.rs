@@ -3,7 +3,7 @@
 //! `view.rs` requests and paints tiles without pdfium access. `render.rs` owns a thread per
 //! document. This module connects them and manages history, search and outline state.
 
-use super::protocol::Request;
+use super::protocol::{Compacted, Request};
 use super::ring;
 use super::{self as pdfview, Anchor, PdfView, PdfZoom, Span, render};
 use crate::loading;
@@ -48,6 +48,8 @@ pub enum Row {
 type NoteHook = Hook<dyn Fn(&str, usize)>;
 /// An export finished, with what it wrote or why it could not.
 type ExportHook = Hook<dyn Fn(&Rc<PdfTab>, Result<usize, String>)>;
+/// Compact PDF finished, with what it came to.
+type CompactHook = Hook<dyn Fn(&Rc<PdfTab>, &Compacted)>;
 /// The drawing could not be written, and why.
 type FailHook = Hook<dyn Fn(&Rc<PdfTab>, String)>;
 /// A width or a colour was picked on the ring for a tool.
@@ -250,6 +252,7 @@ pub struct PdfTab {
     pub(super) on_picked: TabHook,
     pub(super) on_note: NoteHook,
     pub(super) on_export: ExportHook,
+    pub(super) on_compacted: CompactHook,
     pub(super) on_save_failed: FailHook,
     /// Fired once the file on this machine holds what was drawn, for a vault whose real copy is
     /// somewhere else.
@@ -410,6 +413,7 @@ pub fn open(
         on_picked: Hook::default(),
         on_note: Hook::default(),
         on_export: Hook::default(),
+        on_compacted: Hook::default(),
         on_save_failed: Hook::default(),
         on_saved: Hook::default(),
         on_choice: Hook::default(),
@@ -793,6 +797,13 @@ impl PdfTab {
         self.ask(Request::Export { links, color });
     }
 
+    /// Write the file again as the objects the document still reaches, a field being filled in
+    /// first, and read it again from there: Undo starts over (Compact PDF).
+    pub fn compact(&self) {
+        self.fill_now();
+        self.ask(Request::Compact);
+    }
+
     /// The document as it now stands, strokes not yet saved included, with those highlights in
     /// `color`, written to `dest`; the file itself is left as it is. The receiver hears once how
     /// that went, or finds its sender gone when there is no document to copy.
@@ -1017,6 +1028,10 @@ impl PdfTab {
 
     pub fn connect_export(&self, f: impl Fn(&Rc<PdfTab>, Result<usize, String>) + 'static) {
         self.on_export.set(Rc::new(f));
+    }
+
+    pub fn connect_compacted(&self, f: impl Fn(&Rc<PdfTab>, &Compacted) + 'static) {
+        self.on_compacted.set(Rc::new(f));
     }
 
     /// Called when a drawing could not be written out, with the reason to say.

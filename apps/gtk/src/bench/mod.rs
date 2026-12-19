@@ -54,6 +54,7 @@ mod panes;
 mod paper;
 mod paste;
 mod pdf;
+mod pdf_compact;
 mod pdf_draw;
 mod pdf_form;
 mod pdf_hover;
@@ -345,6 +346,9 @@ use user_commands::bench_commands;
 ///   combo box's and a list box's options picked, Tab through every field, Space, Reset Form and
 ///   its push button, each against the file and undone, through XTEST, the page pictured under
 ///   `ACCENT_BENCH_SHOTS=<dir>`; writes and removes `form-drill.pdf`),
+///   `compact` (two strokes drawn and one undone and a page deleted, then Compact PDF from the
+///   tab's menu: the file shrinks to what is left, Undo empties, and a second Compact PDF has
+///   nothing to drop; writes and removes `compact-drill.pdf`),
 ///   `turned` (on a page turned by `/Rotate` and shown from a box whose corner is not 0 0, its
 ///   line selected by an XTEST drag, a pen stroke and a text of the Text tool each in the file
 ///   where the pointer put them and drawn there; writes and removes `turned-drill.pdf`),
@@ -935,6 +939,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "turned" {
                 return pdf_turned::bench_pdf_turned(&app);
+            }
+            if rel == "compact" {
+                return pdf_compact::run(&app);
             }
             if rel == "windows" {
                 return pdf_windows::bench_pdf_windows(&app);

@@ -934,3 +934,188 @@ fn an_encrypted_form_reads_its_fields_in_the_clear() {
     assert_eq!(fields[0].name, "secret name");
     assert_eq!(fields[0].value, Object::String(b"Grace".to_vec()));
 }
+
+/// Every object the trailer reaches, by number, each stream's `/Length` aside: the writer gives
+/// every stream its own, direct.
+fn live(pdf: &Pdf) -> BTreeMap<u32, Object> {
+    fn refs(object: &Object, out: &mut Vec<Ref>) {
+        match object {
+            Object::Ref(r) => out.push(*r),
+            Object::Array(items) => items.iter().for_each(|o| refs(o, out)),
+            Object::Dict(d) => d.0.iter().for_each(|(_, o)| refs(o, out)),
+            Object::Stream(s) => (s.dict.0.iter())
+                .filter(|(k, _)| k != b"Length")
+                .for_each(|(_, o)| refs(o, out)),
+            _ => {}
+        }
+    }
+    let (mut seen, mut todo) = (BTreeMap::new(), Vec::new());
+    refs(&Object::Dict(pdf.trailer().clone()), &mut todo);
+    while let Some(r) = todo.pop() {
+        if seen.contains_key(&r.num) || r.num == 0 {
+            continue;
+        }
+        let mut object = pdf.get(r).unwrap();
+        refs(&object, &mut todo);
+        if let Object::Stream(s) = &mut object {
+            s.dict.remove(b"Length");
+        }
+        if object != Object::Null {
+            seen.insert(r.num, object);
+        }
+    }
+    // The xref stream's own keys, which are the trailer's in such a file.
+    seen.retain(|_, o| {
+        o.as_dict().and_then(|d| d.get(b"Type")) != Some(&Object::Name(b"XRef".to_vec()))
+    });
+    seen
+}
+
+/// A page deleted and a stroke drawn and erased over two sessions: compacted, the file is one
+/// section of what the document still reaches, read the same, and neither is in it.
+#[test]
+fn compacting_drops_what_no_one_reaches() {
+    let base = classic();
+    let pdf = open(base.clone()).unwrap();
+    let mut first = Update::new(&pdf);
+    let stroke = first.add(Object::Stream(Stream {
+        dict: Dict::default(),
+        raw: b"1 0 0 RG 0 0 m 50 50 l S".to_vec(),
+    }));
+    let mut page = pdf.get(r(3)).unwrap().as_dict().cloned().unwrap();
+    page.set(b"Annots", Object::Array(vec![Object::Ref(stroke)]));
+    first.set(r(3), Object::Dict(page.clone()));
+    let once = [base, first.section()].concat();
+    let pdf = open(once.clone()).unwrap();
+    let mut second = Update::new(&pdf);
+    page.remove(b"Annots");
+    second.set(r(3), Object::Dict(page));
+    let mut tree = pdf.get(r(2)).unwrap().as_dict().cloned().unwrap();
+    tree.set(b"Kids", Object::Array(vec![Object::Ref(r(3))]));
+    tree.set(b"Count", Object::Int(1));
+    second.set(r(2), Object::Dict(tree));
+    let edited = [once, second.section()].concat();
+    let before = live(&open(edited.clone()).unwrap());
+
+    let bytes = compact(&pdf, Some(&second), &[r(3)]).unwrap();
+    assert!(
+        bytes.len() < edited.len(),
+        "{} of {}",
+        bytes.len(),
+        edited.len()
+    );
+    let after = open(bytes.clone()).unwrap();
+    assert!(!after.xref_is_stream());
+    assert_eq!(after.trailer().get(b"Prev"), None, "one section");
+    assert_eq!(after.pages().unwrap(), [r(3)]);
+    assert_eq!(after.get(r(4)).unwrap(), Object::Null, "the page deleted");
+    assert_eq!(
+        after.get(stroke).unwrap(),
+        Object::Null,
+        "the stroke erased"
+    );
+    assert_eq!(live(&after), before);
+    assert_eq!(memchr::memmem::find(&bytes, b"(second)"), None);
+}
+
+/// An outline, named destinations, links, an information dictionary and a form, each object read
+/// back as it was, in a table as the file had one; an empty signature field is no signature.
+#[test]
+fn compacting_keeps_every_live_object() {
+    let mut b = Build::new();
+    outlined(&mut b);
+    let at = b.table("/Size 41/Root 1 0 R/Info 40 0 R");
+    for bytes in [b.end(at), fixtures::form_document()] {
+        let pdf = open(bytes).unwrap();
+        let after = open(compact(&pdf, None, &pdf.pages().unwrap()).unwrap()).unwrap();
+        assert!(!after.xref_is_stream());
+        assert_eq!(live(&after), live(&pdf));
+        assert_eq!(after.trailer().get(b"Info"), pdf.trailer().get(b"Info"));
+    }
+}
+
+/// A file of object streams in an xref stream is written so again: its objects packed, not one in
+/// the clear, rather than each unpacked on its own, which grew a pdfTeX manual by a fifth.
+#[test]
+fn compacting_an_object_stream_file_packs_it_again() {
+    let (bytes, _) = compressed();
+    let pdf = open(bytes).unwrap();
+    let out = compact(&pdf, None, &pdf.pages().unwrap()).unwrap();
+    assert_eq!(memchr::memmem::find(&out, b"/Catalog"), None, "packed");
+    let after = open(out).unwrap();
+    assert!(after.xref_is_stream());
+    assert_eq!(live(&after), live(&pdf));
+    assert_eq!(note(&after, 4), b"second");
+}
+
+/// An encrypted file is written again under its own key: read through its handler as before, its
+/// text nowhere in the clear. Ghostscript's revision 2 file packs its objects into object streams.
+#[test]
+fn an_encrypted_file_compacts_under_its_own_key() {
+    let files = ghostscript()
+        .into_iter()
+        .chain([4, 6].map(fixtures::encrypted_document));
+    for bytes in files {
+        let pdf = open(bytes).unwrap();
+        let out = compact(&pdf, None, &pdf.pages().unwrap()).unwrap();
+        assert_eq!(memchr::memmem::find(&out, b" Tf"), None);
+        let after = open(out).unwrap();
+        assert_eq!(after.trailer().get(b"ID"), pdf.trailer().get(b"ID"));
+        assert_eq!(producer(&after), producer(&pdf));
+        assert_eq!(content(&after), content(&pdf));
+        assert_eq!(live(&after), live(&pdf));
+    }
+}
+
+/// A signature covers the bytes it was made over, which a rewrite moves: refused, however deep in
+/// the form its dictionary is.
+#[test]
+fn a_signed_file_is_refused() {
+    let mut objects = fixtures::form_objects();
+    let field = objects.last_mut().unwrap();
+    *field = field.replace(
+        "/T(sign)",
+        "/T(sign)/V<</Type/Sig/Filter/Adobe.PPKLite/ByteRange[0 10 20 30]/Contents<00>>>",
+    );
+    let pdf = open(fixtures::document_of(&objects)).unwrap();
+    let pages = pdf.pages().unwrap();
+    assert!(matches!(compact(&pdf, None, &pages), Err(Error::Signed)));
+}
+
+/// Pages deleted that bookmarks, a named destination, old-style ones and a link still lead to, as
+/// they do so that Undo puts a page back whole: compacted, they are gone, what named them leads
+/// nowhere, and the last one's number, the file's highest, is never given to an object a later
+/// session adds.
+#[test]
+fn a_deleted_page_goes_though_links_still_name_it() {
+    let mut b = Build::new();
+    outlined(&mut b);
+    b.obj(
+        1,
+        "<</Type/Catalog/Pages 2 0 R/Outlines 10 0 R/Names<</Dests 20 0 R>>\
+         /Dests<</old[4 0 R/Fit]/last[50 0 R/Fit]>>>>",
+    );
+    b.obj(
+        2,
+        "<</Type/Pages/Kids[3 0 R 4 0 R 50 0 R]/Count 3/MediaBox[0 0 200 100]>>",
+    );
+    b.obj(50, "<</Type/Page/Parent 2 0 R>>");
+    let at = b.table("/Size 51/Root 1 0 R/Info 40 0 R");
+    let pdf = open(b.end(at)).unwrap();
+    let mut update = Update::new(&pdf);
+    let mut tree = pdf.get(r(2)).unwrap().as_dict().cloned().unwrap();
+    tree.set(b"Kids", Object::Array(vec![Object::Ref(r(3))]));
+    tree.set(b"Count", Object::Int(1));
+    update.set(r(2), Object::Dict(tree));
+
+    let after = open(compact(&pdf, Some(&update), &[r(3)]).unwrap()).unwrap();
+    assert_eq!(after.pages().unwrap(), [r(3)]);
+    assert_eq!(after.get(r(4)).unwrap(), Object::Null);
+    assert_eq!(after.get(r(50)).unwrap(), Object::Null);
+    let titles: Vec<String> = (outline_of(&after).unwrap().into_iter())
+        .map(|(_, title, _)| title)
+        .collect();
+    assert_eq!(titles, ["One line", "Grund", "•Old", "Remote"]);
+    let next = Update::new(&after).add(Object::Null);
+    assert!(next.num > 50, "{next:?} takes a deleted page's number");
+}

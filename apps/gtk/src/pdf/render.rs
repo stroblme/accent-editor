@@ -14,7 +14,7 @@ use accent_core::search::Options;
 use anyhow::{Result, anyhow};
 use gtk::glib;
 
-use super::protocol::{Asker, Clipping, Pass, Request, fresh_id};
+use super::protocol::{Asker, Clipping, Compacted, Pass, Request, fresh_id};
 use super::{Highlights, LOWRES_W, PdfView, Reply, TILE, TileKey, Want};
 
 /// Open and own `PdfDoc` on the render thread until its sender is dropped. All pdfium calls
@@ -408,6 +408,7 @@ impl<'v> Session<'v> {
                 let copied = copy(&self.doc, &highlights, &self.path, &dest);
                 let _ = done.send(copied.map_err(|e| format!("{e:#}")));
             }
+            Request::Compact => return self.compact(),
             Request::Reload => return self.reload(),
             Request::Retarget(moved) => self.retarget(moved),
         }
@@ -809,6 +810,42 @@ impl<'v> Session<'v> {
         send(self.view, Reply::Exported(written));
     }
 
+    /// Write the document over its file as the objects it still reaches, unless someone else
+    /// wrote there since it was read, and read it again from there as a reload does, so Undo
+    /// starts over: its steps name the objects that went. The tab hears it as a save of the whole
+    /// file, which a remote vault uploads whole, then as a reload, then what it came to.
+    fn compact(&mut self) -> After {
+        let written = (self.doc.compacted())
+            .map_err(anyhow::Error::from)
+            .and_then(|compacted| match compacted {
+                pdf::Compacted::Smaller { bytes, before } => {
+                    let etag = accent_core::fs::write_bytes(&self.path, &bytes, self.etag)?;
+                    self.etag = Some(etag);
+                    let paged = std::mem::take(&mut self.ink.paged);
+                    let base_len = None;
+                    send(
+                        self.view,
+                        Reply::Saved {
+                            etag,
+                            paged,
+                            base_len,
+                        },
+                    );
+                    let after = bytes.len() as u64;
+                    Ok(Compacted::Smaller { before, after })
+                }
+                pdf::Compacted::Unchanged => Ok(Compacted::Unchanged),
+                pdf::Compacted::Signed => Ok(Compacted::Signed),
+            });
+        let compacted = written.unwrap_or_else(|e| Compacted::Failed(format!("{e:#}")));
+        let smaller = matches!(compacted, Compacted::Smaller { .. });
+        send(self.view, Reply::Compacted(compacted));
+        match smaller {
+            true => self.read_again(),
+            false => After::Next,
+        }
+    }
+
     /// Read the file again, unless it is still what this document was read from or last wrote.
     fn reload(&mut self) -> After {
         // Reported changed and still the file this document was read from or last wrote: a
@@ -817,8 +854,13 @@ impl<'v> Session<'v> {
         if self.etag.is_some() && accent_core::fs::Etag::of(&self.path).ok() == self.etag {
             return After::Next;
         }
-        // A file that will not open takes the document with it: what it showed is of a file that
-        // is not there any more. The tab waits for the next write.
+        self.read_again()
+    }
+
+    /// Open the file again in place of the document, as it is now. A file that will not open
+    /// takes the document with it: what it showed is of a file that is not there any more. The
+    /// tab waits for the next write.
+    fn read_again(&mut self) -> After {
         match open(&self.path) {
             Ok((fresh, sizes)) => {
                 self.doc = fresh;

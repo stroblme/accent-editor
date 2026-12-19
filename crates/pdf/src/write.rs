@@ -1,7 +1,7 @@
 //! Objects back into PDF syntax (ISO 32000-1 §7.3), as the reader reads them, and a document of
 //! one blank page.
 
-use crate::{Dict, Object, Ref};
+use crate::{Dict, Object, Ref, Stream};
 
 /// A real as PDF spells one: no exponent, at most six decimals, no trailing zeros.
 pub(crate) fn real(v: f64) -> String {
@@ -113,6 +113,34 @@ pub(crate) fn table(out: &mut Vec<u8>, rows: &[(Ref, u64)], free_head: bool) {
         for (r, offset) in run {
             out.extend(format!("{offset:010} {:05} n \n", r.generation).bytes());
         }
+    }
+}
+
+/// An xref stream (ISO 32000-1 §7.5.8) of `rows`, each an object's number and its three fields
+/// (type 0 free, 1 in the file, 2 in an object stream), with `trailer`'s keys: the second field as
+/// wide as its largest value needs, `/Index` naming the runs of consecutive numbers, unfiltered.
+pub(crate) fn xref_stream(rows: &[(u32, [u64; 3])], mut trailer: Dict) -> Stream {
+    let largest = rows.iter().map(|(_, [_, at, _])| *at).max().unwrap_or(0);
+    let widths = [1, (8 - largest.leading_zeros() as usize / 8).max(1), 2];
+    let (mut index, mut data) = (Vec::new(), Vec::new());
+    for run in rows.chunk_by(|a, b| b.0 == a.0 + 1) {
+        index.extend([
+            Object::Int(i64::from(run[0].0)),
+            Object::Int(run.len() as i64),
+        ]);
+        for (_, fields) in run {
+            for (field, width) in fields.iter().zip(widths) {
+                data.extend(&field.to_be_bytes()[8 - width..]);
+            }
+        }
+    }
+    let int = |n: usize| Object::Int(n as i64);
+    trailer.set(b"Type", Object::Name(b"XRef".to_vec()));
+    trailer.set(b"W", Object::Array(widths.map(int).to_vec()));
+    trailer.set(b"Index", Object::Array(index));
+    Stream {
+        dict: trailer,
+        raw: data,
     }
 }
 

@@ -444,6 +444,7 @@ impl App {
             "pdf-next-page" => self.with_pdf(|pdf| pdf.next_page()),
             "pdf-previous-page" => self.with_pdf(|pdf| pdf.previous_page()),
             "pdf-export-highlights" => self.export_highlights(),
+            "pdf-compact" => self.compact_pdf(),
             "pdf-reset-form" => self.with_pdf(|pdf| pdf.reset_form()),
             "pdf-go-to-source" => self.go_to_source(),
             "show-in-pdf" => self.show_in_pdf(),
@@ -1309,6 +1310,11 @@ pub fn label_of(action: &str) -> &str {
         .map_or(action, |(_, label, _)| *label)
 }
 
+/// What `action`'s palette row says under its name while nothing greys it out.
+pub fn note_of(action: &str) -> Option<&'static str> {
+    (catalog::NOTES.iter().find(|(name, _)| *name == action)).map(|(_, note)| *note)
+}
+
 /// Build the primary menu's file, vault, view and application sections for `key`.
 ///
 /// Omit unavailable vault operations. Shell windows offer Save Session and named sessions
@@ -1532,6 +1538,10 @@ pub fn fill_tab_menu(menu: &gio::Menu, tab: &TabMenu) {
             if !prints.is_empty() {
                 let section = gio::Menu::new();
                 for action in prints {
+                    section.append(Some(label_of(action)), Some(action));
+                }
+                if *kind == Some(Kind::Pdf) {
+                    let action = "win.pdf-compact";
                     section.append(Some(label_of(action)), Some(action));
                 }
                 menu.append_section(None, &section);

@@ -1,12 +1,14 @@
 //! accent's own PDF object layer: a lazy reader over a file's revisions ([`Pdf`]), what a
-//! document says of itself and where its links lead ([`Document`]), and the incremental update a
-//! session appends to a file ([`Update`]). It makes every PDF write, leaving pdfium to render and
-//! read text (DESIGN.md, Architecture, Crates).
+//! document says of itself and where its links lead ([`Document`]), the incremental update a
+//! session appends to a file ([`Update`]), and the file written again whole of what it still
+//! reaches ([`compact`]). It makes every PDF write, leaving pdfium to render and read text
+//! (DESIGN.md, Architecture, Crates).
 //!
 //! Pure Rust and free of `unsafe`, so it is tested on its own and builds for the musl host.
 
 #![forbid(unsafe_code)]
 
+mod compact;
 mod content;
 mod crypt;
 mod document;
@@ -25,6 +27,7 @@ mod xref;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 
+pub use compact::compact;
 pub use content::{Content, form};
 pub use document::{Bookmark, Dest, Document, Elsewhere, Info, Link, Remote, Target};
 pub use font::{SimpleFont, helvetica_width, winansi};
@@ -144,6 +147,9 @@ pub enum Error {
     TooManyObjects,
     #[error("unsupported PDF: {0}")]
     Unsupported(String),
+    /// A signature covers the file, which writing it again whole would break ([`compact`]).
+    #[error("refused PDF: it is signed, and writing it again would break its signatures")]
+    Signed,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

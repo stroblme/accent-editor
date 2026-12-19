@@ -216,6 +216,73 @@ fn a_save_appends_one_section_and_keeps_the_original_bytes() {
     ));
 }
 
+/// Two sessions of strokes drawn and erased and a page deleted, the second's last stroke not yet
+/// saved: compacted, the file is smaller, pdfium reads it with the strokes and the page left and
+/// the text on it, the deleted page gone though the outline and a link still lead to it, and
+/// compacting it again has nothing to drop.
+#[test]
+fn a_compacted_file_keeps_what_the_document_shows() {
+    let Some((dir, mut doc)) = open_tiny() else {
+        return;
+    };
+    let path = dir.path().join("tiny.pdf");
+    let pen = InkStyle {
+        width: 2.0,
+        rgba: [255, 0, 0, 255],
+        multiply: false,
+    };
+    let line = |y: f32| [(20.0, y), (60.0, y + 10.0), (100.0, y)];
+    let mut drawn = Vec::new();
+    for y in [10.0, 30.0, 50.0] {
+        drawn.push(doc.add_ink(0, &line(y), pen, 1.0).unwrap().1);
+    }
+    doc.take_ink(0, drawn[1]).unwrap();
+    doc.delete_page(1).unwrap();
+    doc.save_to(&path, None).unwrap();
+    let mut doc = PdfDoc::open(&path).unwrap();
+    doc.add_ink(0, &line(70.0), pen, 1.0).unwrap();
+
+    let Compacted::Smaller { bytes, before } = doc.compacted().unwrap() else {
+        panic!("nothing dropped");
+    };
+    assert_eq!(before, doc.save().unwrap().len() as u64);
+    assert!((bytes.len() as u64) < before, "{} of {before}", bytes.len());
+    let out = dir.path().join("compacted.pdf");
+    std::fs::write(&out, &bytes).unwrap();
+    let compacted = PdfDoc::open(&out).unwrap();
+    assert_eq!(compacted.page_count(), 1);
+    assert_eq!(compacted.inks(0).unwrap().len(), 3);
+    assert_eq!(page_texts(&compacted), ["Hello accent"]);
+    assert_eq!(memchr::memmem::find(&bytes, b"Second page"), None);
+    assert_eq!(
+        compacted.outline().unwrap().len(),
+        doc.outline().unwrap().len()
+    );
+    assert!(compacted.links(0).is_ok());
+    assert!(red_pixels(bytes).unwrap() > 0, "the strokes are drawn");
+    assert!(matches!(
+        compacted.compacted().unwrap(),
+        Compacted::Unchanged
+    ));
+}
+
+/// A form whose signature field holds a signature is not written again: Compact refuses it.
+#[test]
+fn a_signed_document_is_not_compacted() {
+    let Some((_dir, doc)) = open_pdf(&pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/SigFlags 3>>>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[4 0 R]>>".to_string(),
+        "<</Type/Annot/Subtype/Widget/FT/Sig/T(sign)/Rect[0 0 0 0]/P 3 0 R/V 5 0 R>>".to_string(),
+        "<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached\
+         /ByteRange[0 10 20 30]/Contents<00>>>"
+            .to_string(),
+    ])) else {
+        return;
+    };
+    assert!(matches!(doc.compacted().unwrap(), Compacted::Signed));
+}
+
 /// A file whose xref does not lead where it says is read through pdfium's repair once: the first
 /// save writes it whole, and a session on the saved file appends to it as to any other.
 #[test]

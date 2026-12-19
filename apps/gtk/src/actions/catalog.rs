@@ -280,6 +280,8 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.pdf-redo", "Redo PDF Edit", &[]),
     ("win.pdf-copy-link", "Copy Link to Selection", &[]),
     ("win.pdf-export-highlights", "Export Highlights to PDF", &[]),
+    // The file written again of what it still reaches (DESIGN.md, PDF).
+    ("win.pdf-compact", "Compact PDF", &[]),
     // A form's fields back to their defaults, as its own Reset button would (DESIGN.md, PDF Forms).
     ("win.pdf-reset-form", "Reset Form", &[]),
     // SyncTeX, both ways between a LaTeX build's PDF and its sources (`synctex.rs`); Ctrl+click
@@ -535,6 +537,13 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.menu", "Primary Menu", &["F10"]),
     ("win.about", "About accent", &[]),
 ];
+
+/// What a command's palette row says under its name while nothing greys it out: what it does that
+/// its name leaves unsaid.
+pub const NOTES: &[(&str, &str)] = &[(
+    "win.pdf-compact",
+    "Drops deleted pages and strokes for good, and clears Undo",
+)];
 
 #[cfg(test)]
 mod tests {

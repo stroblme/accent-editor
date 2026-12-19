@@ -79,6 +79,7 @@ const LABELS: &[(&str, &str)] = &[
     ("reveal", "win.reveal-in-sidebar"),
     ("print", "win.print"),
     ("export-pdf", "win.export-pdf"),
+    ("compact", "win.pdf-compact"),
     ("export-html", "win.export-html"),
     ("export-png", "win.export-png"),
     ("export-svg", "win.export-svg"),
@@ -125,10 +126,14 @@ fn file_verbs(f: &Facts) -> Vec<Vec<&'static str>> {
         sections.push(clip);
     }
     sections.push(names(f));
-    let prints: Vec<&str> = print_actions(f.prints)
+    let mut prints: Vec<&str> = print_actions(f.prints)
         .iter()
         .filter_map(|action| action.strip_prefix("win."))
         .collect();
+    // Compact PDF writes the file a tab has open, which only that tab can.
+    if f.at == At::Tab && f.prints == Some(Kind::Pdf) {
+        prints.push("compact");
+    }
     if !f.dir && !f.gone && !prints.is_empty() {
         sections.push(prints);
     }
@@ -179,6 +184,8 @@ pub fn file_sections(rel: &str, f: &Facts) -> Vec<gio::Menu> {
                     "move-to" => many(label(name), name, &[(rel.to_string(), f.dir)]),
                     // Paste puts things in the folder the row is or is in.
                     "paste" => verb(name, row_dir(Some((rel, f.dir)))),
+                    // The window's own command, on the tab the menu was opened on.
+                    "compact" => gio::MenuItem::new(Some(label(name)), Some("win.pdf-compact")),
                     _ => verb(name, rel),
                 });
             }
@@ -708,8 +715,8 @@ mod tests {
     }
 
     /// One file part for the tree, a tab and a Git row (DESIGN.md, Context menus), cut to what
-    /// each place can do: a tab adds Reveal in Sidebar, a host's file has Download…, a folder
-    /// prints nothing, and a Git row changes the file only through git.
+    /// each place can do: a tab adds Reveal in Sidebar and a PDF's Compact PDF, a host's file has
+    /// Download…, a folder prints nothing, and a Git row changes the file only through git.
     #[test]
     fn one_file_part_for_every_location() {
         let names = ["Copy Name", "Copy Relative Path", "Copy Absolute Path"];
@@ -768,11 +775,21 @@ mod tests {
                     "Reveal in Sidebar",
                     "Print…",
                     "Export as PDF…",
+                    "Compact PDF",
                     "Delete…"
                 ]
             ]
             .concat()
         );
+        // Compact PDF writes what a tab has open, which only that tab can.
+        let row = part(
+            "a.pdf",
+            Facts {
+                at: At::Tree,
+                ..pdf
+            },
+        );
+        assert!(!row.iter().any(|item| item == "Compact PDF"), "{row:?}");
         let folder = Facts {
             dir: true,
             paste: true,
@@ -855,10 +872,14 @@ mod tests {
     }
 
     /// An item whose verb is no action is greyed for good, and one with no label shows its verb.
+    /// Move to… has a picker of its own and Compact PDF is the window's command.
     #[test]
     fn every_verb_is_an_action_with_a_label() {
         for (verb, _) in LABELS {
-            assert!(*verb == "move-to" || run(verb).is_some(), "{verb}");
+            assert!(
+                matches!(*verb, "move-to" | "compact") || run(verb).is_some(),
+                "{verb}"
+            );
         }
         for at in [At::Tree, At::Tab, At::Git] {
             for (dir, remote, gone, paste) in

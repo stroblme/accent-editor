@@ -12,7 +12,8 @@ fixtures = []
 
 [dependencies]
 thiserror.workspace = true
-# FlateDecode, the one filter of the objects read here: xref and object streams (`filter`).
+# FlateDecode, the one filter of the objects read here: xref and object streams (`filter`), and
+# of those Compact PDF packs (`compact`).
 miniz_oxide = "0.9"
 # `memmem` for `startxref` at the end of a file and an `endstream` its `/Length` missed.
 memchr = "2"

@@ -8,7 +8,7 @@ use crate::write;
 use crate::{Dict, Object, Pdf, Ref, Result};
 
 /// The trailer keys a section writes itself, or that belong to an xref stream's dictionary.
-const OWN: &[&[u8]] = &[
+pub(crate) const OWN: &[&[u8]] = &[
     b"Prev",
     b"XRefStm",
     b"Size",
@@ -149,37 +149,14 @@ impl Update {
                 };
                 rows.push((own, xref));
                 trailer.set(b"Size", Object::Int(i64::from(self.next) + 1));
-                write::indirect(&mut out, own, &Object::Stream(xref_stream(&rows, trailer)));
+                let rows: Vec<_> = (rows.iter())
+                    .map(|(r, offset)| (r.num, [1, *offset, u64::from(r.generation)]))
+                    .collect();
+                let stream = write::xref_stream(&rows, trailer);
+                write::indirect(&mut out, own, &Object::Stream(stream));
             }
         }
         out.extend(format!("startxref\n{xref}\n%%EOF\n").bytes());
         out
-    }
-}
-
-/// An xref stream of `rows` with `trailer`'s keys: type 1 entries, the offset field as wide as
-/// the largest offset needs, unfiltered.
-fn xref_stream(rows: &[(Ref, u64)], mut trailer: Dict) -> crate::Stream {
-    let largest = rows.iter().map(|(_, offset)| *offset).max().unwrap_or(0);
-    let width = (8 - largest.leading_zeros() as usize / 8).max(1);
-    let (mut index, mut data) = (Vec::new(), Vec::new());
-    for run in rows.chunk_by(|a, b| b.0.num == a.0.num + 1) {
-        index.extend([
-            Object::Int(i64::from(run[0].0.num)),
-            Object::Int(run.len() as i64),
-        ]);
-        for (r, offset) in run {
-            data.push(1);
-            data.extend(&offset.to_be_bytes()[8 - width..]);
-            data.extend(r.generation.to_be_bytes());
-        }
-    }
-    let int = |n: usize| Object::Int(n as i64);
-    trailer.set(b"Type", Object::Name(b"XRef".to_vec()));
-    trailer.set(b"W", Object::Array(vec![int(1), int(width), int(2)]));
-    trailer.set(b"Index", Object::Array(index));
-    crate::Stream {
-        dict: trailer,
-        raw: data,
     }
 }

@@ -369,6 +369,19 @@ drill_pdf_turned() {
 		'bench turned typed under=true drawn=true'
 }
 
+# A stroke undone and a page deleted, then Compact PDF from the tab's menu, after Export as PDF…:
+# the file shrinks to the stroke and the pages left, the tab reads it again with Undo empty, and a
+# second Compact PDF has nothing to drop (DESIGN.md, PDF).
+drill_pdf_compact() {
+	test -e "$pdfium" || { echo "SKIPPED the Compact PDF drill: no libpdfium"; return 0; }
+	launch 60 ACCENT_BENCH_PDF=compact >"$dir/compact"
+	has "$dir/compact" \
+		'bench compact edited pages=2 inks=1 undo=true' \
+		'bench compact menu ["Print…", "Export as PDF…", "Compact PDF"]' \
+		'bench compact compacted toast=true smaller=true pages=2 inks=1 undo_empty=true' \
+		'bench compact again toast=Some("compact-drill.pdf has nothing to drop") same_size=true'
+}
+
 # On a PDF, through XTEST, a double click selects a word, a drag on from one grows by words, a
 # triple click selects the line and a fourth press starts over, as GTK's text view does, and a
 # double click takes what a note's does on `isn't`, `a,b` and `beta_gamma`; Ctrl+F takes a word

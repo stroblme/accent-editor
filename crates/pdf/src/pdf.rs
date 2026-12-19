@@ -19,7 +19,7 @@ pub struct Pdf {
     /// The security handler of an encrypted file, and the `/Encrypt` dictionary's own number,
     /// which it leaves alone.
     pub(crate) crypt: Option<Crypt>,
-    encryption: Option<Ref>,
+    pub(crate) encryption: Option<Ref>,
 }
 
 impl Pdf {

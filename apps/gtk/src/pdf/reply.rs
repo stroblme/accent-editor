@@ -76,6 +76,11 @@ impl PdfTab {
                     f(self, result);
                 }
             }
+            Reply::Compacted(compacted) => {
+                if let Some(f) = self.on_compacted.get() {
+                    f(self, &compacted);
+                }
+            }
             Reply::PageChanged(page, area, drawn) => {
                 self.page_heard(page);
                 // Both views keep painting what they have until the new render arrives, the strip

@@ -141,6 +141,11 @@ impl App {
             self,
             move |pdf, result| app.exported(pdf, result)
         ));
+        pdf.connect_compacted(glib::clone!(
+            #[weak(rename_to = app)]
+            self,
+            move |pdf, compacted| app.compacted(pdf, compacted)
+        ));
         // The notes name pages by number, and so do the pane's places: both follow a page edit.
         pdf.connect_repaged(glib::clone!(
             #[weak(rename_to = app)]
@@ -961,6 +966,33 @@ impl App {
                 // the page's own pixels carry them.
                 self.sync_pdf_links(pdf);
             }
+        }
+    }
+
+    /// Compact PDF, on the PDF the tab menu was opened on, else the one in front.
+    pub fn compact_pdf(&self) {
+        let page = (self.menu_page.borrow().clone()).or_else(|| self.tabs().selected_page());
+        let doc = page.and_then(|page| self.doc_for_page(&page));
+        if let Some(pdf) = doc.as_ref().and_then(Doc::pdf) {
+            pdf.compact();
+        }
+    }
+
+    /// What Compact PDF came to, in a toast naming the file.
+    fn compacted(&self, pdf: &pdftab::PdfTab, compacted: &super::Compacted) {
+        use super::Compacted;
+        let name = doc::file_name(&pdf.key()).to_string();
+        match compacted {
+            Compacted::Smaller { before, after } => self.toast(&format!(
+                "Compacted {name} from {} to {}",
+                glib::format_size(*before),
+                glib::format_size(*after)
+            )),
+            Compacted::Unchanged => self.toast(&format!("{name} has nothing to drop")),
+            Compacted::Signed => self.toast(&format!(
+                "{name} is signed, and compacting it would break its signatures"
+            )),
+            Compacted::Failed(why) => self.cannot(&format!("compact {name}"), why),
         }
     }
 

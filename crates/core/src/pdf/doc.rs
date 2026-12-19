@@ -61,6 +61,17 @@ impl Drop for PdfDoc {
     }
 }
 
+/// What Compact PDF makes of a document ([`PdfDoc::compacted`]).
+pub enum Compacted {
+    /// The file of what it still reaches, smaller than the `before` bytes of the document as it
+    /// now stands.
+    Smaller { bytes: Vec<u8>, before: u64 },
+    /// It would come out no smaller: there is nothing to drop.
+    Unchanged,
+    /// A signature covers the file, which writing it again would break.
+    Signed,
+}
+
 /// What pdfium reads: the base's first `base_len` bytes, then the session's section. The base is
 /// read at offsets (`pread`), so no file position is shared with anything else reading it.
 struct Tail {
@@ -506,6 +517,39 @@ impl PdfDoc {
         match self.repaired {
             false => crate::fs::write_appended(path, file, self.base_len, &self.section, expected),
             true => crate::fs::write_bytes(path, &self.save()?, expected),
+        }
+    }
+
+    /// The document as it now stands, strokes not yet saved included, written again as one file
+    /// of the objects it still reaches (`accent_pdf::compact`), so what its sessions left out of
+    /// reach goes: a deleted page, an erased stroke, a version a later save replaced. Nothing
+    /// reaches the disk here, and nothing changes in the document.
+    ///
+    /// pdfium reads the file back first, its pages counted against the document's, since it is to
+    /// take the place of the only copy.
+    pub fn compacted(&self) -> Result<Compacted> {
+        let before = self.base_len + self.section.len() as u64;
+        let pages = &self.cos.pages;
+        let bytes = match accent_pdf::compact(&self.cos.pdf, Some(&self.cos.update), pages) {
+            Err(accent_pdf::Error::Signed) => return Ok(Compacted::Signed),
+            written => written?,
+        };
+        if bytes.len() as u64 >= before {
+            return Ok(Compacted::Unchanged);
+        }
+        let shown = self.page_count();
+        let read = {
+            let _guard = lock();
+            // Declared after the guard, so it is closed under the lock.
+            let doc = (pdfium()?.load_pdf_from_byte_slice(&bytes, None))
+                .map_err(refused("read the compacted pdf"))?;
+            doc.pages().len() as usize
+        };
+        match read == shown {
+            true => Ok(Compacted::Smaller { bytes, before }),
+            false => Err(Error::Pdf(format!(
+                "the compacted pdf read {read} pages of {shown}"
+            ))),
         }
     }
 

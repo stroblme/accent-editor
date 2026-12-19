@@ -568,10 +568,15 @@ fn row_factory(
                     dir.set_text(rel);
                 }
                 Item::Command {
-                    label, accels, why, ..
+                    action,
+                    label,
+                    accels,
+                    why,
+                    ..
                 } => {
                     name.set_text(label);
-                    dir.set_text(why.as_deref().unwrap_or(""));
+                    let note = why.as_deref().or_else(|| actions::note_of(action));
+                    dir.set_text(note.unwrap_or(""));
                     row.set_sensitive(why.is_none());
                     let keys = kept.and_downcast::<gtk::Button>().unwrap_or_else(|| {
                         let keys = accel_button(item, &rebind);

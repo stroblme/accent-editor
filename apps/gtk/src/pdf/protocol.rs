@@ -100,6 +100,8 @@ pub enum Reply {
     Highlights(Highlights),
     /// An export finished: how many annotations it wrote, or why it could not.
     Exported(Result<usize, String>),
+    /// What Compact PDF came to ([`Request::Compact`]).
+    Compacted(Compacted),
     /// Every ink stroke of one page with its box and style, and every text and picture of ours
     /// on it, for the eraser to find, the Select tool to take hold of and the Text tool to type
     /// again, and how many erases the thread had answered when it read them: a list read before
@@ -153,6 +155,20 @@ pub enum Reply {
     /// The file was written into under the open document, which reads it as it goes: nothing
     /// more comes from this one until the file is read again.
     Changed,
+}
+
+/// What Compact PDF came to: written, the document's size before and after, or why not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Compacted {
+    Smaller {
+        before: u64,
+        after: u64,
+    },
+    /// Nothing to drop, so nothing written.
+    Unchanged,
+    /// A signature covers the file, which writing it again would break.
+    Signed,
+    Failed(String),
 }
 
 /// Identify the view requesting tiles so a newer request replaces only its own batch. Other
@@ -339,6 +355,9 @@ pub enum Request {
     /// Write the drawn-on document out, if anything was drawn since the last time. The channel,
     /// where there is one, is told when that is done — which is what the window close waits on.
     Save(Option<Sender<()>>),
+    /// Write the document again as the objects it still reaches, and read it again from there
+    /// (Compact PDF).
+    Compact,
     Reload,
     /// A rename landed: read and write this path from now on. The document itself is untouched —
     /// a rename moves no bytes — so nothing is re-opened and no tile is thrown away.
