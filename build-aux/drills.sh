@@ -713,7 +713,12 @@ drill_tasks() {
 # dialog holds the main loop for no write, so its `held_ms` stays under a second and is left out
 # of what is compared.
 drill_answer_doc() {
-	launch 180 ACCENT_BENCH_ANSWER=doc:answer.ipynb,answer.drawio >"$dir/answer-doc.out"
+	# A notebook's cell gone right after a caret move left libspelling checking its buffer, which
+	# warned, in about two runs of three.
+	launch 180 ACCENT_BENCH_ANSWER=doc:answer.ipynb,answer.drawio >"$dir/answer-doc.out" 2>"$dir/answer-doc.err" ||
+		{ cat "$dir/answer-doc.err" >&2; return 1; }
+	cat "$dir/answer-doc.err" >&2
+	! grep -q 'spelling_text_buffer_adapter_copy_text' "$dir/answer-doc.err" || return 1
 	sed -n 's/.* held_ms=\([0-9]*\).*/\1/p' "$dir/answer-doc.out" | awk '$1 >= 1000 { bad = 1 } END { exit bad }' ||
 		{ cat "$dir/answer-doc.out"; return 1; }
 	sed 's/ held_ms=[0-9]*//' "$dir/answer-doc.out" >"$dir/answer-doc"

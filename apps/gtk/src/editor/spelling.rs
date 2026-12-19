@@ -18,6 +18,15 @@ pub fn spell_adapter(
     view: &sourceview5::View,
 ) -> libspelling::TextBufferAdapter {
     let adapter = libspelling::TextBufferAdapter::new(buffer, &libspelling::Checker::default());
+    // The adapter can outlive its buffer, held by its own pause after a caret move, and its next
+    // check then asks the gone buffer for text and warns (ISSUES.md, libspelling). Turned off as
+    // the buffer goes, it drops the checks it has pending.
+    let weak = adapter.downgrade();
+    buffer.add_weak_ref_notify_local(move || {
+        if let Some(adapter) = weak.upgrade() {
+            adapter.set_enabled(false);
+        }
+    });
     view.insert_action_group("spelling", Some(&adapter));
     view.insert_action_group("spell", Some(&corrections(&adapter, buffer)));
     let model = items_of(&adapter);
