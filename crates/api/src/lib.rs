@@ -13,6 +13,7 @@ pub mod ffi;
 #[cfg(feature = "android")]
 uniffi::setup_scaffolding!();
 pub mod debug;
+mod ebook;
 mod error;
 mod flatpak;
 pub mod git_remote;

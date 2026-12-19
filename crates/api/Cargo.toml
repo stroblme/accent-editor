@@ -53,3 +53,5 @@ uniffi = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+# `epub::fixture`, the book the ebook tests read.
+accent-core = { workspace = true, features = ["fixtures"] }

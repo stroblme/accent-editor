@@ -12,7 +12,7 @@ use accent_core::path::{self, FileType, basename, parent_dir, stem};
 
 use super::{COMPLETIONS, empty_item};
 use crate::Backlink;
-use crate::language::{Completion, Fold, Location, Range, Symbol, pos_of, range_of};
+use crate::language::{Completion, Fold, Lines, Location, Range, Symbol, range_of};
 
 /// What the caret is inside of, and so what a completion offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,6 +393,7 @@ pub(crate) fn tag_candidates(tags: &[(String, i64)], prefix: &str) -> (Vec<Strin
 /// The headings as a tree: a heading is a child of the nearest one above it with a smaller
 /// level, and spans everything down to the next heading that is not below it.
 pub(crate) fn symbols_of(text: &str, headings: &[markdown::Heading]) -> Vec<Symbol> {
+    let lines = Lines::new(text);
     let mut out: Vec<Symbol> = Vec::new();
     // The path down the tree: one open ancestor per level, deepest last.
     let mut open: Vec<(u8, Symbol)> = Vec::new();
@@ -417,8 +418,8 @@ pub(crate) fn symbols_of(text: &str, headings: &[markdown::Heading]) -> Vec<Symb
             h.level,
             Symbol {
                 name: h.text.clone(),
-                range: range_of(text, &(h.range.start..end)),
-                selection: range_of(text, &h.range),
+                range: lines.range(&(h.range.start..end)),
+                selection: lines.range(&h.range),
                 children: Vec::new(),
             },
         ));
@@ -432,7 +433,8 @@ pub(crate) fn symbols_of(text: &str, headings: &[markdown::Heading]) -> Vec<Symb
 /// What can be hidden behind its first line: a heading's section, a fenced block, the
 /// frontmatter. A fold of a single line is no fold at all and is left out.
 pub(crate) fn folds_of(text: &str, a: &markdown::Analysis) -> Vec<Fold> {
-    let line = |byte: usize| pos_of(text, byte).line;
+    let lines = Lines::new(text);
+    let line = |byte: usize| lines.pos(byte).line;
     let mut out = Vec::new();
     for (i, h) in a.headings.iter().enumerate() {
         out.push(Fold {

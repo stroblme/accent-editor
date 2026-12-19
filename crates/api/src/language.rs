@@ -1704,6 +1704,39 @@ pub fn pos_of(text: &str, byte: usize) -> Pos {
     }
 }
 
+/// [`pos_of`] for many bytes of one text, its line starts found once: a long note's outline
+/// asks for two positions a heading.
+pub(crate) struct Lines<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    pub(crate) fn new(text: &'a str) -> Lines<'a> {
+        let breaks = text.match_indices('\n').map(|(i, _)| i + 1);
+        Lines {
+            text,
+            starts: std::iter::once(0).chain(breaks).collect(),
+        }
+    }
+
+    pub(crate) fn pos(&self, byte: usize) -> Pos {
+        let byte = byte.min(self.text.len());
+        let line = self.starts.partition_point(|&s| s <= byte) - 1;
+        Pos {
+            line: line as u32,
+            character: self.text[self.starts[line]..byte].chars().count() as u32,
+        }
+    }
+
+    pub(crate) fn range(&self, r: &std::ops::Range<usize>) -> Range {
+        Range {
+            start: self.pos(r.start),
+            end: self.pos(r.end),
+        }
+    }
+}
+
 /// Position → byte offset in `text`; `None` past the last line. A column past the line's end
 /// lands on its end.
 pub fn byte_of(text: &str, pos: Pos) -> Option<usize> {

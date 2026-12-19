@@ -16,6 +16,16 @@ fn a_note_is_outlined_from_its_text_alone() {
     );
 }
 
+/// One table of line starts gives every byte the position [`pos_of`] gives it.
+#[test]
+fn lines_place_every_byte_as_pos_of_does() {
+    let text = "é\nab\n\n日本語\nend";
+    let lines = Lines::new(text);
+    for (byte, _) in text.char_indices().chain([(text.len(), ' ')]) {
+        assert_eq!(lines.pos(byte), pos_of(text, byte), "byte {byte}");
+    }
+}
+
 #[test]
 fn positions_count_chars_not_bytes() {
     let text = "héllo\n[[wörld]]";
