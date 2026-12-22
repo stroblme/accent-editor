@@ -8,8 +8,10 @@
 //! to its ends, so a shape moved by its group moving, or an arrow re-routed by a shape it joins
 //! moving, is unchanged.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 
+use crate::edit::Placed;
 use crate::model::{Cell, CellId, File, Geometry, Page, Value, attr};
 use crate::style::{Color, parse_num};
 
@@ -221,6 +223,8 @@ fn page_diff(old: &Page, new: &Page) -> PageDiff {
         }
     }
     let moved = reordered(old, new, &by_id);
+    // Each page's measure, taken once for the cells that ask for it ([`Page::origin_in`]).
+    let measured = [OnceCell::new(), OnceCell::new()];
     for (j, b) in new.cells.iter().enumerate() {
         let kind = match by_id[j] {
             _ if same[j] => continue,
@@ -229,7 +233,7 @@ fn page_diff(old: &Page, new: &Page) -> PageDiff {
                 let a = &old.cells[i];
                 let aspects = Aspects {
                     order: moved[j],
-                    ..aspects(old, new, a, b)
+                    ..aspects(old, new, &measured, a, b)
                 };
                 if aspects == Aspects::default() {
                     continue;
@@ -273,14 +277,21 @@ fn but_id(c: &Cell) -> String {
     )
 }
 
-/// What changed about cell `a` of page `old`, which is `b` of page `new`, its order aside.
-fn aspects(old: &Page, new: &Page, a: &Cell, b: &Cell) -> Aspects {
+/// What changed about cell `a` of page `old`, which is `b` of page `new`, its order aside, the
+/// pages measured into `measured` as [`moved`] needs them.
+fn aspects(
+    old: &Page,
+    new: &Page,
+    measured: &[OnceCell<Placed>; 2],
+    a: &Cell,
+    b: &Cell,
+) -> Aspects {
     Aspects {
         parent: a.parent != b.parent,
         ends: a.source != b.source || a.target != b.target,
         label: a.label() != b.label(),
         data: data(&a.value) != data(&b.value),
-        geometry: moved(old, new, a, b),
+        geometry: moved(old, new, measured, a, b),
         // Written otherwise, such as with its keys in another order, is not drawn otherwise.
         style: a.style != b.style && a.style.resolve(a.edge) != b.style.resolve(b.edge),
         other: a.vertex != b.vertex || a.edge != b.edge || a.attrs != b.attrs || a.extra != b.extra,
@@ -303,13 +314,14 @@ fn data(v: &Value) -> Option<(&str, Vec<&(String, String)>)> {
 /// from the shape, so the point kept for it is not compared: draw.io moves that point along with
 /// an arrow moved with its shapes (`mxGeometry.translate`). A shape put under another parent is
 /// compared where it is on the page, as its stored place is now from that parent.
-fn moved(old: &Page, new: &Page, a: &Cell, b: &Cell) -> bool {
+fn moved(old: &Page, new: &Page, measured: &[OnceCell<Placed>; 2], a: &Cell, b: &Cell) -> bool {
     if a.geometry == b.geometry {
         return false;
     }
     let (mut ga, mut gb) = (own(a), own(b));
     if a.parent != b.parent
-        && let (Some(ra), Some(rb)) = (old.absolute_rect(&a.id), new.absolute_rect(&b.id))
+        && let Some(ra) = old.absolute_rect_in(&a.id, &measured[0])
+        && let Some(rb) = new.absolute_rect_in(&b.id, &measured[1])
     {
         if ra != rb {
             return true;

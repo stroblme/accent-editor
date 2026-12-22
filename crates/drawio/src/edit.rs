@@ -1,5 +1,6 @@
 //! Changing a diagram, with undo.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::Error;
@@ -862,14 +863,15 @@ pub fn remove(p: &mut Page, ids: &[CellId], drawn: &Scene) -> Result<(), Error> 
     check(p, ids)?;
     let gone = with_subtrees(p, topmost(p, ids));
     let cut = |end: &Option<CellId>| end.as_ref().is_some_and(|id| gone.contains(id));
-    let loose: Vec<CellId> = p
+    // Each with its origin as drawn, the page measured once for them all.
+    let measured = OnceCell::new();
+    let loose: Vec<(CellId, Point)> = p
         .cells
         .iter()
         .filter(|c| !gone.contains(&c.id) && (cut(&c.source) || cut(&c.target)))
-        .map(|c| c.id.clone())
+        .map(|c| (c.id.clone(), p.origin_in(&c.id, &measured)))
         .collect();
-    for id in loose {
-        let origin = p.origin_of(&id);
+    for (id, origin) in loose {
         let route = drawn.route(&id).unwrap_or_default().to_vec();
         let Some(cell) = p.cell_mut(&id) else {
             continue;
@@ -1765,21 +1767,22 @@ pub(crate) fn topmost(page: &Page, ids: &[CellId]) -> Vec<CellId> {
 // mxGraph.disconnectGraph, mxGraph.js 7459-7535; mxGraph.disconnectOnMove, 1557
 fn disconnect(page: &mut Page, top: &HashSet<CellId>, moved: &HashSet<CellId>, drawn: &Scene) {
     let stays = |end: &Option<CellId>| end.as_ref().is_some_and(|id| !moved.contains(id));
-    let edges: Vec<CellId> = page
+    // Each with its origin as drawn, the page measured once for them all.
+    let measured = OnceCell::new();
+    let edges: Vec<(CellId, Point)> = page
         .cells
         .iter()
         .filter(|c| c.edge && top.contains(&c.id) && (stays(&c.source) || stays(&c.target)))
-        .map(|c| c.id.clone())
+        .map(|c| (c.id.clone(), page.origin_in(&c.id, &measured)))
         .collect();
     if edges.is_empty() {
         return;
     }
-    for id in edges {
+    for (id, origin) in edges {
         // An edge not drawn (on a hidden layer) has no end to keep.
         let Some(route) = drawn.route(&id).filter(|p| p.len() >= 2) else {
             continue;
         };
-        let origin = page.origin_of(&id);
         let local = |p: Point| Some(Point::new(p.x - origin.x, p.y - origin.y));
         let Some(cell) = page.cell_mut(&id) else {
             continue;

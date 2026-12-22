@@ -1,6 +1,9 @@
 //! Diagram data that preserves unknown attributes, style keys, and child elements on save.
 
+use std::cell::OnceCell;
+
 use crate::Error;
+use crate::edit::Placed;
 use crate::geom::{Point, Rect};
 use crate::shapes::Stencils;
 use crate::style::{Color, Style, parse_num};
@@ -286,6 +289,12 @@ impl Page {
     /// the edge's route puts it, which the page does not hold, so that takes a measure of the
     /// whole page ([`crate::edit::Placed`]).
     pub fn origin_of(&self, id: &str) -> Point {
+        self.origin_in(id, &OnceCell::new())
+    }
+
+    /// [`Page::origin_of`], the whole page's measure taken into `placed` the first time a cell
+    /// asks for it, so that a loop over many cells of a page it does not change takes it once.
+    pub fn origin_in(&self, id: &str, placed: &OnceCell<Placed>) -> Point {
         let mut at = Point::default();
         let mut i = self.index_of(id);
         // A chain longer than the page has cells has walked a `parent` loop — which a hand-edited
@@ -315,11 +324,8 @@ impl Page {
                     at.x += on.x;
                     at.y += on.y;
                 }
-                // ponytail: the whole page placed for one cell, only for one inside a vertex on an
-                // edge, so 2,000 such cells measured one by one take 5 s in release (2026-12-19);
-                // hand the callers that loop a `Placed` if that ever matters.
                 (Some((_, id)), None) if parent.edge => {
-                    if let Some(corner) = crate::edit::Placed::of(self).label(id) {
+                    if let Some(corner) = placed.get_or_init(|| Placed::of(self)).label(id) {
                         return Point::new(at.x + corner.x, at.y + corner.y);
                     }
                 }
@@ -341,12 +347,18 @@ impl Page {
     /// A vertex's rectangle in page coordinates, unrotated; `None` for edges, layers and cells
     /// with relative geometry.
     pub fn absolute_rect(&self, id: &str) -> Option<Rect> {
+        self.absolute_rect_in(id, &OnceCell::new())
+    }
+
+    /// [`Page::absolute_rect`] with the page's measure shared through `placed`
+    /// ([`Page::origin_in`]).
+    pub fn absolute_rect_in(&self, id: &str, placed: &OnceCell<Placed>) -> Option<Rect> {
         let cell = self.cell(id)?;
         let g = cell
             .geometry
             .as_ref()
             .filter(|g| cell.vertex && !g.relative)?;
-        let o = self.origin_of(id);
+        let o = self.origin_in(id, placed);
         Some(Rect::new(o.x + g.x, o.y + g.y, g.width, g.height))
     }
 }

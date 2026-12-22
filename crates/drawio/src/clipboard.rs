@@ -4,6 +4,7 @@
 // accent; see crates/drawio/NOTICE.
 //! Read and write draw.io clipboard formats. [`crate::Editor::paste`] applies the paste.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::geom::Point;
@@ -37,6 +38,7 @@ pub fn copy(page: &Page, ids: &[CellId], drawn: &Scene) -> String {
         .map(|(i, c)| (c.id.as_str(), (i + 2).to_string()))
         .collect();
     let mut out = vec![Cell::root("0"), Cell::layer("1", "0")];
+    let measured = OnceCell::new();
     for cell in cells {
         let mut copy = cell.clone();
         copy.id = fresh[cell.id.as_str()].clone();
@@ -51,7 +53,7 @@ pub fn copy(page: &Page, ids: &[CellId], drawn: &Scene) -> String {
         if placed.contains(&cell.id)
             && let Some(g) = &mut copy.geometry
         {
-            let origin = page.origin_of(&cell.id);
+            let origin = page.origin_in(&cell.id, &measured);
             let route = drawn.route(&cell.id).unwrap_or_default();
             let ends = [
                 (

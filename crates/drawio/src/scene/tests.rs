@@ -983,6 +983,12 @@ fn a_cell_inside_a_label_on_an_arrow_is_placed_from_the_route() {
     assert!(near(Point::new(q.x, q.y), Point::new(122.0, 23.0)), "{q:?}");
     assert_eq!(s.bounds_of("q"), Some(q.grow(0.5)));
     assert_eq!(p.absolute_rect("q"), Some(q));
+    // One measure of the page for every cell that asks, none for a cell placed without it.
+    let measured = std::cell::OnceCell::new();
+    assert_eq!(p.origin_in("c", &measured), Point::default());
+    assert!(measured.get().is_none());
+    assert_eq!(p.absolute_rect_in("q", &measured), Some(q));
+    assert!(measured.get().is_some());
     // f leaves q's bottom straight down to c.
     let first = s.route("f").unwrap()[0];
     assert!(near(first, Point::new(124.0, 27.0)), "{first:?}");

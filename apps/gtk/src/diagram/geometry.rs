@@ -1072,15 +1072,16 @@ impl Sheet {
             .then(|| accent_drawio::scene::edge_label_at(route, g))
     }
 
-    /// Edge `id`'s waypoints, absolute.
+    /// Edge `id`'s waypoints, absolute. A cell without a list of them is not measured, which
+    /// inside a shape on an arrow takes the whole page ([`accent_drawio::Page::origin_of`]).
     pub fn waypoints(&self, id: &str) -> Vec<Point> {
+        let cell = self.page.cell(id);
+        let Some(points) = cell.and_then(|c| c.geometry.as_ref()?.points.clone()) else {
+            return Vec::new();
+        };
         let origin = self.page.origin_of(id);
-        let points = self
-            .page
-            .cell(id)
-            .and_then(|c| c.geometry.as_ref()?.points.clone());
         let at = |p: Point| Point::new(p.x + origin.x, p.y + origin.y);
-        points.unwrap_or_default().into_iter().map(at).collect()
+        points.into_iter().map(at).collect()
     }
 
     /// The shapes edge `id`'s source and target ends are on, and whether each is pinned there.
