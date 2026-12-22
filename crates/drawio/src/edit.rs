@@ -978,19 +978,23 @@ pub fn ungroup(p: &mut Page, ids: &[CellId]) -> Result<Vec<CellId>, Error> {
         };
         let children: Vec<CellId> = p.children(group).map(|c| c.id.clone()).collect();
         // Kept where they are on the page: moved by the corner they are placed from, the group's
-        // own or a port's place on its parent, a child placed on the group by fractions of it
-        // placed from the new parent instead.
+        // own or a port's place on its parent, a child placed on the group by fractions of it,
+        // a port, placed by its corner from the new parent instead, with no offset left to move
+        // its label.
         let shift = children.first().map(|c| p.origin_of(c)).unwrap_or_default();
         let into = p.origin_of(group);
-        let places: Vec<Option<Rect>> = children.iter().map(|c| p.absolute_rect(c)).collect();
-        for (id, place) in children.iter().zip(places) {
-            let relative = p
-                .cell(id)
-                .is_some_and(|c| c.vertex && c.geometry.as_ref().is_some_and(|g| g.relative));
-            match place.filter(|_| relative) {
+        let corner = Rect::new(shift.x, shift.y, 0.0, 0.0);
+        let size = p.cell(group).map_or((0.0, 0.0), |g| port_size(p, g));
+        for id in &children {
+            let port = (p.cell(id).filter(|c| c.vertex))
+                .and_then(|c| c.geometry.as_ref())
+                .filter(|g| g.relative)
+                .map(|g| crate::route::port_at(g, corner, size));
+            match port {
                 Some(r) => {
                     if let Some(g) = p.cell_mut(id).and_then(|c| c.geometry.as_mut()) {
-                        (g.x, g.y, g.relative) = (r.x - into.x, r.y - into.y, false);
+                        (g.x, g.y, g.relative, g.offset) =
+                            (r.x - into.x, r.y - into.y, false, None);
                     }
                 }
                 None => self::shift(p, id, shift.x - into.x, shift.y - into.y),

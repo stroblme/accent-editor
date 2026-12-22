@@ -611,6 +611,50 @@ fn ungrouping_a_port_keeps_what_it_holds_in_place() {
     assert_eq!(drawn(&e), Some(q.grow(0.5)));
 }
 
+/// Ungrouping a group that holds a port keeps the port and its label where they are drawn, placed
+/// by its corner from the group's parent, on a layer and inside a shape alike, and Undo gives
+/// both back.
+#[test]
+fn ungrouping_a_group_keeps_its_port_where_it_is_drawn() {
+    let mut port = Cell::new_vertex("p", "g", Rect::new(1.0, 0.5, 10.0, 10.0), "", "P");
+    let g = port.geometry.as_mut().unwrap();
+    (g.relative, g.offset) = (true, Some(Point::new(-5.0, -5.0)));
+    let shape = Cell::new_vertex("s", "g", Rect::new(0.0, 0.0, 40.0, 40.0), "", "");
+    // g at 100,50 on the page either way, the port centred on the middle of its right side.
+    for (parent, at) in [
+        ("1", Point::new(100.0, 50.0)),
+        ("v", Point::new(80.0, 40.0)),
+    ] {
+        let mut e = open([
+            Cell::new_vertex("v", "1", Rect::new(20.0, 10.0, 300.0, 300.0), "", ""),
+            Cell::new_vertex(
+                "g",
+                parent,
+                Rect::new(at.x, at.y, 100.0, 100.0),
+                "group",
+                "",
+            ),
+            shape.clone(),
+            port.clone(),
+        ]);
+        let before = e.page(0).unwrap().clone();
+        let drawn = |e: &Editor| scene(e.page(0).unwrap()).bounds_of("p");
+        let place = drawn(&e);
+        assert!(
+            place
+                .unwrap()
+                .contains_rect(&Rect::new(194.5, 94.5, 11.0, 11.0))
+        );
+        e.ungroup(0, &list(&["g"])).unwrap();
+        let page = e.page(0).unwrap();
+        assert!(page.cell("g").is_none());
+        assert_eq!(page.cell("p").unwrap().parent.as_deref(), Some(parent));
+        assert_eq!(drawn(&e), place, "in {parent}");
+        assert!(e.undo());
+        assert_eq!(e.page(0).unwrap(), &before);
+    }
+}
+
 #[test]
 fn a_paste_into_a_group_is_placed_from_its_corner() {
     let mut e = open([
