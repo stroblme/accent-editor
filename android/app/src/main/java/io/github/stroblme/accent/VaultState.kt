@@ -115,9 +115,12 @@ data class VaultState(
     val paused: Boolean = false,
     /** Files the walk has been through so far, for as long as one is running. */
     val scanned: Long = 0,
-    /** Index phase. During [Phase.SCAN], no files are available to browse. */
+    /** Index phase. During a first index's [Phase.SCAN], no files are available to browse. */
     val phase: Phase? = null,
-    /** Latch once indexed files are available; retain during rescans. */
+    /**
+     * Latch once indexed files are available, an earlier walk's ([listed]) or this one's; retain
+     * during rescans.
+     */
     val ready: Boolean = false,
     /**
      * Revision incremented as indexing publishes batches or finishes, triggering list refreshes.
@@ -225,6 +228,20 @@ data class VaultState(
         searched = query,
         searchFailed = hits.exceptionOrNull()?.let { failure("Cannot search", it) },
     )
+
+    /**
+     * [folders] listed into the tree. A row of the index's own says an earlier walk left files to
+     * browse, whatever this one has reached; a row read off the disk alone (id 0) says nothing.
+     * Files a scan has found so far are not files read, which [scanned] counts once [ready].
+     */
+    fun listed(folders: List<Pair<String, List<FileRow>>>): VaultState {
+        val held = folders.any { (_, rows) -> rows.any { it.id != 0L } }
+        return copy(
+            children = children + folders,
+            ready = ready || held,
+            scanned = if (held && phase == Phase.SCAN) 0 else scanned,
+        )
+    }
 
     /** Whether the still-opening vault for [picked] is still wanted. */
     fun waitsFor(picked: String): Boolean = opening && root == picked

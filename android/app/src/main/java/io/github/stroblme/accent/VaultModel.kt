@@ -103,9 +103,12 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
 
     /** The notes in the folders git ignores, as last walked, kept while the index's are reread. */
     @Volatile private var ignored: List<String> = emptyList()
+
+    /** The notes linked to and not written yet, as last listed, kept as [ignored] is. */
+    @Volatile private var missing: List<String> = emptyList()
     private val reload = Reload()
 
-    /** Those folders are being walked: the switcher's list may still grow. */
+    /** Those folders are being looked for or walked: the switcher's list may still grow. */
     private val _listing = MutableStateFlow(false)
     val listing: StateFlow<Boolean> = _listing.asStateFlow()
 
@@ -170,6 +173,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         _state.value = VaultState(root = root, opening = true)
         _names.value = null
         ignored = emptyList()
+        missing = emptyList()
         viewModelScope.launch {
             // Those of its files gone since, by a sync's delete or rename, are left behind.
             val opened = withContext(Dispatchers.IO) {
@@ -284,13 +288,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             sweep(v)
-            // The listing waits on the vault, which may be closed or replaced meanwhile.
-            if (!relist(v, _state.value.expanded)) return
-            // Stopped while it was still finding the files, a walk writes nothing, so whether
-            // there is anything to browse is whatever an earlier walk left behind.
-            if (stopped) {
-                _state.update { it.copy(ready = it.ready || !it.children[""].isNullOrEmpty()) }
-            }
+            relist(v, _state.value.expanded)
         } else if (touched.isNotEmpty()) {
             relist(v, touched.intersect(_state.value.children.keys))
         } else {
@@ -334,31 +332,35 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun load(walk: Boolean) {
-        val v = vault ?: return
-        // The ranker's copy is made here too, off the main thread, rather than at the first key.
-        fun publish(files: List<String>, missing: List<String>, aliases: List<NoteAlias>) {
-            val read = Corpus(files, ignored, missing, aliases).also { it.ranker }
-            if (vault === v) _names.value = read
-        }
+    private suspend fun load(walk: Boolean) = withContext(Dispatchers.IO) {
+        val v = vault ?: return@withContext
         // Not read, the names already listed stay: an empty switcher would say the vault is.
-        val (files, missing, aliases) = withContext(Dispatchers.IO) {
-            runCatching { Triple(v.filePaths(false), v.missingNotes(), v.noteAliases()) }
-                .onSuccess { (f, m, a) -> publish(f, m, a) }
-                .onFailure { logged("Cannot list the notes", it) }
-                .getOrNull()
-        } ?: return
-        if (!walk) return
-        _listing.value = true
+        fun <T> read(what: String, f: () -> T): T? =
+            runCatching(f).onFailure { logged(what, it) }.getOrNull()
+        fun publish(files: List<String>, aliases: List<NoteAlias>) {
+            val read = Corpus(files, ignored, missing, aliases)
+            if (vault === v) _names.value = read
+            // Its ranker is made here too, off the main thread, for the first key to find: after,
+            // as the copy it takes is the slow part and the rows of an empty query need none.
+            read.ranker
+        }
+        val (files, aliases) =
+            read("Cannot list the notes") { v.filePaths(false) to v.noteAliases() }
+                ?: return@withContext
+        publish(files, aliases)
+        // The rest reads the disk, all of the vault until its first walk has ended, so the
+        // index's names are up before it. The ignored folders come first: the missing notes are
+        // told from theirs by the walk they leave behind, and walk them again without it.
+        _listing.value = walk
         try {
-            withContext(Dispatchers.IO) {
-                val walked = runCatching { v.ignoredNotes(true) }
-                    .onFailure { logged("Cannot list the ignored notes", it) }
-                    .getOrNull() ?: return@withContext
-                if (vault !== v) return@withContext
-                ignored = walked
-                publish(files, missing, aliases)
-            }
+            val walked =
+                if (walk) read("Cannot list the ignored notes") { v.ignoredNotes(true) } else null
+            val unwritten = read("Cannot list the missing notes") { v.missingNotes() }
+            val now = (walked ?: ignored) to (unwritten ?: missing)
+            if (vault !== v || now == ignored to missing) return@withContext
+            ignored = now.first
+            missing = now.second
+            publish(files, aliases)
         } finally {
             _listing.value = false
         }
@@ -384,7 +386,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         }
         // A listing in the order the reader just left would put the tree back in it.
         return publishFor(v) {
-            if (it.order == order) it.copy(children = it.children + listed) else it
+            if (it.order == order) it.listed(listed) else it
         }
     }
 
@@ -830,6 +832,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             vault = null
             _names.value = null
             ignored = emptyList()
+            missing = emptyList()
             _state.value = VaultState()
         }
     }

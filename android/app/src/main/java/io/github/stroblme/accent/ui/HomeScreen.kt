@@ -313,7 +313,7 @@ private fun Empty(
                 !ready && scanned > 0 -> "%,d files found".format(scanned)
                 !ready -> "Looking for files…"
                 indexing && scanned > 0 -> "%,d files indexed. Ready to browse.".format(scanned)
-                // A walk over an index that already has files: the rescan a resume starts.
+                // A walk over an index that already has files: a later start's, or a resume's.
                 indexing -> "Indexing files…"
                 else -> "Open a file from Browse."
             },
