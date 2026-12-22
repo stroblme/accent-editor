@@ -64,8 +64,8 @@ const STOP: &[&str] = &[
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct ExploreArgs {
-    /// What to explore: a question in plain words, names, vault paths, `[[links]]` or `#tags`,
-    /// in any mix.
+    /// What to explore: a question in plain words, names, vault paths, `[[links]]`, `#tags` or a
+    /// `"quoted phrase"`, found as one literal text, in any mix.
     query: String,
     /// Most characters to answer with: 16000 when left out, 4000 to 24000.
     max_chars: Option<usize>,
@@ -82,7 +82,10 @@ struct Query {
     /// Files a path or a link names, in the question's order.
     pins: Vec<String>,
     tags: Vec<String>,
+    /// What to search for, a quoted phrase as one word.
     words: Vec<String>,
+    /// The files holding a quoted phrase, and the lines it is on.
+    quoted: Vec<(String, Option<u32>)>,
     /// The words written as code is, `Index::backlinks`, `links_from`, `Vault`: declarations'
     /// names, as written.
     names: Vec<String>,
@@ -263,7 +266,8 @@ fn pointers(s: &Shared, rel: &str, f: &Found) -> Result<Vec<String>, String> {
 }
 
 /// Parse explicit paths, `[[links]]`, and `#tags`; search the remaining significant words.
-/// A path with spaces may be the whole question or enclosed in backticks.
+/// A path with spaces may be the whole question or enclosed in backticks. Several words in double
+/// quotes are one phrase and no names, unless no file shown holds it.
 fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     let mut q = Query::default();
     let whole = query.trim().trim_matches(['`', '"', '\'']);
@@ -297,16 +301,26 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
             false => words.extend([part, " "]),
         }
     }
-    let tokens: Vec<&str> = words
-        .split_whitespace()
-        .map(|t| {
-            t.trim_start_matches(['"', '\'', '(', '*', '&'])
-                .trim_end_matches(['"', '\'', ',', ';', '!', '?', '*', '.', ':', ')'])
+    let mut tokens: Vec<&str> = Vec::new();
+    for (i, part) in words.split('"').enumerate() {
+        let phrase = part.split_whitespace().collect::<Vec<_>>().join(" ");
+        if i % 2 == 1 && phrase.contains(' ') {
+            let held = holding(s, &phrase)?;
+            if !held.is_empty() {
+                q.words.push(phrase.to_lowercase());
+                q.quoted.extend(held);
+                continue;
+            }
+        }
+        let bare = part.split_whitespace().map(|t| {
+            t.trim_start_matches(['\'', '(', '*', '&'])
+                .trim_end_matches(['\'', ',', ';', '!', '?', '*', '.', ':', ')'])
                 .trim_end_matches("()")
-        })
-        .filter(|t| !t.is_empty())
-        .collect();
-    // A few words with nothing to say between them are names, however they are written.
+        });
+        tokens.extend(bare.filter(|t| !t.is_empty()));
+    }
+    // A few words with nothing to say between them are names, however they are written; beside a
+    // phrase only the capitalised are, the others saying what it is.
     let said = |t: &str| !STOP.contains(&t.to_lowercase().as_str());
     let bag = tokens.iter().filter(|t| said(t)).count() <= 3
         && (tokens.iter().all(|t| said(t))
@@ -323,7 +337,10 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         let name = token
             .chars()
             .all(|c| c.is_alphanumeric() || "_:.".contains(c))
-            && (codey(token, i == 0) || bag && said(token));
+            && (codey(token, i == 0)
+                || bag
+                    && said(token)
+                    && (q.quoted.is_empty() || token.starts_with(char::is_uppercase)));
         if name && !q.names.iter().any(|n| n == token) {
             q.names.push(token.to_string());
         }
@@ -340,6 +357,18 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     }
     q.words.truncate(MAX_WORDS);
     Ok(q)
+}
+
+/// The shown files holding `phrase` as `search_notes` reads it, best first, a row for each of the
+/// at most five places listed of a file.
+fn holding(s: &Shared, phrase: &str) -> Result<Vec<(String, Option<u32>)>, String> {
+    let query = format!("\"{phrase}\"");
+    let hits = s.first_shown(
+        5 * SHOWN,
+        |n| s.vault.saved_search(&query, n).map_err(fail),
+        |h| &h.rel_path,
+    )?;
+    Ok(hits.into_iter().map(|h| (h.rel_path, h.line)).collect())
 }
 
 /// Whether a term has code syntax, such as `links_from`, `Index::backlinks`, or `camelCase`.
@@ -374,13 +403,17 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>, Vec<String>), Strin
         e.symbols.push(seed.sym.clone());
     }
     // So do the declarations named by the question's words, `settle_index` for "settle the
-    // index"; one named by two words or more is followed as one the question names.
+    // index"; one named by two words or more is followed as one the question names, where it
+    // names or quotes nothing.
     if !q.words.is_empty() {
-        let named = s.vault.symbols_by_words(&q.words, 12).map_err(fail)?;
+        let unnamed = q.names.is_empty() && q.quoted.is_empty();
+        let single = q.words.iter().filter(|w| !w.contains(' '));
+        let single: Vec<String> = single.cloned().collect();
+        let named = s.vault.symbols_by_words(&single, 12).map_err(fail)?;
         for (sym, held) in named.into_iter().filter(|(c, _)| shown(&c.rel_path)) {
             let e = found.entry(sym.rel_path.clone()).or_default();
             e.score += 2.0 * held as f64 / q.words.len() as f64;
-            if held >= 2 && q.names.is_empty() && seeds.len() < WORD_SEEDS {
+            if held >= 2 && unnamed && seeds.len() < WORD_SEEDS {
                 seeds.push(Seed {
                     sym: sym.clone(),
                     defs: 1,
@@ -410,6 +443,18 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>, Vec<String>), Strin
                 e.score += 1.0 / (1.0 + candidates.len() as f64 / 4.0);
                 e.title = title;
                 candidates.push(rel);
+            }
+        }
+        // One holding a phrase quoted comes after a declaration named, ahead of the others.
+        let mut quoted = HashSet::new();
+        for (rel, line) in &q.quoted {
+            let e = found.entry(rel.clone()).or_default();
+            e.lines.extend(line.map(|n| n as usize));
+            if quoted.insert(rel) {
+                e.score += 30.0;
+                if !candidates.contains(rel) {
+                    candidates.push(rel.clone());
+                }
             }
         }
         passages(s, &q.words, &candidates, &mut found);

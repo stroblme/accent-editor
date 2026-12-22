@@ -899,6 +899,39 @@ fn explore_ranks_by_links_and_answers_a_path_with_its_card() {
     c.close();
 }
 
+/// A phrase in double quotes is one text: a file holding it comes before the declarations of a word
+/// of it, which that word bare finds still. One no shown file holds is read as its words.
+#[test]
+fn explore_reads_a_quoted_phrase_as_one_text() {
+    let scratch = Scratch::new("phrase");
+    let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
+    write("keep.rs", "pub struct Keep;\nfn row(k: &Keep) {}\n").unwrap();
+    write("ui.rs", "fn ui() {\n    title(\"Keep Awake\");\n}\n").unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut explore = |query: &str| c.call("explore", json!({"query": query})).0.remove(0);
+
+    let named = "- `Keep` struct (keep.rs:1)";
+    for query in ["\"Keep Awake\"", "the \"keep  awake\" row"] {
+        let said = explore(query);
+        let first = said.split("### ").nth(1).unwrap_or_default();
+        assert!(first.starts_with("`ui.rs`"), "{query}: {said}");
+        assert!(first.contains("2\t    title(\"Keep Awake\");"), "{said}");
+        assert!(!said.contains(named), "{query}: {said}");
+    }
+    for query in ["Keep", "Keep \"Keep Awake\"", "\"Keep nowhere\""] {
+        let said = explore(query);
+        assert!(said.contains(named), "{query}: {said}");
+    }
+    // A file outside, which a symlink brings in, holds this one, and that goes unsaid.
+    let said = explore("\"secret kumquat\"");
+    assert!(
+        said.contains("### `a.md`") && !said.contains("link/"),
+        "{said}"
+    );
+    c.close();
+}
+
 #[test]
 fn explore_notebook_lines_match_searchable_cell_sources() {
     let scratch = Scratch::new("notebook-explore");
