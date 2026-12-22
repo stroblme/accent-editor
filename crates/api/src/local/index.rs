@@ -60,7 +60,8 @@ impl Local {
     }
 
     /// [`search`](Self::search) with the links the `hidden` files write counted by no qualifier
-    /// ([`Index::search_hiding`]), superseded as it is.
+    /// ([`Index::search_hiding`]), waiting for the connection as [`saved_search`](Self::saved_search)
+    /// does: an agent asks several at once and wants every answer.
     pub fn search_hiding(
         &self,
         query: &str,
@@ -68,7 +69,9 @@ impl Local {
         include_ignored: bool,
         hidden: &[String],
     ) -> Result<Vec<SearchHit>> {
-        Ok(self.supersede(|index| index.search_hiding(query, limit, include_ignored, hidden))?)
+        Ok(self
+            .searcher()
+            .search_hiding(query, limit, include_ignored, hidden)?)
     }
 
     /// See [`Index::qualifier_sources`].
@@ -214,13 +217,14 @@ impl Local {
         Ok(self.index().headings_matching(words, limit)?)
     }
 
-    /// Ranked as [`search`](Self::search) is, on the search connection and superseded with it.
+    /// Ranked as [`search`](Self::search) is, on the search connection, waiting for it as
+    /// [`search_hiding`](Self::search_hiding) does.
     pub fn rank_files(
         &self,
         words: &[String],
         limit: usize,
     ) -> Result<Vec<(String, Option<String>)>> {
-        Ok(self.supersede(|index| index.rank_files(words, limit))?)
+        Ok(self.searcher().rank_files(words, limit)?)
     }
 
     pub fn file_symbols(&self, rel: &str) -> Result<Vec<CodeSymbol>> {
@@ -252,7 +256,8 @@ impl Local {
         Ok(self.index().symbols_by_words(words, limit)?)
     }
 
-    /// Read on the search connection, as a search is: every code body holding the name's words.
+    /// Read on the search connection, as [`rank_files`](Self::rank_files) is: every code body
+    /// holding the name's words.
     pub fn mentions(
         &self,
         name: &str,
@@ -260,7 +265,7 @@ impl Local {
         calls: bool,
         limit: usize,
     ) -> Result<Vec<Mention>> {
-        Ok(self.supersede(|index| index.mentions(name, lang, calls, limit))?)
+        Ok(self.searcher().mentions(name, lang, calls, limit)?)
     }
 
     pub fn subtypes(&self, name: &str, limit: usize) -> Result<Vec<CodeSymbol>> {
@@ -658,6 +663,43 @@ mod tests {
             assert_eq!(first.join().unwrap().unwrap(), "first");
             assert!(second.join().unwrap().is_err());
             assert_eq!(third.join().unwrap().unwrap(), "third");
+        });
+    }
+
+    /// The queries an agent asks at once each answer, and neither they nor the pane's cancel the
+    /// other, however many wait for the search connection.
+    #[test]
+    fn queries_asked_at_once_by_an_agent_all_answer() {
+        let f = Fixture::open(VaultConfig::default());
+        let crate::vault::Backend::Local(local) = &f.vault.backend else {
+            unreachable!("the fixture is a local vault")
+        };
+        let words = ["ferris".to_string()];
+        let asked = std::sync::Barrier::new(5);
+        let held = local.searcher();
+        std::thread::scope(|s| {
+            let ask = |query: &'static str| {
+                let (asked, words) = (&asked, &words);
+                s.spawn(move || {
+                    asked.wait();
+                    match query {
+                        "words" => local.rank_files(words, 5).map(drop),
+                        "calls" => local
+                            .mentions("ferris", accent_core::code::Lang::Rust, true, 5)
+                            .map(drop),
+                        "text" => local.search_hiding("ferris", 5, false, &[]).map(drop),
+                        _ => local.search("ferris", 5, false).map(drop),
+                    }
+                })
+            };
+            let all = ["words", "calls", "text", "pane"].map(|q| (q, ask(q)));
+            asked.wait();
+            // For each to reach the connection.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(held);
+            for (query, answer) in all {
+                assert!(answer.join().unwrap().is_ok(), "{query} was cancelled");
+            }
         });
     }
 

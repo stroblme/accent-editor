@@ -83,7 +83,6 @@ pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<
         vault,
         scope,
         ready,
-        search: Mutex::new(()),
     });
     let server = Server {
         shared: shared.clone(),
@@ -152,8 +151,6 @@ struct Shared {
     /// The folders `agent_dirs` shows, `None` for the whole vault.
     scope: Option<Scope>,
     ready: Arc<Ready>,
-    /// Serialize agent searches because the vault cancels a preceding search.
-    search: Mutex<()>,
 }
 
 impl Shared {

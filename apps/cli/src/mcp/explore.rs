@@ -15,7 +15,7 @@ use rmcp::schemars;
 use serde::Deserialize;
 
 use super::graph::{self, Seed};
-use super::{Shared, fail, is_page_marker, locked};
+use super::{Shared, fail, is_page_marker};
 
 /// Default answer budget and allowed bounds for a requested budget.
 const BUDGET: usize = 16_000;
@@ -402,10 +402,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>, Vec<String>), Strin
 
     if !q.words.is_empty() {
         // The files the words rank highest, each scored again by its best passage.
-        let ranked = {
-            let _turn = locked(&s.search);
-            s.vault.rank_files(&q.words, CANDIDATES).map_err(fail)?
-        };
+        let ranked = s.vault.rank_files(&q.words, CANDIDATES).map_err(fail)?;
         let mut candidates: Vec<String> = Vec::new();
         for (rel, title) in ranked {
             if shown(&rel) {

@@ -16,9 +16,7 @@ use rmcp::{schemars, tool, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{
-    MAX_OUT, Server, Shared, answer, etag_string, explore, fail, image_type, line_at, locked,
-};
+use super::{MAX_OUT, Server, Shared, answer, etag_string, explore, fail, image_type, line_at};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct SearchArgs {
@@ -336,14 +334,11 @@ impl Server {
                 .into_iter()
                 .filter(|rel| !s.shown(rel))
                 .collect();
-            let hits = {
-                let _turn = locked(&s.search);
-                s.first_shown(
-                    limit,
-                    |n| s.vault.search_hiding(&a.query, n, ignored, &hidden).map_err(fail),
-                    |h| &h.rel_path,
-                )?
-            };
+            let hits = s.first_shown(
+                limit,
+                |n| s.vault.search_hiding(&a.query, n, ignored, &hidden).map_err(fail),
+                |h| &h.rel_path,
+            )?;
             let rows: Vec<Value> = hits
                 .into_iter()
                 .map(|h| {

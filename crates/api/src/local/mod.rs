@@ -315,8 +315,9 @@ impl Local {
     }
 
     /// Run a search query, interrupting the previous query and skipping stale
-    /// waiters so rows for the latest typing appear promptly. Git directory
-    /// and Replace All file-list queries share the connection but are not cancelled.
+    /// waiters so rows for the latest typing appear promptly. For the Search pane's
+    /// queries alone: git directory, Replace All file-list, saved-search and agent
+    /// queries share the connection but are not cancelled.
     fn supersede<T>(
         &self,
         query: impl FnOnce(&Index) -> accent_core::Result<T>,
