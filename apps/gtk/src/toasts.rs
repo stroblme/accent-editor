@@ -6,16 +6,24 @@
 //!
 //! The widgets use Adwaita's `toast` styling and announcements. Pointer hover or keyboard
 //! focus pauses expiry; Escape dismisses the newest.
+//!
+//! A toast fades in and out where it stands. Once nothing in the pile is fading, the toasts above
+//! one that went slide down over the room it left ([`Toasts::settle`]).
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::{gdk, glib};
+
+use crate::widgets::FADE_MS;
 
 /// How many toasts stand at once.
 const MAX: usize = 3;
+
+/// The room between two toasts, in pixels: a margin above each, which takes no press.
+const GAP: i32 = 6;
 
 /// What a toast says and offers.
 pub struct Toast {
@@ -63,6 +71,11 @@ pub struct Toasts {
     pile: Pile,
     /// The toasts standing, newest first, each under its key.
     up: RefCell<Vec<(Option<String>, Rc<Up>)>>,
+    /// The toasts faded out that still hold their room open, each with how much of it there was
+    /// as the closing last started.
+    gaps: RefCell<Vec<(gtk::Revealer, i32)>>,
+    /// What closes the gaps.
+    close: adw::TimedAnimation,
 }
 
 /// A toast standing: its widget, and the timeout that takes it away unless something holds it.
@@ -78,7 +91,6 @@ impl Toasts {
     pub fn new(child: &impl IsA<gtk::Widget>) -> Rc<Self> {
         let pile: Pile = glib::Object::builder()
             .property("orientation", gtk::Orientation::Vertical)
-            .property("spacing", 6)
             .property("halign", gtk::Align::Center)
             .property("valign", gtk::Align::End)
             .property("margin-start", 12)
@@ -88,10 +100,31 @@ impl Toasts {
         pile.add_css_class("accent-toasts");
         let overlay = gtk::Overlay::builder().child(child).build();
         overlay.add_overlay(&pile);
-        let toasts = Rc::new(Toasts {
-            overlay,
-            pile,
-            up: RefCell::default(),
+        let toasts = Rc::new_cyclic(|weak: &Weak<Toasts>| {
+            let toasts = weak.clone();
+            let target = adw::CallbackAnimationTarget::new(move |left| {
+                let Some(toasts) = toasts.upgrade() else {
+                    return;
+                };
+                for (gap, room) in toasts.gaps.borrow().iter() {
+                    gap.set_height_request((f64::from(*room) * left).round() as i32);
+                }
+            });
+            let close = adw::TimedAnimation::new(&pile, 1.0, 0.0, FADE_MS, target);
+            close.set_easing(adw::Easing::EaseOutCubic);
+            let toasts = weak.clone();
+            close.connect_done(move |_| {
+                if let Some(toasts) = toasts.upgrade() {
+                    toasts.drop_gaps();
+                }
+            });
+            Toasts {
+                overlay,
+                pile,
+                up: RefCell::default(),
+                gaps: RefCell::default(),
+                close,
+            }
         });
         // Escape takes the newest away, as it takes libadwaita's one toast, and goes on to the
         // window when none stands.
@@ -133,10 +166,11 @@ impl Toasts {
         let up = self.draw(toast.title, toast.button, toast.timeout);
         let gone = push(&mut self.up.borrow_mut(), toast.key, up.clone());
         for up in gone {
-            hide(&up);
+            self.hide(&up);
         }
         self.pile.prepend(&up.revealer);
         up.revealer.set_reveal_child(true);
+        self.settle();
         self.start(&up);
         self.overlay
             .announce(&announcement, gtk::AccessibleAnnouncementPriority::Medium);
@@ -146,25 +180,47 @@ impl Toasts {
     #[cfg(feature = "bench")]
     pub fn dismiss_all(&self) {
         for (_, up) in self.up.take() {
-            hide(&up);
+            self.hide(&up);
         }
+    }
+
+    /// Take away the toast saying `title`, as its Dismiss does.
+    #[cfg(feature = "bench")]
+    pub fn dismiss_titled(&self, title: &str) {
+        let up = (self.up.borrow().iter())
+            .find(|(_, up)| titled(&up.revealer).as_deref() == Some(title))
+            .map(|(_, up)| up.clone());
+        if let Some(up) = up {
+            self.dismiss(&up);
+        }
+    }
+
+    /// The toasts on screen, those fading out among them, top to bottom: the title, whether it is
+    /// fading, and the top and the height in the document column.
+    #[cfg(feature = "bench")]
+    pub fn places(&self) -> Vec<(String, bool, f32, f32)> {
+        (self.revealers().iter())
+            .filter_map(|revealer| {
+                let at = revealer.compute_bounds(&self.overlay)?;
+                Some((titled(revealer)?, fading(revealer), at.y(), at.height()))
+            })
+            .collect()
     }
 
     /// The titles of the toasts standing, top to bottom, as the pile draws them.
     #[cfg(feature = "bench")]
     pub fn shown(&self) -> Vec<String> {
-        let mut titles = Vec::new();
-        let mut child = self.pile.first_child().and_downcast::<gtk::Revealer>();
-        while let Some(revealer) = child {
-            let title = revealer.child().and_then(|toast| toast.first_child());
-            if let Some(title) = title.and_downcast::<gtk::Label>()
-                && revealer.reveals_child()
-            {
-                titles.push(title.label().to_string());
-            }
-            child = revealer.next_sibling().and_downcast();
-        }
-        titles
+        (self.revealers().iter())
+            .filter(|revealer| revealer.reveals_child())
+            .filter_map(titled)
+            .collect()
+    }
+
+    /// The pile top to bottom: the toasts standing, those fading out and the gaps.
+    fn revealers(&self) -> Vec<gtk::Revealer> {
+        std::iter::successors(self.pile.first_child(), |child| child.next_sibling())
+            .filter_map(|child| child.downcast().ok())
+            .collect()
     }
 
     /// Wire toast controls and expiry, pausing timeout while hovered or focused.
@@ -191,8 +247,9 @@ impl Toasts {
                 .build(),
         );
         let revealer = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .transition_type(gtk::RevealerTransitionType::Crossfade)
             .halign(gtk::Align::Center)
+            .margin_top(GAP)
             .child(&toast)
             .build();
         let up = Rc::new(Up {
@@ -251,13 +308,10 @@ impl Toasts {
         toast.add_controller(motion);
         toast.add_controller(focus);
 
-        // Gone from the pile once it has slid away, at once where animations are off.
-        up.revealer.connect_child_revealed_notify(|revealer| {
-            if !revealer.reveals_child()
-                && !revealer.is_child_revealed()
-                && let Some(pile) = revealer.parent().and_downcast::<gtk::Box>()
-            {
-                pile.remove(revealer);
+        let toasts = Rc::downgrade(self);
+        up.revealer.connect_child_revealed_notify(move |revealer| {
+            if let Some(toasts) = toasts.upgrade() {
+                toasts.faded(revealer);
             }
         });
         up
@@ -267,7 +321,65 @@ impl Toasts {
         self.up
             .borrow_mut()
             .retain(|(_, standing)| !Rc::ptr_eq(standing, up));
-        hide(up);
+        self.hide(up);
+    }
+
+    /// Fade `up` out where it stands, its timeout with it.
+    fn hide(&self, up: &Up) {
+        if let Some(timer) = up.timer.take() {
+            timer.remove();
+        }
+        up.revealer.set_can_target(false);
+        up.revealer.set_reveal_child(false);
+        self.settle();
+    }
+
+    /// `revealer`'s fade has run out. One faded out would go on asking for its toast's height, so
+    /// it is emptied and asks for the room it had, the margin above it included, until
+    /// [`settle`](Self::settle) has closed that.
+    fn faded(&self, revealer: &gtk::Revealer) {
+        if !revealer.reveals_child() {
+            // Told again by a revealer turned round before it had shown anything.
+            let known = self.gaps.borrow().iter().any(|(gap, _)| gap == revealer);
+            if known || revealer.parent().is_none() {
+                return;
+            }
+            let room = match revealer.height() {
+                0 => 0,
+                height => height + GAP,
+            };
+            revealer.set_child(gtk::Widget::NONE);
+            revealer.set_margin_top(0);
+            revealer.set_height_request(room);
+            self.gaps.borrow_mut().push((revealer.clone(), room));
+        }
+        self.settle();
+    }
+
+    /// Close the gaps from wherever an earlier closing left them, or hold them while a toast is
+    /// fading: closing one moves every toast above it, and a toast fades where it stands.
+    fn settle(&self) {
+        if self.revealers().iter().any(fading) {
+            self.close.pause();
+            // Toasts coming faster than they fade leave no moment to close in, and the pile would
+            // grow out of the window.
+            if self.gaps.borrow().len() >= 2 * MAX {
+                self.drop_gaps();
+            }
+            return;
+        }
+        for (gap, room) in self.gaps.borrow_mut().iter_mut() {
+            *room = gap.height_request();
+        }
+        if !self.gaps.borrow().is_empty() {
+            self.close.play();
+        }
+    }
+
+    fn drop_gaps(&self) {
+        for (gap, _) in self.gaps.take() {
+            self.pile.remove(&gap);
+        }
     }
 
     /// Hold `up`'s timeout while `on`, and start it again once nothing holds it.
@@ -304,13 +416,19 @@ impl Toasts {
     }
 }
 
-/// Slide `up` away, its timeout with it.
-fn hide(up: &Up) {
-    if let Some(timer) = up.timer.take() {
-        timer.remove();
-    }
-    up.revealer.set_can_target(false);
-    up.revealer.set_reveal_child(false);
+/// Whether the toast in `revealer` is part way in or out.
+fn fading(revealer: &gtk::Revealer) -> bool {
+    revealer.reveals_child() != revealer.is_child_revealed()
+}
+
+/// What the toast in `revealer` says.
+#[cfg(feature = "bench")]
+fn titled(revealer: &gtk::Revealer) -> Option<String> {
+    let label = revealer
+        .child()?
+        .first_child()
+        .and_downcast::<gtk::Label>()?;
+    Some(label.label().to_string())
 }
 
 /// Put `new` on top of `up`, newest first, and take off what it displaces: the toast standing

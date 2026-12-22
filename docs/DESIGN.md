@@ -3075,6 +3075,8 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Toasts stack at the bottom centre, the newest on top, three at most, a fourth taking the oldest away: `AdwToastOverlay` shows one and queues the rest, so a newer toast waited behind every older one.
   Each goes on its own timeout, held while the pointer is over it or it has the keyboard; Escape takes the newest away, and what is on screen is all the history there is.
   A toast may carry a key, and a newer one under the same key takes its place.
+  A toast never moves while it fades, in or out (user decision 2026-12-22).
+  A new one appears on top without moving those below, and one that goes, by its timeout, a press, a newer one under its key or a fourth, holds its room until nothing in the pile is fading, when those above it slide down over the room, so a toast coming or going meanwhile holds the slide where it is (`Toasts::settle`, `ACCENT_BENCH_CHROME=toasts`).
   The pile is ours (`toasts.rs`), each toast under Adwaita's own `toast` CSS node and announced as libadwaita announces its own; the gaps around the toasts take no click from the document.
 - A sync conflict copy raises the banner on the tab showing its file, any text file, and never a toast per copy: on a synced vault that is a wall of them at startup.
   Conflicts on files nobody has open are counted at the end of the "Indexed N files" toast.
@@ -3117,7 +3119,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 
 - Every fade, crossfade and slide takes 250 ms and eases out, libadwaita's ease-out cubic (`widgets::FADE_MS`, user decision 2026-10-28): GtkRevealer's own default, which a revealer keeps and a stack is set to, a stylesheet transition writing the easing out (`widgets::CSS_EASING`).
   Switches crossfade and new pages fade in: the sidebar's panes, a tab picked in the pane the reader is in (a newly opened one too), a PDF's pages on their first open, a file's loading page once its open has taken 160 ms and its document crossfading in from it (Loading), the PDF's "Cannot Open" page, the card a held `Ctrl+Tab` shows, and each new output of a notebook's run (Notebook).
-  A toast slides into the pile and out of it, and the toasts slide out of the status bar's way in presentation mode.
+  A toast fades in and out where it stands, and only then do the toasts above one that went slide down over its room (States), while in presentation mode they all slide out of the status bar's way.
   A diagram's page pulled off its edge by the wheel springs back the same way (Diagram).
 - Buttons a hover brings slide in where they take room (a list row's, Sidebar) and fade where they keep it or lie over something (a branch's trash, a page thumbnail's round buttons and its number, an Outline row's number, a notebook's add strips); the Search pane's replace row and a folder field's list slide open.
   The line numbers brighten as the pointer comes into the gutter and dim again as it leaves, one fade that turns round where it is (Typography).

@@ -107,6 +107,24 @@ drill_opens() {
 	expect opens opens
 }
 
+# A toast fades where it stands, and the ones above one that went come down only after it, held
+# while another fades (DESIGN.md, States).
+drill_toasts() {
+	launch 60 ACCENT_BENCH_CHROME=toasts >"$dir/toasts"
+	went='fades=true still=true waits=true slides=true steps=true'
+	has "$dir/toasts" \
+		'bench toasts comes fades=true still=true' \
+		'bench toasts above fades=true still=true below_kept=true' \
+		'bench toasts pressed toast=true gap=false going=false' \
+		"bench toasts goes $went" \
+		"bench toasts fourth $went" \
+		"bench toasts keyed_goes $went" \
+		'bench toasts overlap fades=true still=true left=["again"] foot_kept=true' \
+		'bench toasts at_once fades=false still=true waits=true slides=true steps=false left=["six"] foot_kept=true' \
+		'bench toasts four shown=["four", "three", "two"]' \
+		'bench toasts keyed shown=["keyed two", "four", "three"]'
+}
+
 # Every kind's tab up before its file arrives from a slow host, each read and fetch held 800 ms.
 drill_loading() {
 	test -e "$pdfium" || { echo "SKIPPED the loading drill: no libpdfium"; return 0; }
