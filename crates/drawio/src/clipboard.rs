@@ -74,7 +74,7 @@ pub fn copy(page: &Page, ids: &[CellId], drawn: &Scene) -> String {
                 g.target_point.iter_mut().for_each(shift);
                 g.points.iter_mut().flatten().for_each(shift);
             } else if g.relative {
-                if let Some(r) = page.absolute_rect(&cell.id) {
+                if let Some(r) = crate::edit::port_place(page, cell, origin) {
                     (g.x, g.y, g.relative, g.offset) = (r.x, r.y, false, None);
                 }
             } else {
@@ -191,5 +191,25 @@ mod tests {
         assert!(pages_in("just words").is_empty());
         assert_eq!(text_label("a < b\r\nc\n"), "a &lt; b<br>c");
         assert!(pages_in("<p>html</p>").is_empty());
+    }
+
+    /// A port copied without the shape it sits on comes on the layer placed where it was drawn,
+    /// its offset, which would now move its label, gone.
+    #[test]
+    fn a_port_copied_alone_is_placed_where_it_was_drawn() {
+        let mut page = Page::blank("P", "p");
+        let a = Cell::new_vertex("a", "1", Rect::new(100.0, 50.0, 100.0, 100.0), "", "");
+        let mut port = Cell::new_vertex("p", "a", Rect::new(1.0, 0.5, 10.0, 10.0), "", "P");
+        let g = port.geometry.as_mut().unwrap();
+        (g.relative, g.offset) = (true, Some(Point::new(-5.0, -5.0)));
+        page.cells.extend([a, port]);
+        let drawn = scene(&page);
+        let back = pages_in(&copy(&page, &["p".into()], &drawn)).pop().unwrap();
+        let g = back.cell("2").and_then(|c| c.geometry.as_ref()).unwrap();
+        assert_eq!(
+            (g.rect(), g.relative, g.offset),
+            (Rect::new(195.0, 95.0, 10.0, 10.0), false, None)
+        );
+        assert_eq!(scene(&back).bounds_of("2"), drawn.bounds_of("p"));
     }
 }

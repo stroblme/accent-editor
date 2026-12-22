@@ -11,7 +11,7 @@ use crate::style::{EDGE_LOOK, LOOK, Style, TEXT_LOOK};
 
 mod fit;
 
-pub(crate) use fit::{Cells, moved_by, port_size, transparent_all};
+pub(crate) use fit::{Cells, moved_by, port_place, port_size, transparent_all};
 pub use fit::{Placed, bounds, fit_groups, is_transparent};
 use fit::{group_bounds, shift};
 
@@ -983,14 +983,8 @@ pub fn ungroup(p: &mut Page, ids: &[CellId]) -> Result<Vec<CellId>, Error> {
         // its label.
         let shift = children.first().map(|c| p.origin_of(c)).unwrap_or_default();
         let into = p.origin_of(group);
-        let corner = Rect::new(shift.x, shift.y, 0.0, 0.0);
-        let size = p.cell(group).map_or((0.0, 0.0), |g| port_size(p, g));
         for id in &children {
-            let port = (p.cell(id).filter(|c| c.vertex))
-                .and_then(|c| c.geometry.as_ref())
-                .filter(|g| g.relative)
-                .map(|g| crate::route::port_at(g, corner, size));
-            match port {
+            match p.cell(id).and_then(|c| port_place(p, c, shift)) {
                 Some(r) => {
                     if let Some(g) = p.cell_mut(id).and_then(|c| c.geometry.as_mut()) {
                         (g.x, g.y, g.relative, g.offset) =

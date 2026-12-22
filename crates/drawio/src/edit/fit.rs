@@ -91,6 +91,18 @@ pub(crate) fn port_size(p: &Page, parent: &Cell) -> (f64, f64) {
     own.map_or((0.0, 0.0), |b| (b.w, b.h))
 }
 
+/// Where vertex `cell`, placed by shares of the vertex it sits on as a port is, is on the page,
+/// placed from `origin`, its parent's corner ([`Page::origin_of`]); `None` for any other cell.
+pub(crate) fn port_place(p: &Page, cell: &Cell, origin: Point) -> Option<Rect> {
+    let g = cell
+        .geometry
+        .as_ref()
+        .filter(|g| cell.vertex && g.relative)?;
+    let parent = p.cell(cell.parent.as_deref()?).filter(|c| c.vertex)?;
+    let corner = Rect::new(origin.x, origin.y, 0.0, 0.0);
+    Some(crate::route::port_at(g, corner, port_size(p, parent)))
+}
+
 /// The box vertex `cell` takes on the page, unturned: its rectangle, or for a group with
 /// `transparentBounds=1` what it holds grown by its `groupPadding` (`Graph.getTransparentBounds`),
 /// `None` while it holds nothing.
