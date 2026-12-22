@@ -215,7 +215,7 @@ fn fill(
         graph_group(&rows),
         diagram_group(&rows),
         terminal_group(&rows),
-        commands_group(&rows),
+        commands_group(&rows, root.as_deref().map(|root| (root, local))),
     ];
     if let Some(root) = root {
         groups.push(vault_group(dialog, &rows, root, local));
@@ -883,10 +883,15 @@ fn terminal_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
 
 /// The user's own commands (`[[commands]]`): a row each, its name over its command line, opening
 /// on the two, Run Sandboxed and Remove; Add Command puts a new one at the end, opened. A command's
-/// shortcut is set from Run Command, as any command's is.
-fn commands_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
+/// shortcut is set from Run Command, as any command's is. `vault` is the window's, and whether it
+/// is on this machine.
+fn commands_group(rows: &Rc<Rows>, vault: Option<(&Path, bool)>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Commands").build();
-    let shown: Rc<RefCell<Drawn>> = Rc::default();
+    let vault = vault.map(|(root, local)| (root.to_path_buf(), local));
+    let shown = Rc::new(RefCell::new(Drawn {
+        vault,
+        ..Drawn::default()
+    }));
     command_rows(&group, &shown, rows, None);
     // Drawn again only once the commands moved elsewhere, so an opened row stays open. Weak: the
     // rows hold this.
@@ -897,6 +902,11 @@ fn commands_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
         {
             command_rows(group, &shown, &rows, None);
         }
+        // The vault's limit moves on its own, from Agent Folders among the ways.
+        let shown = shown.borrow();
+        for switch in shown.sandboxes.iter().filter_map(|s| s.upgrade()) {
+            show_sandboxing(&switch, sandboxing(c, &shown.vault));
+        }
     });
     group
 }
@@ -905,7 +915,29 @@ fn commands_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
 #[derive(Default)]
 struct Drawn {
     rows: Vec<glib::WeakRef<gtk::Widget>>,
+    /// Their Run Sandboxed switches.
+    sandboxes: Vec<glib::WeakRef<adw::SwitchRow>>,
     from: Vec<CustomCommand>,
+    /// The window's vault, whose limit Run Sandboxed needs, and whether it is on this machine.
+    vault: Option<(PathBuf, bool)>,
+}
+
+/// Why Run Sandboxed has no effect in the window of `vault`, `None` where it has: the vault here
+/// must limit agents to folders, while a remote one's host reads its own config, unseen from here.
+fn sandboxing(config: &Config, vault: &Option<(PathBuf, bool)>) -> Option<&'static str> {
+    match vault {
+        None => Some("No effect without a vault"),
+        Some((root, true)) if config.vault(root).agent_dirs.is_none() => {
+            Some("No effect while Limit Agents to Folders is off for this vault")
+        }
+        Some(_) => None,
+    }
+}
+
+/// Grey `switch` beside `why` it has no effect, its value kept, or let it act.
+fn show_sandboxing(switch: &adw::SwitchRow, why: Option<&str>) {
+    switch.set_sensitive(why.is_none());
+    switch.set_subtitle(why.unwrap_or("Shown only the vault's agent folders"));
 }
 
 /// What the command rows show: the commands.
@@ -932,6 +964,7 @@ fn command_rows(
         group.remove(row);
     }
     shown.borrow_mut().from = drawn_from(&rows.config.borrow());
+    shown.borrow_mut().sandboxes.clear();
     // What the rows' buttons do: change the config, write it and draw the rows again.
     let redo: Rc<Redo> = Rc::new({
         let (group, shown, rows) = (group.downgrade(), shown.clone(), rows.clone());
@@ -1062,9 +1095,13 @@ fn command_row(
 
     let sandbox = adw::SwitchRow::builder()
         .title("Run Sandboxed")
-        .subtitle("Shown only the vault's agent folders")
         .active(command.sandbox)
         .build();
+    show_sandboxing(
+        &sandbox,
+        sandboxing(&config.borrow(), &shown.borrow().vault),
+    );
+    shown.borrow_mut().sandboxes.push(sandbox.downgrade());
     sandbox.connect_active_notify({
         let (rows, shown) = (rows.clone(), shown.clone());
         move |switch| {
@@ -1422,6 +1459,23 @@ mod tests {
         for (mode, _, _) in FOCUS_MODES {
             assert_eq!(FOCUS_MODES[focus_index(mode) as usize].0, mode);
         }
+    }
+
+    /// An empty list is a limit, and only a vault on this machine shows its limit here.
+    #[test]
+    fn run_sandboxed_acts_where_agents_are_limited_or_a_host_may_limit_them() {
+        let root = PathBuf::from("/srv/vault");
+        let mut config = Config::default();
+        assert!(sandboxing(&config, &None).is_some());
+        assert!(sandboxing(&config, &Some((root.clone(), true))).is_some());
+        assert_eq!(sandboxing(&config, &Some((root.clone(), false))), None);
+        let limited = VaultConfig {
+            agent_dirs: Some(Vec::new()),
+            ..VaultConfig::default()
+        };
+        config.set_vault(&root, limited);
+        assert_eq!(sandboxing(&config, &Some((root, true))), None);
+        assert!(sandboxing(&config, &None).is_some());
     }
 
     #[test]

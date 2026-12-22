@@ -9,6 +9,30 @@ use accent_core::config::Edits;
 
 use super::holder::{cli, keeping, owner};
 
+/// Whether a command's line runs in `accent-cli sandbox`, kept to the vault's agent folders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sandbox {
+    Off,
+    /// It does or it does not run: the sandbox refuses where its machine sets no such folders.
+    On,
+    /// The host's own config.toml says, which only the host reads.
+    HostDecides,
+}
+
+impl Sandbox {
+    /// How a command marked `sandbox = true` runs in `shell`, `limited` being whether this
+    /// machine's config keeps agents to folders of its vault. Only a host is asked for its own:
+    /// the Flatpak's shells run on this machine's host, whose accent-cli reads another file than
+    /// the app, so an answer from there says nothing of the limit set here.
+    pub fn of(limited: bool, shell: &Shell) -> Sandbox {
+        match shell {
+            Shell::Remote { .. } => Sandbox::HostDecides,
+            _ if limited => Sandbox::On,
+            _ => Sandbox::Off,
+        }
+    }
+}
+
 /// One of the user's commands (`[[commands]]` in config.toml), which the held shell runs in
 /// place of its prompt and ends with (DESIGN.md, Terminal).
 pub struct Run {
@@ -23,12 +47,12 @@ pub struct Run {
     /// The file a terminal editor's tab edits, which it is titled, iconed and put back as.
     pub(super) edits: Option<Edits>,
     /// Whether the line runs in `accent-cli sandbox` of the vault it starts at.
-    sandbox: bool,
+    sandbox: Sandbox,
 }
 
 impl Run {
-    /// `line` run under `name` in a new shell, in the vault's sandbox if `sandbox` says so.
-    pub fn new(name: String, line: String, sandbox: bool) -> Run {
+    /// `line` run under `name` in a new shell, in the vault's sandbox as `sandbox` says.
+    pub fn new(name: String, line: String, sandbox: Sandbox) -> Run {
         Run {
             name,
             line: RefCell::new(Some(line)),
@@ -46,7 +70,7 @@ impl Run {
             line: RefCell::new(Some(line)),
             resumed: Cell::new(false),
             edits: Some(edits),
-            sandbox: false,
+            sandbox: Sandbox::Off,
         }
     }
 
@@ -57,23 +81,31 @@ impl Run {
             line: RefCell::new(None),
             resumed: Cell::new(true),
             edits: None,
-            sandbox: false,
+            sandbox: Sandbox::Off,
         }
     }
 
-    /// What `attach` is given for it: `--run <line>` the first time, after `--sandbox` for a
-    /// sandboxed one, `--existing` after, and an editor's line every time.
+    /// What `attach` is given for it: `--run <line>` the first time, after `--sandbox` or
+    /// `--sandbox-if-limited` for a sandboxed one, `--existing` after, and an editor's line every
+    /// time.
     pub(super) fn flags(&self) -> Vec<String> {
         let line = match self.edits {
             Some(_) => self.line.borrow().clone(),
             None => self.line.take(),
         };
         self.resumed.set(line.is_none());
-        match line {
-            Some(line) if self.sandbox => vec!["--sandbox".into(), "--run".into(), line],
-            Some(line) => vec!["--run".to_string(), line],
-            None => vec!["--existing".to_string()],
-        }
+        let Some(line) = line else {
+            return vec!["--existing".to_string()];
+        };
+        let sandbox = match self.sandbox {
+            Sandbox::Off => None,
+            Sandbox::On => Some("--sandbox".to_string()),
+            Sandbox::HostDecides => Some("--sandbox-if-limited".to_string()),
+        };
+        sandbox
+            .into_iter()
+            .chain(["--run".to_string(), line])
+            .collect()
     }
 }
 
@@ -224,21 +256,7 @@ pub(super) fn command(
             argv.push(id.to_string());
             (None, argv, Vec::new())
         }
-        // Unheld: a command runs as the holder would run it, and one to take up again is gone. A
-        // sandboxed one does not run, as only accent-cli sandboxes it.
-        (Shell::Local(cwd), None) => match flags {
-            [sandbox, ..] if sandbox == "--sandbox" => {
-                let says = "echo 'accent-cli is missing, so this command cannot run sandboxed'";
-                let argv = ["/bin/sh", "-c", says].map(str::to_string);
-                (Some(cwd.clone()), argv.to_vec(), Vec::new())
-            }
-            [_, line] => {
-                let argv = [user_shell().as_str(), "-l", "-i", "-c", line].map(str::to_string);
-                (Some(cwd.clone()), argv.to_vec(), Vec::new())
-            }
-            [_] => return None,
-            _ => (Some(cwd.clone()), vec![user_shell()], Vec::new()),
-        },
+        (Shell::Local(cwd), None) => (Some(cwd.clone()), unheld(flags)?, Vec::new()),
         // ssh decides where it lands, and a cwd on this machine means nothing to it. A plain
         // shell's output is kept on the host while each attach says so.
         (Shell::Remote { at, link }, _) => {
@@ -272,6 +290,23 @@ pub(super) fn command(
     })
 }
 
+/// The command line of a local shell without accent-cli to hold it: a command runs as the holder
+/// would run it, and one to take up again is gone. A sandboxed one does not run, as only
+/// accent-cli sandboxes it.
+fn unheld(flags: &[String]) -> Option<Vec<String>> {
+    let shell = user_shell();
+    let argv = match flags {
+        [sandbox, ..] if sandbox.starts_with("--sandbox") => {
+            let says = "echo 'accent-cli is missing, so this command cannot run sandboxed'";
+            vec!["/bin/sh", "-c", says]
+        }
+        [_, line] => vec![shell.as_str(), "-l", "-i", "-c", line],
+        [_] => return None,
+        _ => vec![shell.as_str()],
+    };
+    Some(argv.into_iter().map(str::to_string).collect())
+}
+
 /// Use `$SHELL` or `/bin/sh`; vte4 0.10 does not bind password-database `vte_get_user_shell`.
 pub(super) fn user_shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
@@ -280,6 +315,44 @@ pub(super) fn user_shell() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A limit set here asks for the sandbox itself, never for the machine's word on it, and only
+    /// a host is asked for its own. A second attach, a reconnect's, and a restored tab's take up
+    /// what runs and start nothing.
+    #[test]
+    fn a_sandboxed_command_is_started_once_and_as_strictly_as_the_limit_asks() {
+        let local = Shell::Local(PathBuf::from("/home/me"));
+        let at = ssh::parse("ssh://me@host/srv/vault").unwrap();
+        let remote = Shell::Remote {
+            link: at.clone(),
+            at,
+        };
+        for (limited, shell, flag) in [
+            (true, &local, Some("--sandbox")),
+            (false, &local, None),
+            (false, &remote, Some("--sandbox-if-limited")),
+        ] {
+            let run = Run::new("A".into(), "agent".into(), Sandbox::of(limited, shell));
+            let first: Vec<&str> = flag.into_iter().chain(["--run", "agent"]).collect();
+            assert_eq!(run.flags(), first);
+            assert_eq!(run.flags(), ["--existing"]);
+        }
+        assert_eq!(Run::resume("A".into()).flags(), ["--existing"]);
+    }
+
+    /// Without accent-cli a sandboxed command says so in its tab, and its line is nowhere in what
+    /// the tab runs.
+    #[test]
+    fn a_sandboxed_command_does_not_run_without_accent_cli() {
+        for sandbox in [Sandbox::On, Sandbox::HostDecides] {
+            let argv = unheld(&Run::new("A".into(), "agent".into(), sandbox).flags()).unwrap();
+            assert!(!argv.iter().any(|arg| arg.contains("agent")), "{argv:?}");
+            assert!(argv[2].contains("accent-cli is missing"), "{argv:?}");
+        }
+        let plain = unheld(&Run::new("A".into(), "agent".into(), Sandbox::Off).flags());
+        assert_eq!(plain.unwrap().last().unwrap(), "agent");
+        assert_eq!(unheld(&Run::resume("A".into()).flags()), None);
+    }
 
     #[test]
     fn only_a_held_shell_on_the_vault_host_can_be_shared() {

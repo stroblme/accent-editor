@@ -27,7 +27,7 @@ pub use holder::install_termprops;
 pub use holder::{Facts, cli, end, end_orphans, end_stored, host_prefix, keep_output, sweep};
 pub use key::{SESSION, console_key, is_key, new_key, program_key, session_key, session_name};
 pub use links::{FileLink, on_file_link};
-pub use shell::{Program, Run, Shell};
+pub use shell::{Program, Run, Sandbox, Shell};
 pub(crate) use view::scroller;
 
 use std::cell::{Cell, RefCell};

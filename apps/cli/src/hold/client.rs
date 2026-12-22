@@ -8,6 +8,7 @@ use super::protocol::{
     RESIZE, REVOKE, SHARE,
 };
 use super::{FAILED, SOCKET, clip, discovery, kept, lock};
+use accent_core::scope::Scope;
 use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::unix::net::UnixStream;
@@ -20,7 +21,7 @@ use std::time::Duration;
 
 /// Attach this terminal to shell `id`, starting the holder and shell in `cwd` for `owner` if needed,
 /// the shell running `run` in place of its prompt when given one, in `accent-cli sandbox` of the
-/// vault at `cwd` when `sandbox` says so, its output kept across a restart in this machine's state
+/// vault at `cwd` as `sandbox` says, its output kept across a restart in this machine's state
 /// directory when `keep` says so. Returns the shell's exit status, 0 on takeover, or [`FAILED`] if
 /// attachment fails.
 pub fn attach(
@@ -28,20 +29,19 @@ pub fn attach(
     cwd: Option<PathBuf>,
     owner: &str,
     run: Option<String>,
-    sandbox: bool,
+    sandbox: Sandbox,
     keep: bool,
 ) -> i32 {
     // Absolute: the holder runs in `/`.
     let cwd = std::path::absolute(cwd.unwrap_or_else(|| ".".into())).unwrap_or_default();
-    let run = match (run, sandbox) {
-        (Some(line), true) => match sandboxed(&cwd, &line) {
-            Ok(line) => Some(line),
-            Err(e) => {
-                eprintln!("accent-cli: cannot run {line} sandboxed: {e}");
-                return FAILED;
-            }
-        },
-        (run, _) => run,
+    // Decided here, once: however often the relay below reaches for a holder, it asks for this line.
+    let run = match run.map(|line| (within(&cwd, &line, sandbox), line)) {
+        Some((Err(e), line)) => {
+            eprintln!("accent-cli: cannot run {line} sandboxed: {e}");
+            return FAILED;
+        }
+        Some((Ok(line), _)) => Some(line),
+        None => None,
     };
     let keep = keep.then(kept::own).filter(|dir| match kept::make(dir) {
         Ok(()) => true,
@@ -58,6 +58,30 @@ pub fn attach(
         unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
     }
     code
+}
+
+/// Whether [`attach`] runs its line in `accent-cli sandbox`, which refuses where this machine's
+/// `config.toml` does not limit agents to folders of the vault.
+#[derive(Clone, Copy)]
+pub enum Sandbox {
+    Off,
+    On,
+    /// Where that file does limit them, and plainly where it does not.
+    IfLimited,
+}
+
+/// `line` as `sandbox` has it run at the vault at `root`; an error where that is left to a
+/// `config.toml` nobody can read.
+fn within(root: &Path, line: &str, sandbox: Sandbox) -> io::Result<String> {
+    let on = match sandbox {
+        Sandbox::Off => false,
+        Sandbox::On => true,
+        Sandbox::IfLimited => Scope::limits(root).map_err(io::Error::other)?,
+    };
+    match on {
+        true => sandboxed(root, line),
+        false => Ok(line.to_string()),
+    }
 }
 
 /// The shell line that runs `line` in `accent-cli sandbox` of the vault at `root`, this binary's.

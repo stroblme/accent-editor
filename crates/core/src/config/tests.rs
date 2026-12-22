@@ -1,6 +1,7 @@
 use super::file::{edited, fields, merge, theirs, unknown_keys};
 use super::*;
 use crate::git::Comparison;
+use crate::scope::Scope;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -278,6 +279,46 @@ fn missing_config_file_is_default() {
     );
     assert!(c.recent_vaults.is_empty());
     assert!(!config_path_exists(tmp.path()));
+}
+
+/// What an agent may see is read closed: an empty list limits, a limit written under a link to the
+/// vault holds for it, and a file nobody can read is an error rather than no limit, also once
+/// accent has moved it aside and saved its defaults.
+#[test]
+fn a_scope_nobody_can_read_is_never_no_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (vault, link) = (tmp.path().join("vault"), tmp.path().join("link"));
+    std::fs::create_dir(&vault).unwrap();
+    std::os::unix::fs::symlink(&vault, &link).unwrap();
+    with_xdg(tmp.path(), || {
+        let p = config_path();
+        let load = || Scope::load(&vault).map(|scope| scope.map(|s| s.dirs().to_vec()));
+        let limit = |root: &Path, dirs: &str| {
+            std::fs::write(&p, format!("[vaults.{root:?}]\nagent_dirs = {dirs}\n")).unwrap();
+        };
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        assert_eq!(load().unwrap(), None);
+        std::os::unix::fs::symlink(tmp.path().join("gone"), &p).unwrap();
+        assert!(load().is_err(), "a link to nothing");
+        std::fs::remove_file(&p).unwrap();
+
+        limit(&vault, "[]");
+        assert_eq!(load().unwrap(), Some(vec![]));
+        limit(&link, r#"["Public"]"#);
+        assert_eq!(load().unwrap(), Some(vec!["Public".to_string()]));
+        limit(&tmp.path().join("other"), "[]");
+        assert_eq!(load().unwrap(), None);
+
+        limit(&vault, r#"["Public""#);
+        assert!(load().is_err(), "a file that does not parse");
+        assert!(Scope::limits(&vault).is_err());
+        Config::load().save().unwrap();
+        assert!(Scope::limits(&vault).is_err(), "and one moved aside for it");
+        std::fs::write(broken_path(), "recent_vaults = [ oops").unwrap();
+        assert!(!Scope::limits(&vault).unwrap());
+        limit(&vault, "[]");
+        assert!(Scope::limits(&vault).unwrap());
+    });
 }
 
 /// An invalid config must be preserved before defaults can be saved.

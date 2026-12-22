@@ -11,10 +11,13 @@ use vte4::TerminalExt as _;
 /// then `=back`, on one scratch state: Nap (`sleep 60`) and Quick (`sleep 3`) run, the app quits,
 /// and once Quick has ended the restart puts back Nap alone. `=prefs`: Run Command shows a
 /// command's chord, marking one New Terminal holds, and a rebind there is written to the command;
-/// Preferences → Commands lists them without a shortcut, adds, renames and removes one, runs one
-/// sandboxed in a vault that does not limit agents, which a toast refuses, switches Run Sandboxed
-/// on, shows, adds and takes out the vault's Agent Folders, the page staying where it was with the
-/// keyboard on the row clicked or the one in its place, and turns Limit Agents to Folders off;
+/// Preferences → Commands lists them without a shortcut, adds, renames and removes one, and
+/// switches Run Sandboxed on, whose command, writing the file `ran` into the vault, runs plainly
+/// without a word while the vault does not limit agents, not at all while config.toml does not
+/// parse, and not at all where only the running settings limit them, as in the Flatpak, whose
+/// accent-cli reads another file; then it shows, adds and takes out the vault's Agent Folders, the
+/// page staying where it was with the keyboard on the row clicked or the one in its place, and
+/// turns Limit Agents to Folders off, Run Sandboxed greyed without a limit and never switched;
 /// `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group, and `<png>` with `.agent.png` for its
 /// extension the Agent Folders opened.
 pub(super) fn bench_commands(app: &Rc<App>, step: &str) {
@@ -261,7 +264,7 @@ async fn prefs(app: &Rc<App>) {
     set(
         app,
         vec![
-            command("Claude", "claude", Some("<Primary>j")),
+            command("Claude", ": > ran", Some("<Primary>j")),
             command("Build", "make -j8", None),
         ],
     );
@@ -389,31 +392,77 @@ async fn prefs(app: &Rc<App>) {
         focused(app)
     );
 
-    // Sandboxed where the vault lists no agent folders: refused in a toast, no tab opened.
-    let sandboxed = rows().first().and_then(|row| {
+    // Sandboxed where the vault does not limit agents: greyed, its value kept, and run plainly.
+    let switch = || {
+        let row = rows().into_iter().next()?;
         all::<adw::SwitchRow>(row.upcast_ref())
             .into_iter()
             .find(|s| s.title() == "Run Sandboxed")
-    });
-    if let Some(switch) = sandboxed {
+    };
+    let sandboxed = || match switch() {
+        Some(s) => format!(
+            "active={} sensitive={} says={:?}",
+            s.is_active(),
+            s.is_sensitive(),
+            s.subtitle().unwrap_or_default()
+        ),
+        None => "none".to_string(),
+    };
+    if let Some(switch) = switch() {
         switch.set_active(true);
     }
-    let sandbox: Vec<bool> = app
-        .config
-        .borrow()
-        .commands
-        .iter()
-        .map(|c| c.sandbox)
-        .collect();
-    let _ = WidgetExt::activate_action(&app.window, &crate::commands::action(0), None);
-    let said = super::export::toast(app, "Cannot run Claude").await;
+    let root = app.root();
+    // Whether the command has written into the vault, told once its tab has closed or stays.
+    let mark = root.join("ran");
+    let ended = || app.terminals().iter().all(|t| text(t).contains("[Exited"));
+    let run = || WidgetExt::activate_action(&app.window, &crate::commands::action(0), None);
+    let said = app.toasted.get();
+    let _ = run();
+    until("commands", "plain", 5000, || mark.exists() && ended()).await;
     println!(
-        "bench commands prefs sandbox={sandbox:?} toast={said:?} tabs={}",
-        app.terminals().len()
+        "bench commands prefs unlimited {} stored={} ran={} tabs={} toasts={}",
+        sandboxed(),
+        app.config.borrow().commands[0].sandbox,
+        mark.exists(),
+        app.terminals().len(),
+        app.toasted.get() - said
     );
+    let _ = std::fs::remove_file(&mark);
+
+    // A config.toml that does not parse is no word on the limit, whatever the running settings say.
+    let file = accent_core::config::config_path();
+    let kept_config = std::fs::read(&file).unwrap_or_default();
+    std::fs::write(&file, "agent_dirs = [").unwrap();
+    let _ = run();
+    let said = super::export::toast(app, "Cannot run Claude").await;
+    glib::timeout_future(Duration::from_millis(500)).await;
+    println!(
+        "bench commands prefs broken ran={} tabs={} refused={}",
+        mark.exists(),
+        app.terminals().len(),
+        said.is_some_and(|s| s.contains("config.toml") && s.contains("parse error"))
+    );
+    std::fs::write(&file, kept_config).unwrap();
+
+    // Limited by the running settings alone: accent-cli, reading a file without the limit, refuses.
+    let mut vault = app.config.borrow().vault(&root);
+    vault.agent_dirs = Some(Vec::new());
+    app.config.borrow_mut().set_vault(&root, vault);
+    let _ = WidgetExt::activate_action(&dialog, "preferences.reload", None);
+    let _ = run();
+    let opened = || !app.terminals().is_empty() && ended();
+    until("commands", "limited", 5000, opened).await;
+    println!(
+        "bench commands prefs limited {} ran={} refused={}",
+        sandboxed(),
+        mark.exists(),
+        app.terminals().first().is_some_and(|t| text(t)
+            .replace(['\r', '\n'], "")
+            .contains("sets no agent_dirs"))
+    );
+    let _ = WidgetExt::activate_action(&app.window, "win.close-tab", None);
 
     // The vault's Agent Folders follow the config, and taking out the last unscopes the vault.
-    let root = app.root();
     let mut vault = app.config.borrow().vault(&root);
     vault.agent_dirs = Some(vec!["Daily".into(), "Projects".into()]);
     app.config.borrow_mut().set_vault(&root, vault);
@@ -529,9 +578,10 @@ async fn prefs(app: &Rc<App>) {
     }
     glib::timeout_future(Duration::from_millis(100)).await;
     println!(
-        "bench commands prefs limit off stored={:?} says={:?}",
+        "bench commands prefs limit off stored={:?} says={:?} sandbox {}",
         stored(),
-        subtitle()
+        subtitle(),
+        sandboxed()
     );
     bench_quit(app);
 }

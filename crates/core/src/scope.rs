@@ -1,9 +1,10 @@
 //! The part of a vault a code agent may see: the folders `agent_dirs` lists for the vault in
 //! `config.toml`, and nothing else (DESIGN.md, MCP).
 
+use std::io::ErrorKind;
 use std::path::{Component, Path};
 
-use crate::config::{Config, config_path};
+use crate::config::{Config, broken_path, config_path, vault_hash};
 use crate::{Error, Result};
 
 /// The vault-relative folders an agent is shown, each with all it holds.
@@ -30,15 +31,44 @@ impl Scope {
         Scope { dirs }
     }
 
-    /// The scope `config.toml` sets for the vault at `root`, `None` when it sets none. A file
-    /// that is there but does not parse is an error, never an unscoped vault.
+    /// The scope `config.toml` sets for the vault at `root`, `None` when it sets none, under
+    /// whatever path of the vault a hand wrote it. A file that is there but does not parse is an
+    /// error, never an unscoped vault.
     pub fn load(root: &Path) -> Result<Option<Scope>> {
         let path = config_path();
-        let config = match path.try_exists() {
-            Ok(false) => return Ok(None),
+        // A link to a file that is gone is there too.
+        let config = match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             _ => Config::read(&path)?,
         };
-        Ok(config.vault(root).agent_dirs.map(|dirs| Scope::new(&dirs)))
+        let dirs = config.vault(root).agent_dirs.or_else(|| {
+            let real = vault_hash(root);
+            let mut limits = (config.vaults.iter()).filter(|(_, v)| v.agent_dirs.is_some());
+            let (_, vault) = limits.find(|(path, _)| vault_hash(Path::new(path)) == real)?;
+            vault.agent_dirs.clone()
+        });
+        Ok(dirs.map(|dirs| Scope::new(&dirs)))
+    }
+
+    /// Whether [`load`](Self::load) finds a scope, for a caller about to run an agent plainly
+    /// where there is none. So a file accent has moved aside because it did not parse is an error
+    /// too while it names `agent_dirs`: whose they are, nobody can read.
+    pub fn limits(root: &Path) -> Result<bool> {
+        if Scope::load(root)?.is_some() {
+            return Ok(true);
+        }
+        let aside = broken_path();
+        let named = match std::fs::read(&aside) {
+            Ok(text) => String::from_utf8_lossy(&text).contains("agent_dirs"),
+            Err(e) => e.kind() != ErrorKind::NotFound,
+        };
+        match named {
+            true => Err(Error::Config(format!(
+                "{} sets agent_dirs but does not parse, restore or delete it",
+                aside.display()
+            ))),
+            false => Ok(false),
+        }
     }
 
     /// [`load`](Self::load), or the error that refuses to start without it.
@@ -80,7 +110,7 @@ impl Scope {
                 let child = child.to_string_lossy();
                 self.shows(&child) || self.leads_to(&child)
             }),
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Err(e) => e.kind() == ErrorKind::NotFound,
         };
         let ways: Vec<String> = std::iter::once(String::new())
             .chain(self.dirs.iter().flat_map(|d| {

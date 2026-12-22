@@ -1,6 +1,7 @@
 //! `accent-cli sandbox` as an agent meets it: a real bubblewrap around a real shell, which sees
-//! the folders `agent_dirs` lists and nothing else accent keeps. Skipped where bubblewrap does
-//! not run, as on a host whose user namespaces are off.
+//! the folders `agent_dirs` lists and nothing else accent keeps, skipped where bubblewrap does
+//! not run, as on a host whose user namespaces are off. What it refuses, and what `attach` runs
+//! sandboxed, plainly or not at all, is held everywhere.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -34,6 +35,7 @@ impl Scratch {
         write("vault/.git/HEAD", "ref: refs/heads/main\n");
         write("tmp/accent-1000/hold-3.sock", "");
         write("runtime/bus", "");
+        std::fs::create_dir(dir.join("hold")).unwrap();
         let h = home(&dir);
         let flatpak = h.join(".var/app/io.github.stroblme.Accent");
         write_in(&h, "state/accent/0123.json", "a session\n");
@@ -56,21 +58,56 @@ impl Scratch {
 
     /// `accent-cli sandbox` running `argv` on the vault.
     fn run(&self, argv: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_accent-cli"))
-            .arg("sandbox")
-            .arg("--vault")
+        self.cli(&["sandbox", "--vault"])
             .arg(self.0.join("vault"))
             .arg("--")
             .args(argv)
+            .output()
+            .unwrap()
+    }
+
+    /// `accent-cli` with `args`, on the scratch folders.
+    fn cli(&self, args: &[&str]) -> Command {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_accent-cli"));
+        cli.args(args)
             .env("XDG_CONFIG_HOME", self.0.join("config"))
             .env("XDG_CACHE_HOME", home(&self.0).join("cache"))
             .env("XDG_STATE_HOME", home(&self.0).join("state"))
             .env("XDG_RUNTIME_DIR", self.0.join("runtime"))
             .env("TMPDIR", self.0.join("tmp"))
             .env("HOME", home(&self.0))
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(Stdio::null());
+        cli
+    }
+
+    fn config(&self) -> PathBuf {
+        self.0.join("config/accent/config.toml")
+    }
+
+    /// The exit code of `attach` given `flags` and a line writing `ran` into the vault, whether it
+    /// did, and what `attach` said, waiting for the command to end.
+    fn attach(&self, id: &str, flags: &[&str]) -> (Option<i32>, bool, String) {
+        let ran = self.0.join("vault/ran");
+        let _ = std::fs::remove_file(&ran);
+        let mut attach = self
+            .cli(&["attach", "--cwd"])
+            .arg(self.0.join("vault"))
+            .args(flags)
+            .args(["--run", ": > ran", id])
+            // Beside the scratch's made-up holder.
+            .env("TMPDIR", self.0.join("hold"))
+            .env("SHELL", "/bin/sh")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Held open, as a tab's pty is: the end of input is a detach.
+        let _input = attach.stdin.take();
+        let out = attach.wait_with_output().unwrap();
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        (out.status.code(), ran.exists(), said)
     }
 
     /// What `sh -c line` prints in the sandbox, failing the test if it fails.
@@ -172,16 +209,65 @@ fn a_sandbox_shows_the_scope_alone() {
     assert!(!said.contains("--allow-jobs is refused"), "{said}");
 }
 
+/// Without a limit, without a config.toml that parses, and without bubblewrap.
 #[test]
-fn no_scope_runs_nothing() {
-    if !bwrap_runs() {
-        return;
-    }
+fn a_sandbox_that_cannot_be_kept_runs_nothing() {
+    let refused = |out: Output, why: &str| {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success() && said.contains(why), "{said}");
+    };
+    let touch = ["/bin/sh", "-c", "touch ran"];
     let s = Scratch::new("none", None);
-    let out = s.run(&["/bin/sh", "-c", "touch ran"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("agent_dirs"));
+    refused(s.run(&touch), "agent_dirs");
+    std::fs::write(s.config(), "agent_dirs = [").unwrap();
+    refused(s.run(&touch), "parse error");
     assert!(!s.0.join("vault/ran").exists());
+
+    let s = Scratch::new("nobwrap", Some("[]"));
+    let mut cli = s.cli(&["sandbox", "--vault"]);
+    cli.arg(s.0.join("vault")).arg("--").args(touch);
+    refused(cli.env("PATH", "/nonexistent").output().unwrap(), "bwrap");
+    assert!(!s.0.join("vault/ran").exists());
+}
+
+/// `attach --sandbox-if-limited`, a remote window's, runs plainly only where this machine's config
+/// says there is no limit, and `--sandbox`, a window's here, never does.
+#[test]
+fn an_attach_runs_plainly_only_without_a_limit() {
+    if !Path::new("/dev/ptmx").exists() {
+        return eprintln!("skipped: no /dev/ptmx here");
+    }
+    let s = Scratch::new("attach", None);
+    assert_eq!(s.attach("a1", &["--sandbox-if-limited"]).0, Some(0));
+    assert!(s.attach("a2", &["--sandbox-if-limited"]).1);
+
+    // The window's config limits it, and this file, another one as in the Flatpak, does not.
+    let (code, ran, said) = s.attach("a3", &["--sandbox"]);
+    assert!(code != Some(0) && !ran, "{said}");
+    assert!(said.contains("sets no agent_dirs"), "{said}");
+
+    for broken in ["agent_dirs = [", "[vaults.x]\nagent_dirs = 1\n"] {
+        std::fs::write(s.config(), broken).unwrap();
+        let (code, ran, said) = s.attach("a4", &["--sandbox-if-limited"]);
+        assert!(code == Some(254) && !ran, "{said}");
+        assert!(
+            said.contains("parse error") || said.contains("invalid type"),
+            "{said}"
+        );
+    }
+    // Moved aside, as accent does with one that does not parse as it starts.
+    std::fs::rename(s.config(), s.config().with_extension("toml.broken")).unwrap();
+    let (code, ran, said) = s.attach("a5", &["--sandbox-if-limited"]);
+    assert!(code == Some(254) && !ran, "{said}");
+
+    // Limited, to nothing or to a folder: the vault's own root is out of reach, whether bubblewrap
+    // runs here, and with it the command, or not.
+    let runs = bwrap_runs();
+    for dirs in ["[]", r#"["Public"]"#] {
+        let s = Scratch::new("limited", Some(dirs));
+        let (code, ran, said) = s.attach("a6", &["--sandbox-if-limited"]);
+        assert!(!ran && (code == Some(0)) == runs, "{dirs}: {said}");
+    }
 }
 
 #[test]

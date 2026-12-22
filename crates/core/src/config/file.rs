@@ -24,7 +24,7 @@ impl Config {
             }
             Err(e) => {
                 if path.exists() {
-                    let aside = path.with_extension("toml.broken");
+                    let aside = broken_path();
                     match std::fs::rename(&path, &aside) {
                         Ok(()) => tracing::warn!(
                             "{}: {e}; using defaults, the file is kept as {}",
@@ -478,6 +478,11 @@ pub fn config_path() -> PathBuf {
     xdg("XDG_CONFIG_HOME", ".config")
         .join("accent")
         .join("config.toml")
+}
+
+/// Where a `config.toml` that did not parse as accent started is kept ([`Config::load`]).
+pub fn broken_path() -> PathBuf {
+    config_path().with_extension("toml.broken")
 }
 
 pub fn state_path(root: &Path) -> PathBuf {

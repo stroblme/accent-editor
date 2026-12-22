@@ -7,13 +7,15 @@ bench commands open terminals=2 held=2
 bench commands back titles=["Nap"] held=1
 bench commands back closed held=0
 bench commands prefs palette keys=Some(("<Primary>j", true)) rebound=["<Control><Shift>l"] stored=Some("<Control><Shift>l")
-bench commands prefs rows=[("Claude", "claude"), ("Build", "make -j8")] shortcut_row=false
+bench commands prefs rows=[("Claude", ": > ran"), ("Build", "make -j8")] shortcut_row=false
 bench commands prefs added=["Claude", "Build", "New Command"] opened=[false, false, true] kept=true focus=Some("Add Command")
 bench commands prefs renamed=["Claude", "Build", "Lint"] title=Lint
 bench commands prefs removed=["Claude", "Build"] rows=2 kept=true focus=Some("Add Command")
-bench commands prefs sandbox=[true, false] toast=Some("Cannot run Claude sandboxed: this vault does not limit agents to folders (Preferences, This Vault)") tabs=0
+bench commands prefs unlimited active=true sensitive=false says="No effect while Limit Agents to Folders is off for this vault" stored=true ran=true tabs=0 toasts=0
+bench commands prefs broken ran=false tabs=0 refused=true
+bench commands prefs limited active=true sensitive=true says="Shown only the vault's agent folders" ran=false refused=true
 bench commands prefs agent=["Daily", "Projects"]
 bench commands prefs agent picked=30 kept=true focus=Some("Add Folders…")
 bench commands prefs agent removed=29 kept=true focus=Some("Add Folders…")
 bench commands prefs agent=[] stored=Some([]) says="An agent over MCP or in a sandboxed command sees nothing of the vault"
-bench commands prefs limit off stored=None says="Off, an agent over MCP or in a sandboxed command sees the whole vault"
+bench commands prefs limit off stored=None says="Off, an agent over MCP or in a sandboxed command sees the whole vault" sandbox active=true sensitive=false says="No effect while Limit Agents to Folders is off for this vault"

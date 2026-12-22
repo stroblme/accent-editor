@@ -415,7 +415,8 @@ fn a_held_command_ends_with_its_status_and_is_not_run_again() {
 }
 
 /// A command's attach that loses its holder once it has heard from it ends with the failure
-/// status, rather than starting a holder that would run the command a second time.
+/// status, rather than starting a holder that would run the command a second time, a sandboxed
+/// one's on a host among them.
 #[test]
 fn a_command_whose_holder_died_is_not_run_again() {
     let Some(mut holder) = Holder::start("lost") else {
@@ -429,7 +430,9 @@ fn a_command_whose_holder_died_is_not_run_again() {
     let mut attach = cli(&holder.tmp)
         .env("HOME", &holder.tmp)
         .env("SHELL", "/bin/sh")
-        .args(["attach", "--owner", OWNER, "--run", &run, "cmd-lost"])
+        .env("XDG_CONFIG_HOME", &holder.tmp)
+        .args(["attach", "--owner", OWNER, "--sandbox-if-limited"])
+        .args(["--run", &run, "cmd-lost"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

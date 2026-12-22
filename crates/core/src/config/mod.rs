@@ -107,7 +107,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use file::{Reread, config_path, kept_dir, state_path, vault_hash, xdg};
+pub use file::{Reread, broken_path, config_path, kept_dir, state_path, vault_hash, xdg};
 pub use session::{
     Breakpoint, CodePane, DiagramPlace, Edits, ExceptionFilter, GraphView, InfoPane, Layout,
     PdfPlace, PdfZoom, Session, ShellPlace, rename_in, rename_keys, touch,

@@ -6,8 +6,10 @@
 use crate::open::Opened;
 use crate::{App, palette, terminal};
 use accent_core::config::Config;
+use accent_core::scope::Scope;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use std::path::Path;
 use std::rc::Rc;
 
 /// What a command's action is called on the window, before its index.
@@ -79,24 +81,13 @@ impl App {
     }
 
     /// Run the command at `index` in a new terminal tab, as New Terminal opens a shell: at the
-    /// vault root, on the host for a remote vault, at home without a vault.
+    /// vault root, on the host for a remote vault, at home without a vault. One marked
+    /// `sandbox = true` runs sandboxed where agents are limited to folders of the vault, and
+    /// plainly where they are not, a remote vault's host saying so for itself.
     fn run_command(self: &Rc<Self>, index: usize) {
         let Some(command) = self.config.borrow().commands.get(index).cloned() else {
             return;
         };
-        // The sandbox refuses to start where agents are not limited, said here rather than in a
-        // tab; a remote vault's host reads its own config.
-        if command.sandbox
-            && self.vault().is_none_or(|v| {
-                v.remote().is_none() && self.config.borrow().vault(&v.root()).agent_dirs.is_none()
-            })
-        {
-            let why = match self.vault() {
-                Some(_) => "this vault does not limit agents to folders (Preferences, This Vault)",
-                None => "it is kept to a vault's agent folders, and no vault is open",
-            };
-            return self.cannot(&format!("run {} sandboxed", command.name), why);
-        }
         let shell = match self.vault().and_then(|v| v.remote()) {
             Some(remote) => match self.remote_shell(remote.url().clone()) {
                 Ok(shell) => shell,
@@ -104,8 +95,29 @@ impl App {
             },
             None => terminal::Shell::Local(self.vault().map_or_else(glib::home_dir, |v| v.root())),
         };
-        let run = terminal::Run::new(command.name, command.run, command.sandbox);
+        let sandbox = match command.sandbox {
+            true => match self.limits_agents() {
+                Ok(limited) => terminal::Sandbox::of(limited, &shell),
+                Err(why) => {
+                    // The parser draws the line it stopped at under the first.
+                    let (what, why) = (format!("run {} sandboxed", command.name), why.to_string());
+                    return self.cannot(&what, why.lines().next().unwrap_or_default());
+                }
+            },
+            false => terminal::Sandbox::Off,
+        };
+        let run = terminal::Run::new(command.name, command.run, sandbox);
         self.open_term(terminal::new_key(), shell, Opened::Kept, None, Some(run));
+    }
+
+    /// Whether this machine's config limits agents to folders of the window's vault: as the file
+    /// says, whose last hand edit may not be taken in yet, or as the running settings do, which
+    /// may not be written yet. Never for a remote vault, whose path is one on its host. A file
+    /// nobody can read is an error, whatever the window holds.
+    fn limits_agents(&self) -> accent_core::Result<bool> {
+        let root = self.vault().filter(|v| !v.is_remote()).map(|v| v.root());
+        let file = Scope::limits(root.as_deref().unwrap_or(Path::new("/")))?;
+        Ok(root.is_some_and(|root| file || self.config.borrow().vault(&root).agent_dirs.is_some()))
     }
 }
 

@@ -11,6 +11,7 @@ use accent_core::index::{Phase, default_db_path};
 use accent_core::walk::{self, ScanOptions};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use hold::client::Sandbox;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -163,6 +164,11 @@ enum Cmd {
         /// Run --run in `accent-cli sandbox` of the vault at --cwd.
         #[arg(long, requires = "run")]
         sandbox: bool,
+        /// Run --run as --sandbox does where this machine's config.toml limits agents to folders of
+        /// that vault, and plainly where it does not: for a window on another machine, which cannot
+        /// read it. A config.toml that does not parse runs nothing.
+        #[arg(long, requires = "run", conflicts_with = "sandbox")]
+        sandbox_if_limited: bool,
         /// Keep the shell's output across a restart, in this machine's state directory, while
         /// attaches say so.
         #[arg(long, conflicts_with_all = ["existing", "run"])]
@@ -349,12 +355,20 @@ fn main() -> Result<()> {
             owner,
             run,
             sandbox,
+            sandbox_if_limited,
             keep,
             id,
         } => std::process::exit(match (existing, vault) {
             (true, Some(vault)) => hold::client::attach_vault(&id, &vault),
             (true, None) => hold::client::attach_existing(&id, Path::new("/"), &owner),
-            (false, _) => hold::client::attach(&id, cwd, &owner, run, sandbox, keep),
+            (false, _) => {
+                let sandbox = match (sandbox, sandbox_if_limited) {
+                    (true, _) => Sandbox::On,
+                    (_, true) => Sandbox::IfLimited,
+                    _ => Sandbox::Off,
+                };
+                hold::client::attach(&id, cwd, &owner, run, sandbox, keep)
+            }
         }),
         Cmd::Sandbox { vault, command } => sandbox::run(&vault, &command)?,
         Cmd::Kill { id } => hold::client::kill(&id)?,
