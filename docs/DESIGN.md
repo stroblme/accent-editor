@@ -1469,8 +1469,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A secondary click on the page: Go to Source on a LaTeX build (SyncTeX, below), Copy and Copy Link to Selection while something is selected, Select's commands (below) and Insert Picture…, then Add Page Before, Add Page After, Delete Page and Export Highlights — window actions in sections, the terminal's idiom, so the palette lists them and they can be rebound.
 - **A highlight is a link** (Architecture): Copy Link to Selection puts `[[paper.pdf#page=1&selection=0,6,0,15|the quoted text]]` on the clipboard, one per page the drag covered, and pasting it into a note makes the highlight, painted in the accent at alpha 0.2 over the search's matches and under the selection.
   Clicking one opens the note holding it; following one from a note goes to the page and shows the selection.
-  A link whose numbers no longer fit falls back to the text its alias quotes, then to the page.
-- Export Highlights writes them into the file as real `/Highlight` annotations in the accent, skipping quads it already has.
+  Its numbers count the lines pdfium reads the page out in, so on a page TeX set, whose spaces pdfium adds itself, they count lines and not words as they did before 2026-12-23.
+  A highlight lands by its numbers while they cover the text its alias quotes, then by that text nearest the line they name, then by the numbers alone, so a link counted another way still finds its words even where its numbers fit the page.
+  Following a link goes by its numbers, then to the page.
+- Export Highlights writes them into the file as real `/Highlight` annotations in the accent, skipping a highlight whose lines one in the file already covers, so one exported with a quad a word before 2026-12-23 is not written again.
 - **A link into another PDF** (`/GoToR`) opens that file at the page or the named destination it gives, in the tab showing it or in a preview tab as a followed link opens one, and Back returns to the link.
   A bookmark into another PDF does the same from its Outline row.
   The link names the file from its own PDF's folder, and a file outside the vault opens as a loose file, which a remote vault cannot do.

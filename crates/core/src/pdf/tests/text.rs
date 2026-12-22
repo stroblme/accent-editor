@@ -272,20 +272,16 @@ fn a_word_edge_is_where_the_editors_backslash_b_is() {
 }
 
 #[test]
-fn line_groups_split_on_a_new_line() {
-    let g = |ch, left: f32, top: f32| Glyph {
+fn line_groups_end_where_pdfium_ends_a_line() {
+    let g = |ch| Glyph {
         ch,
-        rect: Rect {
-            left,
-            top,
-            right: left + 5.0,
-            bottom: top + 10.0,
-        },
+        rect: Rect::ZERO,
         index: 0,
     };
-    let glyphs = [g('a', 0.0, 0.0), g('b', 5.0, 0.0), g('c', 0.0, 12.0)];
-    assert_eq!(line_groups(&glyphs), vec![0..2, 2..3]);
-    assert_eq!(item_offset(&line_groups(&glyphs), 2), (1, 0));
+    // A line end, then a word pdfium joined across one with its U+0002 for the hyphen.
+    let glyphs: Vec<Glyph> = "ab\r\ncd\u{2}ef".chars().map(g).collect();
+    assert_eq!(line_groups(&glyphs), vec![0..4, 4..7, 7..9]);
+    assert_eq!(item_offset(&line_groups(&glyphs), 4), (1, 0));
     assert_eq!(line_groups(&[]), Vec::<Range<usize>>::new());
 }
 
@@ -322,4 +318,146 @@ fn a_double_click_takes_the_word_and_a_triple_click_the_line() {
     assert_eq!(text(word_at(&glyphs, 12)), "ef");
     assert_eq!(text(line_at(&glyphs, 3)), "an a_b, cd");
     assert_eq!(text(line_at(&glyphs, 15)), "ef gh");
+}
+
+/// A page set as TeX sets one: every word placed by `TJ` with no space between them, three lines,
+/// the second ending in a word hyphenated onto the third.
+fn tex_pdf() -> Vec<u8> {
+    let content = "BT /F1 12 Tf 20 170 Td [(The)-333(quick)-333(brown)-333(fox)] TJ \
+                   0 -16 Td [(jumps)-333(over)-333(the)-333(lazy)-333(hy-)] TJ \
+                   0 -16 Td [(phenated)-333(dog)] TJ ET";
+    super::pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]\
+         /Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>"
+            .to_string(),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+    ])
+}
+
+/// What a selection of these glyphs quotes.
+fn text_of(glyphs: &[Glyph], range: Range<usize>) -> String {
+    glyphs[range].iter().map(|g| g.ch).collect()
+}
+
+/// On a page TeX set, a link counts lines, and a highlight has a quad a line.
+#[test]
+fn a_link_on_a_tex_page_counts_lines() {
+    let Some((_d, doc)) = open_pdf(&tex_pdf()) else {
+        return;
+    };
+    let glyphs = doc.page_text(0).unwrap();
+    let all = text_of(&glyphs, 0..glyphs.len());
+    assert!(all.contains("The quick brown fox\r\njumps"), "{all:?}");
+    let at = |word: &str| all[..all.find(word).unwrap()].chars().count();
+    let sel = |start, end| Selection {
+        page: 0,
+        start,
+        end,
+    };
+    let brown = selection_link(&glyphs, "tex.pdf", &sel(at("brown"), at("brown") + 5));
+    assert_eq!(brown.link, "[[tex.pdf#page=1&selection=0,10,0,15]]");
+    assert_eq!(brown.quads.len(), 1);
+    // Across the hyphen pdfium joined the word with: two lines, a quad each.
+    let joined = selection_link(&glyphs, "tex.pdf", &sel(at("lazy"), at("dog")));
+    assert_eq!(joined.link, "[[tex.pdf#page=1&selection=1,15,2,9]]");
+    assert_eq!(joined.quads.len(), 2, "{:?}", joined.quads);
+    assert!(joined.quads[0].bottom <= joined.quads[1].top + 0.5);
+    let (range, quads) = selection_quads(&glyphs, [1, 15, 2, 9]).unwrap();
+    assert_eq!(text_of(&glyphs, range), "lazy hy\u{2}phenated ");
+    assert!(same_quads(&quads, &joined.quads));
+    // A search's marks are a box a line too.
+    let marks = doc
+        .search_marks(0, "fox jumps", Default::default())
+        .unwrap();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].len(), 2, "{marks:?}");
+}
+
+/// A link accent wrote while it counted a TeX page's words still lands on the text it quotes, its
+/// numbers fitting the page's lines today or not, and a highlight it exported then, a quad a word,
+/// still stands for it: the overlay steps aside and a second export writes nothing.
+#[test]
+fn an_old_link_counted_by_words_still_lands_on_its_text() {
+    let Some((_d, mut doc)) = open_pdf(&tex_pdf()) else {
+        return;
+    };
+    let glyphs = doc.page_text(0).unwrap();
+    let all = text_of(&glyphs, 0..glyphs.len());
+    let at = |word: &str| all[..all.find(word).unwrap()].chars().count();
+    let link = |selection, alias: &str| crate::index::PdfLink {
+        src_rel_path: "Note.md".to_string(),
+        byte_start: 0,
+        page: 0,
+        selection,
+        alias: Some(alias.to_string()),
+    };
+    // What `selection_link` wrote before 2026-12-23: `quick` was the page's third run (`The`, the
+    // space pdfium adds, `quick`), which today is the third line's first five glyphs; `brown` and
+    // the hyphenated pair counted past the page's three lines.
+    let word = |left, top, right, bottom| Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let links = [
+        link([2, 0, 2, 5], "quick"),
+        link([4, 0, 4, 5], "brown"),
+        link([14, 0, 17, 8], "lazy hy\u{2}phenated"),
+    ];
+    let old_quads = vec![
+        word(104.01, 34.66, 125.35, 48.69),
+        word(129.34, 46.0, 129.34, 46.0),
+        word(129.34, 34.66, 146.01, 48.69),
+        word(20.0, 50.66, 70.04, 64.69),
+    ];
+    let mut cache = std::collections::HashMap::new();
+    let found = highlight_quads(&doc, &mut cache, &links);
+    let landed: Vec<usize> = found[&0].iter().map(|(_, i)| *i).collect();
+    assert_eq!(landed, [0, 1, 2], "{found:?}");
+    let today = |word: &str, len| {
+        let (start, end) = (at(word), at(word) + len);
+        selection_link(
+            &glyphs,
+            "",
+            &Selection {
+                page: 0,
+                start,
+                end,
+            },
+        )
+        .quads
+    };
+    let quads = |i: usize| &found[&0][i].0;
+    assert!(same_quads(quads(0), &today("quick", 5)), "{:?}", quads(0));
+    assert!(same_quads(quads(1), &today("brown", 5)), "{:?}", quads(1));
+    assert!(same_quads(quads(2), &old_quads), "{:?}", quads(2));
+
+    let exported = Highlight {
+        page: 0,
+        quads: old_quads,
+        color: [255, 255, 0, 255],
+        contents: None,
+    };
+    doc.add_highlights(std::slice::from_ref(&exported)).unwrap();
+    let after = highlight_quads(&doc, &mut cache, &links);
+    let landed: Vec<usize> = after[&0].iter().map(|(_, i)| *i).collect();
+    assert_eq!(
+        landed,
+        [0, 1],
+        "the exported one is in the page's own pixels"
+    );
+    let again = Highlight {
+        quads: quads(2).clone(),
+        ..exported
+    };
+    doc.add_highlights(&[again]).unwrap();
+    assert_eq!(
+        doc.highlights_on(0).unwrap().len(),
+        1,
+        "no second annotation"
+    );
 }

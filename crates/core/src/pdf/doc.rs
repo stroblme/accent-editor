@@ -762,18 +762,17 @@ impl PdfDoc {
                 if !loose {
                     return Some((lines, Vec::new()));
                 }
-                // A box a line, split where a selection's quads are: pdfium's rectangles split a
-                // line where its text objects do.
-                let boxes: Vec<Glyph> = (covered.iter())
-                    .map(|&i| Glyph {
+                // A box a line, as a selection's quads are: pdfium's rectangles split a line
+                // where its text objects do. The glyphs between are kept for the line ends.
+                let span: Vec<Glyph> = (first..=last)
+                    .map(|i| Glyph {
                         ch: glyphs[i].0,
                         rect: glyphs[i].2,
                         index: i,
                     })
-                    .filter(|g| solid(&g.rect))
                     .collect();
-                let boxed = (line_groups(&boxes).into_iter())
-                    .filter_map(|line| boxes[line].iter().map(|g| g.rect).reduce(Rect::union))
+                let boxed = (line_groups(&span).into_iter())
+                    .filter_map(|line| super::text::boxed(&span[line]))
                     .collect();
                 Some((lines, boxed))
             })

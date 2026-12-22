@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::ops::Range;
 
 use crate::{Error, Result};
 use accent_pdf::{Content, Dict, Object, Ref, form};
@@ -14,7 +15,7 @@ use super::ink::{
     thin, transformed,
 };
 use super::picture::PlacedPicture;
-use super::text::{line_top, same_quads, selection_quads};
+use super::text::{line_top, quoted, quoted_quads, same_quads, selection_quads};
 use super::typed::{TextStyle, Typed};
 use super::{
     Clip, Comment, Cut, Glyph, Highlight, InkShape, InkStyle, Matrix, PdfDoc, Recoloured, Rect,
@@ -28,8 +29,8 @@ pub type LinkHighlights = HashMap<usize, Vec<(Vec<Rect>, usize)>>;
 
 /// Locate note-link highlights by page and link index.
 ///
-/// Try the stored glyph numbers first, then the quoted text if a rebuild moved them. Omit quads
-/// already covered by an exported `/Highlight` annotation.
+/// Try the stored glyph numbers while they cover the text the link quotes, then that text, then
+/// the numbers alone. Omit quads already covered by an exported `/Highlight` annotation.
 ///
 /// `glyphs` caches extracted page text across selection and export.
 pub fn highlight_quads(
@@ -49,11 +50,20 @@ pub fn highlight_quads(
             glyphs.insert(page, text);
         }
         let found = glyphs.get(&page).map_or(&[][..], Vec::as_slice);
-        let quads = selection_quads(found, link.selection)
-            .map(|(_, quads)| quads)
+        // Numbers counted another way, by another engine, against another edition or by accent
+        // before it counted lines by pdfium's, can fit the page and cover other text, so they
+        // hold only while they cover what the link quotes. Failing its text, they still hold: an
+        // alias edited by hand, or Obsidian's `paper, p.3`, quotes nothing on the page.
+        let numbered = selection_quads(found, link.selection);
+        let quotes = |range: &Range<usize>| {
+            let text: String = found[range.clone()].iter().map(|g| g.ch).collect();
+            (link.alias.as_deref()).is_none_or(|alias| quoted(alias) == quoted(&text))
+        };
+        let quads = (numbered.as_ref())
+            .filter(|(range, _)| quotes(range))
+            .map(|(_, quads)| quads.clone())
             .or_else(|| {
-                let text = link.alias.as_deref()?;
-                let hits = doc.search(page, text, Default::default()).ok()?;
+                let hits = quoted_quads(found, link.alias.as_deref()?);
                 // The link's own line number is still a hint at where on the page it was, even
                 // when its numbering no longer fits: the nearest hit to that line, rather than
                 // the first on the page, is what a second copy of the same phrase above it used
@@ -65,7 +75,8 @@ pub fn highlight_quads(
                     |quads: &[Rect]| quads.first().map_or(f32::MAX, |q| (q.top - want).abs());
                 hits.into_iter()
                     .min_by(|a, b| distance(a).total_cmp(&distance(b)))
-            });
+            })
+            .or_else(|| numbered.map(|(_, quads)| quads));
         let Some(quads) = quads.filter(|q| !q.is_empty()) else {
             continue;
         };
