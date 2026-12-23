@@ -360,7 +360,7 @@ fn field(shown: &str, key: &str) -> String {
 /// then for 2 s more, which the refreshes a step's `.git` writes schedule land in. Prints the
 /// time it took, how many rows the history was spliced, how many states the pane showed let go
 /// of with the step's outcome missing once it had been held, how many an empty history without
-/// its bar, and each state on the way, from the step itself on.
+/// the bar, and each state on the way, from the step itself on.
 async fn timed_step(git: &Rc<crate::git::Panel>, step: &str, done: &dyn Fn(&str) -> bool) {
     let t = Instant::now();
     let spliced = Rc::new(Cell::new(0));
@@ -391,7 +391,7 @@ async fn timed_step(git: &Rc<crate::git::Panel>, step: &str, done: &dyn Fn(&str)
     });
     let bare = states
         .iter()
-        .filter(|(_, s)| field(s, "rows") == "0" && !field(s, "bars").ends_with("/true"))
+        .filter(|(_, s)| field(s, "rows") == "0" && field(s, "bar") != "true")
         .count();
     git.log_store().disconnect(counting);
     let at = at.map_or("timeout".to_string(), |ms| ms.to_string());

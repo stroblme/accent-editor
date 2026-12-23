@@ -714,7 +714,7 @@ drill_compare_drawing() {
 # The Git pane on a slow link, each git call held 40 ms: a Stage, an Unstage, a Commit, a Sync and
 # a branch switch hold the pane until the refresh after them shows what they did, a Stage pressed
 # while an older refresh is on its way included, and a Commit pressed the moment a Stage lets go
-# commits what was staged. A pick of a repository never picked shows its history's bar until its
+# commits what was staged. A pick of a repository never picked shows the pane's bar until its
 # rows come. The status bar's branch is its first control, and is dimmed with "Fetching…" while the
 # background fetch runs, and the fetch on opening has found the upstream's commit. The vault a
 # repository of 210 commits, one behind its upstream, with a branch `other`, and a second

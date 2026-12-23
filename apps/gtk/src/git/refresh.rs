@@ -6,7 +6,7 @@ use super::*;
 /// What waits on a refresh being on screen ([`Panel::refresh_now`]).
 pub(super) type Shown = Box<dyn FnOnce(&Rc<Panel>)>;
 
-/// One step of a list's bar while a refresh is on its way, as the search pane's
+/// One step of the pane's bar while a refresh is on its way, as the search pane's
 /// (DESIGN.md, Loading).
 const WAIT_PULSE: Duration = Duration::from_millis(80);
 
@@ -238,30 +238,26 @@ impl Panel {
         }
     }
 
-    /// The bar over each list a refresh on its way will replace (DESIGN.md, Loading): the
-    /// changes for one asking the selected repository's status, the history for one reading it.
-    pub(super) fn show_waits(&self) {
+    /// The bar over the lists while a refresh on its way will replace either (DESIGN.md, Loading):
+    /// one asking the selected repository, or with none selected yet one reading the history.
+    pub(super) fn show_wait(&self) {
         let outstanding = self.refresh_gate.borrow().outstanding();
         let state = self.state.borrow();
         let selected = state.repos.get(state.selected);
-        let changes = outstanding
-            .as_ref()
-            .is_some_and(|ask| selected.is_some_and(|repo| ask.asks(repo)));
-        let history = outstanding.as_ref().is_some_and(|ask| {
-            ask.depth() >= Depth::Everything && selected.is_none_or(|repo| ask.asks(repo))
+        let on = outstanding.is_some_and(|ask| match selected {
+            Some(repo) => ask.asks(repo),
+            None => ask.depth() >= Depth::Everything,
         });
-        for (pulse, on) in [(&self.changes_wait, changes), (&self.log_wait, history)] {
-            match on {
-                true => pulse.start(WAIT_PULSE, WAIT_AFTER),
-                false => pulse.hide(),
-            }
+        match on {
+            true => self.wait.start(WAIT_PULSE, WAIT_AFTER),
+            false => self.wait.hide(),
         }
     }
 
     fn ask_git(self: &Rc<Self>, ask: Ask, then: Option<Shown>) {
         let generation = self.source_generation.get();
         let begun = self.refresh_gate.borrow_mut().begin(&ask, then.is_some());
-        self.show_waits();
+        self.show_wait();
         let Some(n) = begun else {
             return;
         };
@@ -304,7 +300,7 @@ impl Panel {
             }
             match again {
                 Some(ask) => panel.refresh(ask),
-                None => panel.show_waits(),
+                None => panel.show_wait(),
             }
         });
     }

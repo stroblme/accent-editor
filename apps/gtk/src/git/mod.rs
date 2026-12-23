@@ -278,9 +278,8 @@ pub struct Panel {
     refresh_gate: RefCell<refresh::RefreshGate>,
     /// What waits on a refresh being on screen, by the number it started under.
     waiting: RefCell<Vec<(u64, refresh::Shown)>>,
-    /// The bars over the changes and the history while a refresh is on its way to them.
-    changes_wait: crate::widgets::Pulse,
-    log_wait: crate::widgets::Pulse,
+    /// The bar over the two lists while a refresh is on its way to either.
+    wait: crate::widgets::Pulse,
     running_git: RefCell<actions::RunningGit>,
     /// What the debounced refresh has been asked for so far, taken when its timer fires.
     pending_ask: Cell<Option<refresh::Ask>>,
@@ -452,8 +451,6 @@ impl Panel {
             .sync_create()
             .build();
 
-        let (changes_list, changes_wait) = with_bar(&scroller(&changes_view));
-        // Under the bar, which pulses over the failure while its Retry asks again.
         let log_failed =
             crate::widgets::status_page("dialog-warning-symbolic", "Cannot Read the History", "");
         let retry = gtk::Button::builder()
@@ -465,32 +462,41 @@ impl Panel {
         let log_page = gtk::Stack::builder().vexpand(true).build();
         log_page.add_named(&scroller(&log_view), Some("list"));
         log_page.add_named(&log_failed, Some("failed"));
-        let (log_list, log_wait) = with_bar(&log_page);
         let divider = gtk::Paned::builder()
             .orientation(gtk::Orientation::Vertical)
-            .start_child(&changes_list)
-            .end_child(&log_list)
+            .start_child(&scroller(&changes_view))
+            .end_child(&log_page)
             .resize_start_child(true)
             .resize_end_child(true)
             .shrink_start_child(false)
             .shrink_end_child(false)
             .vexpand(true)
+            .margin_start(6)
+            .margin_end(6)
+            .margin_bottom(6)
             .build();
         place_once(&divider);
 
-        let column = gtk::Box::builder()
+        let controls = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .vexpand(true)
             .spacing(12)
             .margin_start(6)
             .margin_end(6)
             .margin_top(6)
-            .margin_bottom(6)
+            .margin_bottom(12)
             .build();
-        column.append(&repo_row);
-        column.append(&branch_row);
-        column.append(&commit_box);
-        column.append(&divider);
+        controls.append(&repo_row);
+        controls.append(&branch_row);
+        controls.append(&commit_box);
+        // The Search pane's bar, in its place: the sidebar's whole width right under the controls.
+        // Laid over the lists, so it reserves no height.
+        let progress = gtk::ProgressBar::builder()
+            .opacity(0.0)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .build();
+        let lists = gtk::Overlay::builder().child(&divider).build();
+        lists.add_overlay(&progress);
 
         // A banner and not a toast (DESIGN.md, States): a merge that stopped is a state that
         // lasts until it is committed or aborted, and Abort is the one decision it can offer. A
@@ -498,7 +504,8 @@ impl Panel {
         let banner = adw::Banner::builder().button_label("Abort").build();
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&banner);
-        root.append(&column);
+        root.append(&controls);
+        root.append(&lists);
 
         let source = RefCell::new(hooks.source.clone());
         let state = State {
@@ -543,8 +550,7 @@ impl Panel {
             pending: crate::widgets::Debounce::new(DEBOUNCE),
             refresh_gate: RefCell::new(refresh::RefreshGate::default()),
             waiting: RefCell::default(),
-            changes_wait,
-            log_wait,
+            wait: crate::widgets::Pulse::new(&progress),
             running_git: RefCell::new(actions::RunningGit::default()),
             pending_ask: Cell::new(None),
             discovered: Cell::new(glib::monotonic_time()),
@@ -986,7 +992,7 @@ impl Panel {
 
     /// What the pane holds of the selected repository, in one line: its staged and its other
     /// changes, HEAD's commit and the history's first, the branch and its counts, whether the
-    /// pane is held, and whether the changes' and the history's bars are up or on their way.
+    /// pane is held, and whether the bar is up or on its way.
     /// `ACCENT_BENCH_GIT=refresh` and nothing else.
     #[cfg(feature = "bench")]
     pub fn shown(&self) -> String {
@@ -1008,7 +1014,7 @@ impl Panel {
             .unwrap_or_default();
         format!(
             "staged=[{staged}] changes=[{changes}] head={head} log={} rows={} branch={} counts={} \
-             held={} bars={}/{}",
+             held={} bar={}",
             self.first_commit()
                 .as_deref()
                 .map(short)
@@ -1017,8 +1023,7 @@ impl Panel {
             self.branch_label.text(),
             self.counts.text().replace(' ', "/"),
             self.held(),
-            self.changes_wait.running(),
-            self.log_wait.running()
+            self.wait.running()
         )
     }
 
@@ -1359,20 +1364,6 @@ fn scroller(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .build();
     crate::widgets::smooth_wheel(&scroller);
     scroller
-}
-
-/// `list` under a progress bar across its top, faded out until a refresh on its way to the list
-/// has taken long enough to show it (DESIGN.md, Loading), and the bar's pulse. Laid over the list,
-/// so it reserves no height.
-fn with_bar(list: &impl IsA<gtk::Widget>) -> (gtk::Overlay, crate::widgets::Pulse) {
-    let bar = gtk::ProgressBar::builder()
-        .opacity(0.0)
-        .valign(gtk::Align::Start)
-        .can_target(false)
-        .build();
-    let overlay = gtk::Overlay::builder().child(list).build();
-    overlay.add_overlay(&bar);
-    (overlay, crate::widgets::Pulse::new(&bar))
 }
 
 /// The paned's default split, set once. `map` runs before the first allocation, so the height is

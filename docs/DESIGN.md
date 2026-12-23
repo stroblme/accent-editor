@@ -872,8 +872,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - One commit is expanded at a time, and a refresh closes it only where the history moved, so an expanded commit and what Load More added survive the save that scheduled the refresh.
   A refresh reads as many commits as are shown, so what Load More added survives a history that moved too, at the price of a bigger `git log` on every save once it was used.
 - A refresh leaves both lists where they are, as the tree does (Files): only the rows it changed are spliced, each run of them on its own.
-  While a refresh is on its way to a list, the list has the search pane's bar across its top, laid over its first row since nothing above it shares the line, and held back as that one is (Loading).
-  The changes get it for a refresh asking the selected repository's status and the history for one reading it, so a history never shows empty without saying its rows are coming.
+  While a refresh is on its way to either, one bar runs across the sidebar right under the controls, as the Search pane's does above its results, and is held back as that one is (Loading).
+  It is laid over the top of the upper list, whose first row leaves it room, so it reserves no height, and a history never shows empty without saying its rows are coming.
   A Stage click half way down a scrolled list takes its row out of Changes and the keyboard to the row now in its place, the rows around it staying put, and a commit goes in above the history on screen.
   One span from the first change to the last scrolled the list up to it, GTK keeping its focus and its scroll inside a span that replaces them.
 
@@ -2491,7 +2491,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 ### Loading
 
 - The status bar's progress text; never a modal, never a blocked window.
-- A background query whose answer replaces a list gets a `GtkProgressBar` across the top of that list, faded rather than hidden so nothing shifts, and only after 160 ms: a bar that appears and goes in one breath reads as a flash.
+- A background query whose answer replaces a list gets a `GtkProgressBar` across the sidebar right above that list, one for a pane of two lists, faded rather than hidden so nothing shifts, and only after 160 ms: a bar that appears and goes in one breath reads as a flash.
   It fades in on its first step and goes at once when the answer comes, a fade still running stopped with it.
   Between queries its place says what the answer holds — "12 results in 3 files", `+` on a number the cap may have cut — in `.caption` `.dimmed`.
 - **Every other bar is an operation's, and the window has one**, right above the status bar whatever pane started the work (user decision 2026-11-22), laid over the bottom of the document column so it reserves no height, inset as the status bar's line is and lifted 4 px off the line a scrolled document draws against it.
@@ -3154,7 +3154,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   GTK re-presents a popover only when its parent is allocated, which a widget with its own `size_allocate`, such as `GtkListView`, never is, so a menu hung off one freezes at its first size and scrolls.
 - Loading is the status bar's progress text ("Indexing… 1200/42700 files"): indexing and saving never block the window, so no spinner covers content and no progress bar owns the window.
   Two bars are drawn, and no third without a line here: the sidebar's search progress, held back for its first two pulses so that a requery nobody asked for is over before there is anything to see; and a remote vault's first connection, which a print or an export being made shows too (Layout map, Loading).
-  The third is the search bar's again, over each of the Git pane's two lists while a refresh is on its way to it (Git pane).
+  The third is the search bar's again, above the Git pane's lists while a refresh is on its way to either (Git pane).
   GTK4 has no indeterminate mode, so both pulse on timers of ours, removed when the work ends and when their window closes: a leaked `glib::timeout` keeps firing.
 - **Stopping a first index pauses it:** the status bar keeps indexed files usable and shows Resume; no other walk runs until Resume or the next vault open.
   A stop during the scan writes nothing, since a partial scan would read every file it had not reached as deleted.
