@@ -166,11 +166,12 @@ pub(super) fn edges(app: &Rc<App>) {
 }
 
 /// Four pages: names beyond Latin-1 and the BMP, one without a name, and one with what a PDF
-/// string escapes.
-const NAMED: &str = r#"<mxfile><diagram name="Grüße" id="a"/><diagram id="b"/><diagram name="Plan (v2) \ draft" id="c"/><diagram name="图表 ∑ 🚀" id="d"/></mxfile>"#;
+/// string escapes. The first holds a label on several lines, its last letter an `e` and an accent
+/// that any font draws as one glyph, which has a character of its own.
+const NAMED: &str = r#"<mxfile><diagram name="Grüße" id="a"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="l" value="A label on several lines of cafe&#x301;" style="html=1;whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="80" height="90" as="geometry"/></mxCell></root></mxGraphModel></diagram><diagram id="b"/><diagram name="Plan (v2) \ draft" id="c"/><diagram name="图表 ∑ 🚀" id="d"/></mxfile>"#;
 
-/// `=outline`: [`NAMED`] as a PDF, its outline as pdfium reads it: each bookmark's depth, title
-/// and page.
+/// `=outline`: [`NAMED`] as a PDF, its outline as pdfium reads it, each bookmark's depth, title
+/// and page, and the text of its first page.
 pub(super) fn outline(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
@@ -183,6 +184,9 @@ pub(super) fn outline(app: &Rc<App>) {
         let marks = doc.outline().expect("an outline");
         let marks: Vec<_> = marks.iter().map(|m| (m.depth, &m.title, m.page)).collect();
         println!("bench diagram outline {marks:?}");
+        let text = doc.page_plain_text(0).unwrap_or_default();
+        let words: Vec<&str> = text.split_whitespace().collect();
+        println!("bench diagram outline text={:?}", words.join(" "));
         bench_quit(&app);
     });
 }

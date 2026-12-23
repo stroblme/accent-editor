@@ -61,6 +61,8 @@ pub struct Cache {
     /// and a raster one at its own pixels, an SVG puts shapes on whole pixels as draw.io's SVG
     /// export does (`Snap::offset`), and a PNG takes SVG pictures at its pixels.
     out: Cell<Option<Out>>,
+    /// The text of each label painted for paper.
+    paper: RefCell<Vec<PaperText>>,
     /// The vault's preamble with the definitions the display list's formulas make over it, which
     /// each of them is read after (`Macros::with`): the page is MathJax's page.
     declared: RefCell<Option<Macros>>,
@@ -146,6 +148,7 @@ impl Cache {
             canvas: Cell::default(),
             wants: RefCell::default(),
             out: self.out.clone(),
+            paper: RefCell::default(),
             declared: self.declared.clone(),
         }
     }
@@ -205,6 +208,11 @@ impl Cache {
         let svg = self.out.get() == Some(Out::Svg);
         let over = snap.map_or(0.0, |s| s.offset(frame.pixels, svg));
         over * frame.scale / frame.pixels
+    }
+
+    /// The text of the labels painted for paper, which it draws itself.
+    pub fn paper_texts(&self) -> Vec<PaperText> {
+        self.paper.take()
     }
 
     /// Draw pictures on the web from the download cache, or not at all (their boxes on screen).
@@ -714,12 +722,14 @@ pub fn prim(
                 origin: frame.to_content(Point::new(origin.x - left, origin.y)),
                 downs: downs.iter().map(|down| down * frame.scale).collect(),
                 anchor: frame.to_content(*anchor),
+                rotation: *rotation,
             };
+            let paper = (cache.out.get() == Some(Out::Pdf)).then_some(&cache.paper);
             // A stencil's text moves with its lines, and is kept where it is set.
             let over = cache.over(*snap, frame) as f32;
             snapshot.save();
             snapshot.translate(&graphene::Point::new(over, over));
-            let block = label(snapshot, &laid, &placed, *rotation, font.color, look, tint);
+            let block = label(snapshot, &laid, &placed, font.color, look, tint, paper);
             snapshot.restore();
             cache.painted(index, frame, block, *anchor, *rotation);
         }
@@ -1142,11 +1152,12 @@ impl Look {
 
 /// Where a label goes, in content coordinates: its layout's top-left, how far below where the
 /// layout sets them its lines are drawn (each line's own, or one for all), and the point it is
-/// turned about.
+/// turned about and by how many degrees.
 struct Placed {
     origin: Point,
     downs: Vec<f64>,
     anchor: Point,
+    rotation: f64,
 }
 
 /// A label laid out at a scale, with its formulas where Pango set their placeholders, and in page
@@ -1166,16 +1177,51 @@ struct Set {
     at: (f32, f32),
 }
 
-/// A laid-out label, painted; the block its text took is returned (content coordinates,
-/// unturned).
+/// A label's text as paper takes it: drawn by [`PaperText::draw`] where the picture holds a debug
+/// node with its number among [`Cache::paper_texts`], whose child only takes up the room.
+pub struct PaperText {
+    layout: pango::Layout,
+    ink: gdk::RGBA,
+    downs: Vec<f64>,
+}
+
+impl PaperText {
+    /// The text onto `cr` as Pango hands it to cairo and a note's is drawn, the characters behind
+    /// its glyphs too, which GTK's text nodes leave out: a PDF then holds the label's text and not
+    /// what cairo makes of each glyph's place in the font.
+    pub fn draw(&self, cr: &cairo::Context) {
+        let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+        cr.set_source_color(&self.ink);
+        let mut lines = self.layout.iter();
+        for line in 0.. {
+            if let Some(text) = lines.line_readonly() {
+                let left = px(lines.line_extents().1.x());
+                let down = self.downs.get(line).or(self.downs.last());
+                cr.move_to(
+                    left,
+                    px(lines.baseline()) + down.copied().unwrap_or_default(),
+                );
+                pangocairo::functions::show_layout_line(cr, &text);
+            }
+            if !lines.next_line() {
+                break;
+            }
+        }
+        // A text node after it starts at cairo's current point.
+        cr.new_path();
+    }
+}
+
+/// A laid-out label, painted, its text put among those of the `paper` it goes on, if on any; the
+/// block its text took is returned (content coordinates, unturned).
 fn label(
     snapshot: &gtk::Snapshot,
     laid: &Laid,
     at: &Placed,
-    rotation: f64,
     colour: Color,
     look: Look,
     tint: Tint,
+    paper: Option<&RefCell<Vec<PaperText>>>,
 ) -> Rect {
     let layout = &laid.layout;
     let (_, logical) = layout.extents();
@@ -1187,7 +1233,7 @@ fn label(
         px(logical.width()),
         px(logical.height()),
     );
-    rotated(snapshot, at.anchor, rotation, || {
+    rotated(snapshot, at.anchor, at.rotation, || {
         with_opacity(snapshot, look.opacity, || {
             look.frame(snapshot, &block, tint);
             snapshot.save();
@@ -1206,7 +1252,16 @@ fn label(
                 snapshot.restore();
             };
             let lines = at.downs.len();
-            if lines < 2 {
+            if let Some(texts) = paper {
+                let mut texts = texts.borrow_mut();
+                let room = gsk::ColorNode::new(&ink, &grect(&block.translate(-x, -y)));
+                snapshot.append_node(gsk::DebugNode::new(&room, texts.len().to_string().into()));
+                texts.push(PaperText {
+                    layout: layout.clone(),
+                    ink,
+                    downs: at.downs.clone(),
+                });
+            } else if lines < 2 {
                 shifted(0, &|| snapshot.append_layout(layout, &ink));
             } else {
                 // The layout drawn once a line, moved by that line's own offset and clipped to

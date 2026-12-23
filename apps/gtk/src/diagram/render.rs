@@ -51,6 +51,8 @@ pub enum Out {
 /// A page painted: the picture at [`DETAIL`], the part of it that goes out, and its paper.
 pub struct Drawn {
     node: Option<gsk::RenderNode>,
+    /// The text of its labels where it goes on paper.
+    texts: Vec<paint::PaperText>,
     /// In page units, whole ones.
     pub area: Rect,
     paper: Color,
@@ -62,9 +64,42 @@ impl Drawn {
     pub fn paint(&self, cr: &cairo::Context, scale: f64) -> Result<(), cairo::Error> {
         self.under(cr, scale)?;
         if let Some(node) = &self.node {
-            node.draw(cr);
+            self.draw(node, cr)?;
         }
         cr.restore()
+    }
+
+    /// `node` onto `cr` as GSK draws it, but for a label's text on paper, which draws itself.
+    fn draw(&self, node: &gsk::RenderNode, cr: &cairo::Context) -> Result<(), cairo::Error> {
+        if self.texts.is_empty() {
+            node.draw(cr);
+        } else if let Some(n) = node.downcast_ref::<gsk::ContainerNode>() {
+            for i in 0..n.n_children() {
+                self.draw(&n.child(i), cr)?;
+            }
+        } else if let Some(n) = node.downcast_ref::<gsk::TransformNode>()
+            && let [xx, yx, xy, yy, dx, dy] = <[f32; 6]>::from(n.transform().to_2d()).map(f64::from)
+            && let turn = cairo::Matrix::new(xx, yx, xy, yy, dx, dy)
+            && turn.try_invert().is_ok()
+        {
+            cr.save()?;
+            cr.transform(turn);
+            self.draw(&n.child(), cr)?;
+            cr.restore()?;
+        } else if let Some(n) = node.downcast_ref::<gsk::OpacityNode>() {
+            cr.push_group();
+            self.draw(&n.child(), cr)?;
+            cr.pop_group_to_source()?;
+            cr.paint_with_alpha(f64::from(n.opacity()))?;
+        } else if let Some(n) = node.downcast_ref::<gsk::DebugNode>()
+            && let Ok(i) = n.message().parse::<usize>()
+            && let Some(text) = self.texts.get(i)
+        {
+            text.draw(cr);
+        } else {
+            node.draw(cr);
+        }
+        Ok(())
     }
 
     /// [`paint`](Self::paint) in `slices`: a container's children one after another, as it draws
@@ -86,7 +121,7 @@ impl Drawn {
             None => Vec::new(),
         };
         for node in nodes {
-            node.draw(cr);
+            self.draw(&node, cr).map_err(say)?;
             slices.pause().await?;
         }
         cr.restore().map_err(say)
@@ -168,6 +203,7 @@ pub async fn draw(
     };
     Ok(Drawn {
         node,
+        texts: cache.paper_texts(),
         area,
         paper: scene.background.unwrap_or(Color::WHITE),
     })

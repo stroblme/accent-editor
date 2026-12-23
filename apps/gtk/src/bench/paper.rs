@@ -133,10 +133,11 @@ fn fixtures(app: &Rc<App>) -> std::io::Result<()> {
         40 * 3,
     );
     std::fs::write(root.join("paper-tall.png"), tall.save_to_png_bytes())?;
-    // Its sample with a label in the prose's font, a word regular and bold (`weights`).
+    // Its sample with a label in the prose's font, a word regular and bold (`weights`), and one
+    // whose accent a font draws in one glyph with its letter ([`LABEL`]).
     let prose = gtk::pango::FontDescription::from_string(&crate::platform::document_font());
     let label = format!(
-        "<mxCell id=\"w\" value=\"Weight &lt;b&gt;Weight&lt;/b&gt;\" parent=\"1\" vertex=\"1\" \
+        "<mxCell id=\"w\" value=\"Weight &lt;b&gt;Weight&lt;/b&gt; cafe\u{301}\" parent=\"1\" vertex=\"1\" \
          style=\"text;html=1;fontSize=24;fontFamily={};\"><mxGeometry x=\"100\" y=\"200\" \
          width=\"220\" height=\"40\" as=\"geometry\" /></mxCell></root>",
         prose.family().unwrap_or_default()
@@ -294,11 +295,15 @@ fn colours(path: &Path) {
     println!("bench paper colours {}", seen.join(" "));
 }
 
+/// The label [`fixtures`] sets in a diagram, as the note's PDF has to hold it.
+const LABEL: &str = "Weight Weight cafe\u{301}";
+
 /// How heavy the bold words `Weight` that [`fixtures`] sets as a heading and in a diagram's label
 /// are in the PDF at `path`: each one's ink over its height squared, so that sizes compare,
 /// against the regular word's beside it, `bold` where that is nearer `**Weight**`'s in the prose
 /// than the regular. cairo embeds a variable font's bold with the regular outlines
-/// (`diagram::render::embed_as_drawn`), while a static font's bold is a file of its own.
+/// (`diagram::render::embed_as_drawn`), while a static font's bold is a file of its own. Then
+/// whether the PDF's text holds [`LABEL`].
 fn weights(path: &Path) {
     const SCALE: f32 = 4.0;
     let ink = |doc: &PdfDoc, page: usize, r: &Rect| -> Option<f32> {
@@ -319,9 +324,10 @@ fn weights(path: &Path) {
         case: true,
         ..Default::default()
     };
-    let mut inks = Vec::new();
+    let (mut inks, mut held) = (Vec::new(), false);
     if let Ok(doc) = PdfDoc::open(path) {
         for page in 0..doc.page_count() {
+            held |= (doc.page_plain_text(page)).is_ok_and(|text| text.contains(LABEL));
             let found = doc.search(page, "Weight", options).unwrap_or_default();
             inks.extend((found.iter()).filter_map(|hit| ink(&doc, page, hit.first()?)));
         }
@@ -335,7 +341,7 @@ fn weights(path: &Path) {
         false => "regular",
     };
     println!(
-        "bench paper weights heading={} label={}",
+        "bench paper weights heading={} label={} text={held}",
         look(heading),
         look(label)
     );
