@@ -37,6 +37,10 @@ pub struct DiffLine {
     pub emphasis: Vec<Range<usize>>,
 }
 
+/// How long [`replaced`] looks for the lines two texts share, on the main loop: two readings of a
+/// long note are told apart in a few milliseconds.
+const REPLACED: Duration = Duration::from_millis(50);
+
 /// Total word-refinement budget for [`lines`]. Remaining pairs stay unrefined when it expires,
 /// bounding UI latency; background callers can allow more time through [`lines_within`].
 pub const REFINE: Duration = Duration::from_millis(100);
@@ -129,9 +133,10 @@ pub fn line_ops(old: &str, new: &str) -> Vec<DiffLine> {
 
 /// Ordered replacements turning `old` into `new`: zero-based old-line ranges with replacement
 /// text, including line endings. Unchanged lines are retained so editor layouts survive a
-/// reread.
+/// reread. Texts that share little are given up on after [`REPLACED`], the lines not told apart by
+/// then replaced as one stretch.
 pub fn replaced(old: &str, new: &str) -> Vec<(Range<usize>, String)> {
-    let diff = TextDiff::from_lines(old, new);
+    let diff = TextDiff::configure().timeout(REPLACED).diff_lines(old, new);
     (diff.ops().iter())
         .filter(|op| op.tag() != DiffTag::Equal)
         .map(|op| {

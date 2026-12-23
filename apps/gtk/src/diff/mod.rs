@@ -199,6 +199,35 @@ fn line_starts(text: &str) -> Vec<i32> {
     starts
 }
 
+/// Replace the lines of `buffer`, whose text is `old`, that differ from another text's by
+/// `stretches` ([`diff::replaced`]), as no step Undo takes back: the others keep their tags, their
+/// marks and their layout. `put` hears where each went in.
+pub(crate) fn put_lines(
+    buffer: &sourceview5::Buffer,
+    old: &str,
+    stretches: Vec<(Range<usize>, String)>,
+    put: impl Fn(&gtk::TextIter, &gtk::TextIter),
+) {
+    let starts = line_starts(old);
+    buffer.begin_irreversible_action();
+    for (lines, mut new) in stretches.into_iter().rev() {
+        let (at, mut to) = (
+            starts[lines.start],
+            buffer.iter_at_offset(starts[lines.end]),
+        );
+        let mut end = to;
+        if new.ends_with('\n') && end.backward_char() && end.char() == '\n' && end.offset() >= at {
+            to = end;
+            new.pop();
+        }
+        let mut from = buffer.iter_at_offset(at);
+        buffer.delete(&mut from, &mut to);
+        buffer.insert(&mut from, &new);
+        put(&buffer.iter_at_offset(at), &from);
+    }
+    buffer.end_irreversible_action();
+}
+
 /// Where `a` and `b` differ, in characters: how much they share at the start, and where in each
 /// what they share at the end begins.
 fn differing(a: &str, b: &str) -> (usize, usize, usize) {
@@ -590,32 +619,16 @@ impl Compare {
             self.columns.keep.set(top);
         }
         let shown = self.shown(side.other());
-        let (pane, starts) = (self.pane(side), line_starts(&old));
-        let buffer = &pane.buffer;
+        let pane = self.pane(side);
         // The hidden runs first, which the refresh below lays again anyway: every edit has
         // `fold::whole_lines` walk them all.
         self.clear_marks(side);
-        buffer.begin_irreversible_action();
-        for (lines, mut new) in diff::replaced(&old, &text).into_iter().rev() {
-            let (at, mut to) = (
-                starts[lines.start],
-                buffer.iter_at_offset(starts[lines.end]),
-            );
-            let mut end = to;
-            if new.ends_with('\n')
-                && end.backward_char()
-                && end.char() == '\n'
-                && end.offset() >= at
-            {
-                to = end;
-                new.pop();
-            }
-            let mut from = buffer.iter_at_offset(at);
-            buffer.delete(&mut from, &mut to);
-            buffer.insert(&mut from, &new);
-            pad::unmeasured(buffer, &buffer.iter_at_offset(at), &from);
-        }
-        buffer.end_irreversible_action();
+        put_lines(
+            &pane.buffer,
+            &old,
+            diff::replaced(&old, &text),
+            |from, to| pad::unmeasured(&pane.buffer, from, to),
+        );
         debug_assert_eq!(self.text(side), text);
         editor::style_companion(pane.flavour.get(), &pane.buffer, &pane.view);
         self.was_shown.replace(Some(shown));

@@ -7,12 +7,13 @@ use super::*;
 /// `ACCENT_BENCH_STYLE=blocks:<rel>` opens `rel`, a note with many blocks of code (the generated
 /// vault's 1 MB note), and prints the main loop's worst stall and busy time while it opens, to its
 /// first styling pass, and after it until every block is coloured, with the longest styling pass
-/// (`pass_ms=`) and the longest turn of the idle job it leaves (`turn_ms=`). The same follows, each with the code tags that lie
-/// anywhere other than where a fresh pass puts them and the note's own (`code_mismatch=`,
-/// `style_mismatch=`), after a line typed into a block in the middle, after Undo, after every
-/// block's code changed and a line typed above them all while they are highlighted again (the code
-/// tags lying outside every block before the edit's own pass, `stray=`), and after every block
-/// changed again with one of [`LONG_LINES`] lines put first.
+/// (`pass_ms=`) and the longest turn of the idle job it leaves (`turn_ms=`). The same follows, each
+/// with the code tags that lie anywhere other than where a fresh pass puts them and the note's own
+/// (`code_mismatch=`, `style_mismatch=`), after a line typed into a block in the middle, after
+/// Undo, after the file is read again with one line more in it, after every block's code changed and
+/// a line typed above them all while they are highlighted again (the code tags lying outside every
+/// block before the edit's own pass, `stray=`), after every block changed again with one of
+/// [`LONG_LINES`] lines put first, and after every other line is indented.
 pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
     let beat = Beat::start();
     let t = Instant::now();
@@ -78,6 +79,14 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
         line("edit", settled(&tab, typed, true).await, "");
         line("undo", settled(&tab, || tab.buffer.undo(), true).await, "");
 
+        // The file read again with a line put into the middle block from outside.
+        let mut reread = tab.text();
+        if let Some(end) = reread[middle..].find('\n') {
+            reread.insert_str(middle + end + 1, "reread = 1\n");
+        }
+        let measured = settled(&tab, || tab.set_text(&reread), false).await;
+        line("reload", measured, "");
+
         // Every block's code new, so they are all highlighted again, and a line typed above them
         // all once the idle job is under way, which moves every block it was handed. Until the
         // edit's own pass, 150 ms on, no code tag may lie outside a block (`stray=`), and the job
@@ -115,6 +124,13 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
         let measured = settled(&tab, || tab.set_text(&variant), false).await;
         let caret = tab.buffer.iter_at_mark(&tab.buffer.get_insert()).offset();
         line("long", measured, &format!(" caret={caret}"));
+
+        // Every other line indented, as many stretches as a text can differ in.
+        let indented: String = (variant.split_inclusive('\n').enumerate())
+            .map(|(i, line)| format!("{}{line}", if i % 2 == 0 { "" } else { " " }))
+            .collect();
+        let measured = settled(&tab, || tab.set_text(&indented), false).await;
+        line("indented", measured, "");
         bench_quit(&app);
     });
 }

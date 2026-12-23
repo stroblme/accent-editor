@@ -2546,6 +2546,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   That pass brings the tags within 32K characters of the caret up to date at once and the rest of the note in idle time, 16K characters at a time and half a frame a turn, and a fence's wash whole, since a line's wrap and the sticky title read it.
   On the generated 1 MB note it holds AMCOMP's main loop 18–19 ms after a typed line, where reading and tagging all of it took 29–45 ms.
   A note opened or put back is tagged whole at once, since its caret may not yet be where the reader looks.
+  A file read again from disk has only the lines that differ replaced, in up to 256 places, so the others keep their tags and their layout.
+  With one line changed that holds AMCOMP's main loop for some 80 ms on the generated 1 MB note, where putting its text in whole held it for some 630 ms.
   A pass applies and removes tags only where they changed, since GTK lays out again whatever range a tag is applied to or removed from, there or not.
 - Line length is set by width, not by counting characters: the clamp's maximum is a share of the editor's own width, floored at 480 px and scaled by the zoom, and it tightens from three quarters of that, so a window too narrow for the cap still gives the text everything it has.
   The width read is the scroller's own allocation: the adjustment's page size would feed the cap back into itself.

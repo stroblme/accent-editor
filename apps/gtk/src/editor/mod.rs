@@ -95,6 +95,9 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 /// analysis alone exhausts the budget. Longer notes style the caret line immediately through
 /// [`highlight::apply_line`] and debounce the full pass.
 const INSTANT: i32 = 16 * 1024;
+/// In how many places a file read again may differ to be brought up to date line by line: each
+/// takes GTK and the edit's followers some 0.2 ms, and 1 MB of dense markup some 700 ms as a whole.
+const STRETCHES: usize = 256;
 /// DESIGN.md, Motion: save 1 s after the last edit. A diagram and a PDF's drawing share it.
 pub(crate) const AUTOSAVE: Duration = Duration::from_secs(1);
 /// How long a [`Scratch`] tab waits after the last keystroke before its owner takes the text: a
@@ -686,19 +689,35 @@ impl Tab {
         self.buffer.text(&s, &e, true).to_string()
     }
 
-    /// Replace buffer text without dirtying the tab during loading or a pending write.
+    /// Replace buffer text without dirtying the tab during loading or a pending write, as no step
+    /// Undo takes back.
+    ///
+    /// Only the lines that differ are, up to [`STRETCHES`]: GTK takes out tagged text slowly, a long
+    /// note's for longer than it takes to put in, wrap and tag the new.
     ///
     /// Notify the language layer explicitly because `loading` suppresses edit callbacks;
     /// otherwise symbols, folds and diagnostics would remain stale until typing resumes.
     pub fn set_text(self: &Rc<Self>, text: &str) {
         self.save.edits.set(self.save.edits.get() + 1);
         self.replaced.set(self.replaced.get() + 1);
-        // Replacing the text moves every mark to line 0, where the old text was deleted.
+        // Replacing the text moves every mark in it to where the old text was deleted.
         let breakpoints = breakpoints::each_line(self);
         let paused = self.execution.borrow().clone();
         let paused = paused.map(|mark| (self.buffer.iter_at_mark(&mark).line(), mark));
+        // A fold is about the text as it was, so it opens until the language layer reads the new.
+        crate::fold::unfold_all(self.buffer.upcast_ref());
+        let old = self.text();
         self.loading.set(true);
-        self.buffer.set_text(text);
+        let stretches = accent_core::diff::replaced(&old, text);
+        if stretches.len() <= STRETCHES {
+            crate::diff::put_lines(&self.buffer, &old, stretches, |_, _| {});
+        }
+        // Whatever the lines came to: the next save writes what the buffer reads.
+        if self.text() != text {
+            self.buffer.set_text(text);
+        }
+        // Where GTK's own replacement leaves the caret, with nothing selected.
+        self.buffer.place_cursor(&self.buffer.end_iter());
         self.loading.set(false);
         breakpoints::put_back(self, &breakpoints);
         if let Some((line, mark)) = paused {
