@@ -8,6 +8,8 @@
 //! starts, its anchors, its links and what Copy writes for its pictures, formulas and tables.
 
 mod code;
+#[cfg(feature = "bench")]
+pub use code::colouring;
 mod figure;
 mod find;
 mod formula;

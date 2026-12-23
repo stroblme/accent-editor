@@ -765,7 +765,8 @@ fn median(mut values: Vec<f64>) -> f64 {
 }
 
 /// `ACCENT_BENCH_PREVIEW=time:<rel>`: the note's page put up whole, then twelve one-character
-/// edits around its middle, then scrolled top to bottom in 40 steps. Prints the worker's
+/// edits around its middle, each with its code coloured, then scrolled top to bottom in 40 steps.
+/// Prints the worker's
 /// `page_ms`, the main thread's busy time and worst stall for the first render (`first_ms`,
 /// `stall_ms`), the median busy time and worst stall of a patch, the worst stall scrolling, and
 /// the main thread's CPU and its wait for a CPU (on a loaded machine the stalls mean little).
@@ -787,7 +788,9 @@ async fn time(app: &Rc<App>, rel: &str) {
     let preview = || std::cell::Ref::filter_map(rendered.preview(), Option::as_ref).ok();
     let landed = || async {
         let t = Instant::now();
-        while !preview().is_some_and(|n| n.settled()) && t.elapsed() < Duration::from_secs(30) {
+        while (!preview().is_some_and(|n| n.settled()) || crate::preview::colouring())
+            && t.elapsed() < Duration::from_secs(30)
+        {
             glib::timeout_future(Duration::from_millis(1)).await;
         }
     };

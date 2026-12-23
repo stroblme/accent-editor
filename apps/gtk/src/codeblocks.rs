@@ -19,7 +19,6 @@ use crate::highlight::Offsets;
 use accent_core::markdown::CodeBlock;
 #[cfg(feature = "bench")]
 use accent_core::note::Syntax;
-use gtk::glib;
 use gtk::prelude::*;
 use sourceview5::prelude::*;
 use std::cell::RefCell;
@@ -286,7 +285,7 @@ pub fn mismatches(buffer: &sourceview5::Buffer, syntax: Syntax) -> usize {
             continue;
         };
         let code: String = block.code.iter().map(|r| &text[r.clone()]).collect();
-        let runs = runs(&language, &code, true).unwrap_or_default();
+        let runs = runs(&language, &code, None).unwrap_or_default();
         place(&runs, &pieces(&block, &offsets), |name, range| {
             wanted.entry(name.to_string()).or_default().push(range);
         });
@@ -333,10 +332,10 @@ fn looks() -> Vec<String> {
     STATE.with_borrow(|state| state.looks.iter().map(|(name, _)| name.clone()).collect())
 }
 
-/// The runs of `code` in `language`: the ones kept, or else highlighted now if `now`.
-pub fn runs(language: &sourceview5::Language, code: &str, now: bool) -> Option<Runs> {
-    // Not now: past its time already, so only what is kept.
-    match highlight(language, code, (!now).then(Instant::now)) {
+/// The runs of `code` in `language` once they are all read: the ones kept, or else highlighted on
+/// from where it was left until `until`, or to the end with none.
+pub fn runs(language: &sourceview5::Language, code: &str, until: Option<Instant>) -> Option<Runs> {
+    match highlight(language, code, until) {
         Highlit::All(runs) => Some(runs),
         Highlit::Part(..) => None,
     }
@@ -345,28 +344,6 @@ pub fn runs(language: &sourceview5::Language, code: &str, now: bool) -> Option<R
 /// [`State::highlight`].
 fn highlight(language: &sourceview5::Language, code: &str, until: Option<Instant>) -> Highlit {
     STATE.with_borrow_mut(|state| state.highlight(language, code, until))
-}
-
-/// Highlight `blocks` in idle time, [`BUDGET`] a turn, then call `then`.
-pub fn later(mut blocks: Vec<(sourceview5::Language, String)>, then: impl FnOnce() + 'static) {
-    let mut then = Some(then);
-    glib::idle_add_local(move || {
-        let until = Instant::now() + BUDGET;
-        while Instant::now() < until
-            && let Some((language, code)) = blocks.last()
-        {
-            if let Highlit::All(_) = highlight(language, code, Some(until)) {
-                blocks.pop();
-            }
-        }
-        if !blocks.is_empty() {
-            return glib::ControlFlow::Continue;
-        }
-        if let Some(then) = then.take() {
-            then();
-        }
-        glib::ControlFlow::Break
-    });
 }
 
 /// `table`'s tag for the look run name `name` stands for, made with that look the first time.

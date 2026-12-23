@@ -983,6 +983,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Under LaTeX each formula is a group, so a definition made in one holds there alone, and in an org file one its LaTeX export should know too goes on a `#+LATEX_HEADER:` line (Org files).
   braket's `\bra`, `\ket`, `\braket` and `\set`, which MathJax loads by itself, and bm's `\bm` are known without a definition, `\set`'s first bar a `\mid` as MathJax's braket sets it, while `\usepackage` loads nothing, since no TeX stands behind the page.
 - Code blocks, fences and org src blocks alike, are coloured as the editor colours them.
+  A block whose colours are not known yet is coloured once the page is in, the page's first block first and a slice of its colours a turn.
   A mermaid fence shows its source under a dim "Mermaid diagram" caption: drawing one is deferred (user decision 2026-10-22).
 - **A `search` fence is a saved search** (user decisions 2026-11-03), and so is org's `#+begin_src search`. Its lines are one query of the Search pane's language (Architecture, A query is one text and qualifiers), and `limit=N` in its info string lists at most N rows, 20 unless it says and 100 at most.
   It shows its query under a dim "Saved search" caption and one list under that, a row a hit as the Search pane draws one, the note itself never among them. A click or Enter opens the row's file, a PDF on its page, and a last row counts what the limit left out.
