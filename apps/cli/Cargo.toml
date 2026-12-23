@@ -26,6 +26,8 @@ rmcp = { version = "3.5", features = ["transport-io"] }
 accent-lsp.workspace = true
 tokio.workspace = true
 serde.workspace = true
+# Core's own: `explore` looks for a question's words in some forty files with it.
+memchr = "2"
 # What `read_note` hands an image in as; rmcp's own.
 base64 = "0.23"
 # The terminal holder: ptys and signals, and a screen model to redraw a shell on reattach.

@@ -37,9 +37,9 @@ const SUBTYPES: usize = 6;
 /// Caller depth and fan-out when searching for tests.
 const HOPS: usize = 3;
 const PER_HOP: usize = 8;
-/// Call-path depth and total declarations traversed.
+/// How far a call path goes, and how many declarations are read for those of one.
 const PATH_HOPS: usize = 3;
-const PATH_NODES: usize = 150;
+const PATH_READ: usize = 30;
 
 /// A type implementing or extending another, with the file and line that say so.
 pub(super) type Subtype = (String, String, u32);
@@ -599,11 +599,13 @@ fn call_paths(edges: &mut Edges, seeds: &[Seed]) -> Result<Vec<String>, String> 
         let mut parent: HashMap<(String, i64), Option<CodeSymbol>> = HashMap::new();
         let key = |c: &CodeSymbol| (c.rel_path.clone(), c.byte_start);
         parent.insert(key(&from.sym), None);
+        let mut read = 0;
         let mut queue = VecDeque::from([(from.sym.clone(), 0)]);
         while let Some((at, depth)) = queue.pop_front() {
-            if depth == PATH_HOPS || parent.len() > PATH_NODES {
+            if depth == PATH_HOPS || read == PATH_READ {
                 continue;
             }
+            read += 1;
             for (next, sure) in edges.callees(&at)? {
                 // A call that may be another's leads to a declaration asked for alone.
                 let asked = seeds.iter().any(|s| same(&s.sym, &next));
@@ -632,6 +634,8 @@ fn call_paths(edges: &mut Edges, seeds: &[Seed]) -> Result<Vec<String>, String> 
 struct Reader<'a> {
     s: &'a Shared,
     files: HashMap<String, Option<String>>,
+    /// The declarations of the names called.
+    declared: HashMap<String, Vec<CodeSymbol>>,
 }
 
 impl<'a> Reader<'a> {
@@ -639,6 +643,7 @@ impl<'a> Reader<'a> {
         Reader {
             s,
             files: HashMap::new(),
+            declared: HashMap::new(),
         }
     }
 
@@ -675,27 +680,38 @@ impl<'a> Reader<'a> {
                 }
             }
         }
-        let found = s.vault.symbols_named(&names, &sym.rel_path, NAMESAKES);
+        let asked = names.iter().filter(|n| !self.declared.contains_key(*n));
+        let asked: Vec<String> = asked.cloned().collect();
+        let every = i32::MAX as usize;
+        let found = s.vault.symbols_named(&asked, "", every).map_err(fail)?;
+        self.declared
+            .extend(asked.into_iter().map(|n| (n, Vec::new())));
+        for c in found {
+            self.declared.entry(c.name.clone()).or_default().push(c);
+        }
         let mut kept: HashMap<String, usize> = HashMap::new();
         let mut out = Vec::new();
-        for c in found.map_err(fail)? {
-            let Some(i) = names.iter().position(|n| *n == c.name) else {
-                continue;
-            };
+        // Its own file's first.
+        let of = |i: usize, own: bool| {
+            let of = self.declared[&names[i]].iter();
+            of.filter(move |c| (c.rel_path == sym.rel_path) == own)
+                .map(move |c| (i, c))
+        };
+        for (i, c) in (0..names.len()).flat_map(|i| of(i, true).chain(of(i, false))) {
             let mac = c.kind == SymbolKind::Macro;
             let fitting = (reached[i].iter())
-                .filter(|(r, m)| *m == mac && fits(r, sym, &c, lang))
+                .filter(|(r, m)| *m == mac && fits(r, sym, c, lang))
                 .map(|(r, _)| *r != Reach::Dot(None));
             let Some(sure) = fitting
                 .max()
-                .filter(|_| c.kind.callable() && same_lang(&c, sym) && s.shown(&c.rel_path))
+                .filter(|_| c.kind.callable() && same_lang(c, sym) && s.shown(&c.rel_path))
             else {
                 continue;
             };
             let n = kept.entry(c.name.clone()).or_default();
             *n += 1;
             if *n <= DEFS {
-                out.push((c, sure));
+                out.push((c.clone(), sure));
             }
         }
         Ok(out)

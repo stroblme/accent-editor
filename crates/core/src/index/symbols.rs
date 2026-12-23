@@ -214,8 +214,12 @@ impl Index {
                     || part.len() >= 4 && w.starts_with(part)
             })
         };
-        let mut st = self.conn.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM symbols s JOIN files f ON f.id = s.file_id WHERE {DECLARED}"
+        // Every name is read, and the rest of a row for those that hold a word.
+        let mut st = (self.conn).prepare_cached(&format!(
+            "SELECT s.rowid, s.kind, s.name FROM symbols s WHERE {DECLARED}"
+        ))?;
+        let mut row = self.conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.rowid = ?1"
         ))?;
         let mut out = Vec::new();
         let mut rows = st.query([])?;
@@ -229,7 +233,8 @@ impl Index {
                 SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Trait | SymbolKind::Class
             );
             if held >= 2 || held == 1 && parts.len() == 1 && typed {
-                out.push((symbol(r)?, held, held == parts.len()));
+                let found = row.query_row([r.get::<_, i64>(0)?], symbol)?;
+                out.push((found, held, held == parts.len()));
             }
         }
         out.sort_by(|a, b| {
@@ -273,9 +278,10 @@ impl Index {
     }
 
     /// Where `name` is written in the code of `lang` the index holds, as a whole word outside
-    /// comments and strings, one a string puts in (`{name}`) with them — where it is called or named by its path alone when `calls`
-    /// ([`code::is_called`]) — each with the innermost declaration around it, by file; the
-    /// declarations of `name` themselves left out. At most `limit`.
+    /// comments and strings, one a string puts in (`{name}`) with them — where it is called or
+    /// named by its path alone when `calls` ([`code::is_called`]) — each with the innermost
+    /// declaration around it, by file; the declarations of `name` themselves left out. At most
+    /// `limit`.
     ///
     /// The full-text index narrows the files to those holding the name's words, and those are
     /// read for it: a name is known by its spelling, not by what it resolves to, so a `new` finds
@@ -310,8 +316,10 @@ impl Index {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut out = Vec::new();
         for (rel, body) in files {
-            // The full text index folds case, and masking is what costs.
-            if code::lang_of(&rel) != Some(lang) || !body.contains(name) {
+            // The full text index folds case, and masking is what costs, so a file that only says
+            // the word is not masked.
+            let written = |m: regex::Match| !calls || code::is_called(&body, m.range());
+            if code::lang_of(&rel) != Some(lang) || !re.find_iter(&body).any(written) {
                 continue;
             }
             let masked = code::mask_uses(lang, &body);

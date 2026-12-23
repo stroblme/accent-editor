@@ -176,8 +176,9 @@ fn types(s: &Shared, before: &[&str]) -> Result<Vec<CodeSymbol>, String> {
     let Some((ty, before)) = before.split_last() else {
         return Ok(Vec::new());
     };
-    let mut found = s.vault.find_symbols(ty, DECLARED).map_err(fail)?;
-    found.retain(|c| c.name == *ty && under(before, &c.rel_path) && s.shown(&c.rel_path));
+    let ty = [ty.to_string()];
+    let mut found = s.vault.symbols_named(&ty, "", DECLARED).map_err(fail)?;
+    found.retain(|c| under(before, &c.rel_path) && s.shown(&c.rel_path));
     Ok(found)
 }
 

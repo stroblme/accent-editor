@@ -697,6 +697,9 @@ fn fold_char(c: char) -> char {
 }
 
 pub(crate) fn fold(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     s.chars().map(fold_char).collect()
 }
 

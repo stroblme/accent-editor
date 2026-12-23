@@ -11,6 +11,7 @@ use accent_core::markdown::LinkKind;
 use accent_core::note::Syntax;
 use accent_core::notebook;
 use accent_core::path::{self, FileType};
+use memchr::{memchr_iter, memmem};
 use rmcp::schemars;
 use serde::Deserialize;
 
@@ -809,7 +810,7 @@ fn passages(
     candidates: &[String],
     found: &mut HashMap<String, Found>,
 ) {
-    let mut masks: Vec<(&String, Vec<u32>)> = Vec::new();
+    let mut held_in: Vec<(&String, Vec<u32>)> = Vec::new();
     let mut held = vec![0usize; words.len()];
     for rel in candidates {
         let pdf = path::file_type(rel) == FileType::Pdf;
@@ -823,20 +824,19 @@ fn passages(
                 _ => continue,
             },
         };
-        let lines: Vec<u32> = text
-            .lines()
-            .map(|l| match pdf && is_page_marker(l) {
-                true => 0,
-                false => mask(&l.to_lowercase(), words),
-            })
-            .collect();
+        let mut lines = masks(&text, words);
+        for (i, line) in text.lines().enumerate().filter(|_| pdf) {
+            if is_page_marker(line) {
+                lines[i] = 0;
+            }
+        }
         let all = lines.iter().fold(0, |a, m| a | m);
         for (i, n) in held.iter_mut().enumerate() {
             *n += usize::from(all & (1 << i) != 0);
         }
-        masks.push((rel, lines));
+        held_in.push((rel, lines));
     }
-    let files = masks.len() as f64;
+    let files = held_in.len() as f64;
     let weight: Vec<f64> = held
         .iter()
         .map(|&n| (1.0 + files / (1.0 + n as f64)).ln())
@@ -848,7 +848,7 @@ fn passages(
             .map(|i| weight[i])
             .sum()
     };
-    for (rel, lines) in masks {
+    for (rel, lines) in held_in {
         let windows: Vec<f64> = (0..lines.len())
             .map(|i| {
                 score(
@@ -876,19 +876,21 @@ fn passages(
     }
 }
 
-/// Encode which words begin in `line` as a bitset.
-fn mask(line: &str, words: &[String]) -> u32 {
-    let mut m = 0;
+/// Which words begin in each line of `text`, a bitset a line.
+fn masks(text: &str, words: &[String]) -> Vec<u32> {
+    let text = text.to_lowercase();
+    let mut masks = vec![0; text.lines().count()];
     for (i, w) in words.iter().enumerate() {
-        let starts = line.match_indices(w.as_str()).any(|(at, _)| {
-            !line[..at]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
-        });
-        m |= u32::from(starts) << i;
+        let (mut line, mut from) = (0, 0);
+        for at in memmem::find_iter(text.as_bytes(), w) {
+            line += memchr_iter(b'\n', &text.as_bytes()[from..at]).count();
+            from = at;
+            if !text[..at].ends_with(char::is_alphanumeric) {
+                masks[line] |= 1 << i;
+            }
+        }
     }
-    m
+    masks
 }
 
 /// One file's card, at most about `cap` characters: its outline, its links out and in, and its

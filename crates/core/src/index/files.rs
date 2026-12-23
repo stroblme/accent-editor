@@ -320,7 +320,7 @@ impl Index {
         let words: Vec<String> = words.iter().map(|w| super::search::fold(w)).collect();
         let mut st = self.conn.prepare_cached(
             "SELECT f.rel_path, h.level, h.text, h.byte_start FROM headings h
-             JOIN files f ON f.id = h.file_id ORDER BY f.rel_path, h.byte_start",
+             JOIN files f ON f.id = h.file_id",
         )?;
         let mut hits = Vec::new();
         let mut rows = st.query([])?;
@@ -338,8 +338,12 @@ impl Index {
                 });
             }
         }
-        // Stable: the vault's order among equals.
-        hits.sort_by_key(|h| std::cmp::Reverse(h.words));
+        // The vault's order among equals.
+        hits.sort_by(|a, b| {
+            (b.words.cmp(&a.words))
+                .then_with(|| a.rel_path.cmp(&b.rel_path))
+                .then(a.byte_start.cmp(&b.byte_start))
+        });
         hits.truncate(limit);
         Ok(hits)
     }
