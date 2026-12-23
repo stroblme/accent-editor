@@ -336,7 +336,7 @@ pub(crate) fn style_note(
     buffer: &sourceview5::Buffer,
     syntax: Syntax,
     edited: bool,
-) -> (accent_core::markdown::Analysis, highlight::Offsets) {
+) -> highlight::Read {
     wrap::refence(view, || highlight::apply(buffer, syntax, edited))
 }
 

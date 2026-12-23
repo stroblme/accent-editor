@@ -114,17 +114,22 @@ impl Conflicts {
     /// Find current conflict blocks, tint them and position buttons after line layout.
     /// If both old and new text have no markers, skip further work.
     pub fn find(&self) {
+        if self.enabled.get() {
+            self.find_in(&highlight::text(&self.buffer));
+        }
+    }
+
+    /// [`Conflicts::find`] in `text`, the buffer's as it is now, read already.
+    pub fn find_in(&self, text: &str) {
         if !self.enabled.get() {
             return;
         }
-        let (start, end) = self.buffer.bounds();
-        let text = self.buffer.text(&start, &end, true);
-        let blocks = conflict::blocks(&text);
+        let blocks = conflict::blocks(text);
         if blocks.is_empty() && self.starts.borrow().is_empty() {
             return;
         }
         self.unmark();
-        let offsets = Offsets::new(&text);
+        let offsets = Offsets::new(text);
         let tag = |name: &str, range: Range<usize>| {
             let at = |byte| self.buffer.iter_at_offset(offsets.char_of(byte));
             self.buffer

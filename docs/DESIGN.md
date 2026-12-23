@@ -2544,8 +2544,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Where to break is Pango's own answer, so base64, a path or a paragraph of CJK still wraps where it may break, and `Alt+Z` still unwraps the line; the rendered preview and a notebook's outputs and cells wrap such a line alike, and a label holding one, a link's preview in the hover say, wraps all of its text so.
 - Markup is styled as it is typed in a note below 16 KB.
   Above that the line under the caret is styled on the keystroke and the full pass waits for the 150 ms debounce: it reads every tag back off the buffer in one walk a range, 2.4 ms at 64 KB of dense markup, and a keystroke that runs it costs 3–6 ms at 31 KB against 0.9–1.6 ms for the caret's line alone.
-  That pass brings the tags within 32K characters of the caret up to date at once and the rest of the note in idle time, 16K characters at a time and half a frame a turn, and a fence's wash whole, since a line's wrap and the sticky title read it.
-  On the generated 1 MB note it holds AMCOMP's main loop 18–19 ms after a typed line, where reading and tagging all of it took 29–45 ms.
+  That pass reads the note on a worker, and an edit made meanwhile leaves what it read unused, that edit's own pause reading the note again.
+  It brings the tags within 32K characters of the caret up to date at once and the rest of the note in idle time, 16K characters at a time and half a frame a turn, and a fence's wash whole, since a line's wrap and the sticky title read it.
+  On the generated 1 MB note a typed line then holds AMCOMP's main loop for some 15 ms, where reading the note there held it for some 30 ms.
   A note opened or put back is tagged whole at once, since its caret may not yet be where the reader looks.
   A file read again from disk has only the lines that differ replaced, in up to 256 places, so the others keep their tags and their layout.
   With one line changed that holds AMCOMP's main loop for some 80 ms on the generated 1 MB note, where putting its text in whole held it for some 630 ms.

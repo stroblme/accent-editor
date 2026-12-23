@@ -292,45 +292,82 @@ pub fn restyle(buffer: &sourceview5::Buffer, view: &sourceview5::View) {
     crate::codeblocks::restyle(buffer);
 }
 
-/// Analyse the buffer, sync tags and return analysis plus its byte-to-character table.
+/// A note's text read for a pass: all of the pass that needs no buffer, which a long note's leaves
+/// to a worker. Shared with the text's other readers, so it is copied, parsed and its bytes counted
+/// in characters once.
+pub struct Read {
+    pub text: glib::GString,
+    pub analysis: markdown::Analysis,
+    pub offsets: Offsets,
+    /// Where each of the note's tags goes.
+    wanted: HashMap<&'static str, Vec<Range<i32>>>,
+    blocks: Vec<markdown::CodeBlock>,
+}
+
+impl Read {
+    pub fn new(text: glib::GString, syntax: Syntax) -> Read {
+        let analysis = syntax.analyze(&text);
+        let offsets = Offsets::new(&text);
+        let mut wanted: HashMap<&str, Vec<Range<i32>>> = HashMap::new();
+        for span in &analysis.spans {
+            let range = offsets.char_of(span.range.start)..offsets.char_of(span.range.end);
+            for name in tags_of(&text, span, syntax) {
+                wanted.entry(name).or_default().push(range.clone());
+            }
+            if let Some(r) = unchecked(&text, span, syntax) {
+                let range = offsets.char_of(r.start)..offsets.char_of(r.end);
+                wanted.entry(NO_SPELL).or_default().push(range);
+            }
+        }
+        for r in addresses(&text, syntax) {
+            let range = offsets.char_of(r.start)..offsets.char_of(r.end);
+            wanted.entry(NO_SPELL).or_default().push(range);
+        }
+        for ranges in wanted.values_mut() {
+            *ranges = merged(std::mem::take(ranges));
+        }
+        let blocks = match analysis.spans.iter().any(|s| s.style == Style::CodeBlock) {
+            true => syntax.code_blocks(&text),
+            false => Vec::new(),
+        };
+        Read {
+            text,
+            analysis,
+            offsets,
+            wanted,
+            blocks,
+        }
+    }
+}
+
+/// All of `buffer`'s text, as [`Read::new`] takes it.
+pub fn text(buffer: &sourceview5::Buffer) -> glib::GString {
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, true)
+}
+
+/// Read the buffer and [`put`] its tags on.
+pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax, edited: bool) -> Read {
+    let read = Read::new(text(buffer), syntax);
+    put(buffer, &read, edited);
+    read
+}
+
+/// Bring the tags of `buffer`, whose text as it is now is `read`, up to date.
 ///
-/// Shared results avoid duplicate parsing and coordinate conversion for link consumers.
 /// Only changed ranges are tagged to avoid full relayout. Existing buffer tags remain the
 /// source of truth after edits, reloads and Undo; theme changes restyle tags without a pass.
 /// After an edit (`edited`), whose buffer holds the last pass's tags, they are brought up to date
 /// [`NEAR`] the caret now and elsewhere in idle time, except a fence's, whose few runs a line's
 /// wrap and the sticky title read. A first pass, of a note opened or put back, whose caret may
 /// not yet be where the reader looks, tags it all at once.
-pub fn apply(
-    buffer: &sourceview5::Buffer,
-    syntax: Syntax,
-    edited: bool,
-) -> (markdown::Analysis, Offsets) {
+pub fn put(buffer: &sourceview5::Buffer, read: &Read, edited: bool) {
     #[cfg(feature = "bench")]
     let started = Instant::now();
-    let (start, end) = buffer.bounds();
-    let text = buffer.text(&start, &end, true);
-    let analysis = syntax.analyze(&text);
-    let offsets = Offsets::new(&text);
-    let mut wanted: HashMap<&str, Vec<Range<i32>>> = HashMap::new();
-    for span in &analysis.spans {
-        let range = offsets.char_of(span.range.start)..offsets.char_of(span.range.end);
-        for name in tags_of(&text, span, syntax) {
-            wanted.entry(name).or_default().push(range.clone());
-        }
-        if let Some(r) = unchecked(&text, span, syntax) {
-            let range = offsets.char_of(r.start)..offsets.char_of(r.end);
-            wanted.entry(NO_SPELL).or_default().push(range);
-        }
-    }
-    for r in addresses(&text, syntax) {
-        let range = offsets.char_of(r.start)..offsets.char_of(r.end);
-        wanted.entry(NO_SPELL).or_default().push(range);
-    }
     let table = buffer.tag_table();
+    let want = |name: &str| read.wanted.get(name).cloned().unwrap_or_default();
     let tags: Vec<(gtk::TextTag, Vec<Range<i32>>)> = (TAG_NAMES.iter())
-        .filter_map(|&name| Some((table.lookup(name)?, wanted.remove(name).unwrap_or_default())))
-        .map(|(tag, want)| (tag, merged(want)))
+        .filter_map(|&name| Some((table.lookup(name)?, want(name))))
         .collect();
     if edited
         && let Some(fence) = table.lookup(CODEBLOCK)
@@ -338,11 +375,7 @@ pub fn apply(
     {
         sync_runs(buffer, &fence, &runs(buffer, &fence), want.clone());
     }
-    let blocks = match analysis.spans.iter().any(|s| s.style == Style::CodeBlock) {
-        true => syntax.code_blocks(&text),
-        false => Vec::new(),
-    };
-    let code = codeblocks::wanted(buffer, &text, &offsets, &blocks);
+    let code = codeblocks::wanted(buffer, &read.text, &read.offsets, &read.blocks);
     let (caret, total) = (
         buffer.iter_at_mark(&buffer.get_insert()).offset(),
         buffer.char_count(),
@@ -361,12 +394,13 @@ pub fn apply(
     rest.sync(buffer, near);
     later(buffer, rest);
     #[cfg(feature = "bench")]
+    PASSES.set(PASSES.get() + 1);
+    #[cfg(feature = "bench")]
     WORST_PASS.set(
         WORST_PASS
             .get()
             .max(started.elapsed().as_secs_f64() * 1000.0),
     );
-    (analysis, offsets)
 }
 
 /// What a pass leaves to idle time: the ranges still to bring up to date, the next last, the tags
@@ -421,9 +455,10 @@ thread_local! {
 
 #[cfg(feature = "bench")]
 thread_local! {
-    /// The longest pass and the longest turn of an idle job so far, in ms, for
+    /// The longest pass, how many there were and the longest turn of an idle job so far, in ms, for
     /// `ACCENT_BENCH_STYLE=blocks:`.
     static WORST_PASS: Cell<f64> = const { Cell::new(0.0) };
+    static PASSES: Cell<usize> = const { Cell::new(0) };
     static WORST_TURN: Cell<f64> = const { Cell::new(0.0) };
 }
 
@@ -431,6 +466,12 @@ thread_local! {
 #[cfg(feature = "bench")]
 pub fn take_worst_pass() -> f64 {
     WORST_PASS.take()
+}
+
+/// How many passes there were since the last call.
+#[cfg(feature = "bench")]
+pub fn take_passes() -> usize {
+    PASSES.take()
 }
 
 /// The longest turn of an idle job since the last call, in ms.

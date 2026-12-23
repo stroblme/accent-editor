@@ -379,6 +379,9 @@ pub struct Tab {
     /// Cached note word count, invalidated on edits and loaded on first ask
     /// because status-bar queries outnumber text changes.
     words: Cell<Option<usize>>,
+    /// How often the buffer has changed, a reload included: what was read off it on a worker is
+    /// taken in only if this has not moved.
+    changes: Cell<u64>,
     /// The underline under what a Ctrl+click would follow, and what it is showing. See
     /// [`follow`].
     follow_tag: gtk::TextTag,
@@ -1275,6 +1278,7 @@ impl Tab {
         self.note_turn(true, false);
         // Ahead of the early return: a reload changes the words it has too.
         self.words.set(None);
+        self.changes.set(self.changes.get() + 1);
         if self.loading.get() {
             return;
         }
@@ -1308,7 +1312,7 @@ impl Tab {
             move || {
                 tab.update_marks();
                 if !instant {
-                    tab.reanalyse();
+                    tab.reanalyse_long();
                 }
             }
         ));
@@ -1320,6 +1324,34 @@ impl Tab {
     fn reanalyse(self: &Rc<Self>) {
         self.analyse_text(true);
         self.on_edited.emit(self);
+    }
+
+    /// [`Tab::reanalyse`] for a text too long for a frame, a note's read on a worker. An edit made
+    /// meanwhile, which moves all it found, leaves it unused: that edit's own pause reads the note
+    /// again.
+    fn reanalyse_long(self: &Rc<Self>) {
+        let Flavour::Note(syntax) = self.flavour() else {
+            return self.reanalyse();
+        };
+        let (text, changes) = (highlight::text(&self.buffer), self.changes.get());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // The words too, which the status bar asks for after each save.
+            let read = move || {
+                let words = crate::statusbar::word_count(&text);
+                (words, highlight::Read::new(text, syntax))
+            };
+            let read = crate::work::off_thread("styling", read).await;
+            let (Some(tab), Some((words, read))) = (weak.upgrade(), read) else {
+                return;
+            };
+            if tab.changes.get() == changes && tab.flavour() == Flavour::Note(syntax) {
+                tab.words.set(Some(words));
+                wrap::refence(&tab.view, || highlight::put(&tab.buffer, &read, true));
+                tab.follow_read(read);
+                tab.on_edited.emit(&tab);
+            }
+        });
     }
 
     /// Refresh all text-derived state, including change bars, after whole
@@ -1335,27 +1367,36 @@ impl Tab {
     fn analyse_text(&self, edited: bool) {
         match self.flavour() {
             Flavour::Note(syntax) => {
-                let (analysis, offsets) = style_note(&self.view, &self.buffer, syntax, edited);
-                *self.links.borrow_mut() = analysis
-                    .links
-                    .into_iter()
-                    .map(|link| {
-                        let range =
-                            offsets.char_of(link.range.start)..offsets.char_of(link.range.end);
-                        (range, link)
-                    })
-                    .collect();
+                let read = style_note(&self.view, &self.buffer, syntax, edited);
+                return self.follow_read(read);
             }
             Flavour::Csv(delim) => self.csv.apply(&self.buffer, delim),
             // Code is coloured by its language through the style scheme, with nothing to derive.
             Flavour::Code => {}
         }
-        // The tags the sticky title reads are the ones that were just re-applied.
+        self.follow_style();
+        self.conflicts.find();
+    }
+
+    /// Bring the rest of what comes from a note's text up to `read`, which its tags are.
+    fn follow_read(&self, read: highlight::Read) {
+        let offsets = &read.offsets;
+        *self.links.borrow_mut() = (read.analysis.links.into_iter())
+            .map(|link| {
+                let range = offsets.char_of(link.range.start)..offsets.char_of(link.range.end);
+                (range, link)
+            })
+            .collect();
+        self.follow_style();
+        self.conflicts.find_in(&read.text);
+    }
+
+    /// What reads the text's tags, which were just re-applied: the sticky title and a comparison.
+    fn follow_style(&self) {
         self.update_sticky();
         if let Some(hosted) = self.hosted() {
             hosted.refresh();
         }
-        self.conflicts.find();
     }
 
     /// Debounce change-bar diffing because it copies the whole buffer.

@@ -296,6 +296,7 @@ fn assemble(
         spell: RefCell::new(None),
         links: RefCell::new(Vec::new()),
         words: Cell::new(None),
+        changes: Cell::new(0),
         follow_tag,
         follow: RefCell::new(Follow::default()),
         diagnostics,

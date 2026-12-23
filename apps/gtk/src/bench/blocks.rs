@@ -10,10 +10,12 @@ use super::*;
 /// (`pass_ms=`) and the longest turn of the idle job it leaves (`turn_ms=`). The same follows, each
 /// with the code tags that lie anywhere other than where a fresh pass puts them and the note's own
 /// (`code_mismatch=`, `style_mismatch=`), after a line typed into a block in the middle, after
-/// Undo, after the file is read again with one line more in it, after every block's code changed and
-/// a line typed above them all while they are highlighted again (the code tags lying outside every
-/// block before the edit's own pass, `stray=`), after every block changed again with one of
-/// [`LONG_LINES`] lines put first, and after every other line is indented.
+/// Undo, after a fence typed a key at a time, each key as the pass the one before asked for is
+/// under way (`passes=` of `keys=`), after the file is read again with one line more in it, after
+/// every block's code changed and a line typed above them all while they are highlighted again (the
+/// code tags lying outside every block before the edit's own pass, `stray=`), after every block
+/// changed again with one of [`LONG_LINES`] lines put first, and after every other line is
+/// indented.
 pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
     let beat = Beat::start();
     let t = Instant::now();
@@ -79,10 +81,25 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
         line("edit", settled(&tab, typed, true).await, "");
         line("undo", settled(&tab, || tab.buffer.undo(), true).await, "");
 
+        // Above the middle block, so all below it changes sides until the fence is closed again.
+        crate::highlight::take_passes();
+        let keys = "\n```rust\nfn a() {}\n```\n";
+        let beat = Beat::start();
+        for (i, key) in keys.chars().enumerate() {
+            let mut iter = tab.buffer.iter_at_offset(at + i as i32);
+            tab.buffer.insert(&mut iter, &key.to_string());
+            glib::timeout_future(Duration::from_millis(155)).await;
+        }
+        let (held, busy) = beat.stop();
+        let (ms, ..) = settled(&tab, || {}, true).await;
+        let passes = crate::highlight::take_passes();
+        let extra = format!(" keys={} passes={passes}", keys.len());
+        line("keys", (ms, held, busy), &extra);
+
         // The file read again with a line put into the middle block from outside.
         let mut reread = tab.text();
-        if let Some(end) = reread[middle..].find('\n') {
-            reread.insert_str(middle + end + 1, "reread = 1\n");
+        if let Some(end) = reread[middle + keys.len()..].find('\n') {
+            reread.insert_str(middle + keys.len() + end + 1, "reread = 1\n");
         }
         let measured = settled(&tab, || tab.set_text(&reread), false).await;
         line("reload", measured, "");
