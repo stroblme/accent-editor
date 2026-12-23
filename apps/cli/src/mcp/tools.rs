@@ -478,7 +478,13 @@ impl Server {
                         format!("{rel} has no page {name:?}; its pages are {names:?}")
                     })?,
             };
-            let png = super::render::png(&t.text, page)?;
+            // The file itself where the agent sees the whole vault, its pictures and the vault's
+            // `preamble.sty` read as its window reads them. Under a scope its text alone, since the
+            // picture would show what the scope hides.
+            let root = s.vault.root();
+            let named = s.scope.is_none() && path::holds_diagram(&rel, &t.text);
+            let at = named.then_some((root.as_path(), rel.as_str()));
+            let png = super::render::png(&t.text, page, at)?;
             let pages: Vec<Value> = file
                 .pages
                 .iter()

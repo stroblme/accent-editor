@@ -8,6 +8,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
 use serde_json::{Value, json};
 
 /// Create an isolated vault with an external symlink and private index, config, and cache directories.
@@ -84,7 +85,22 @@ impl Client {
 
     /// [`start`](Self::start) with these variables set as well.
     fn start_with(scratch: &Scratch, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Client {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_accent-cli"))
+        Client::start_as(
+            env!("CARGO_BIN_EXE_accent-cli").as_ref(),
+            scratch,
+            args,
+            env,
+        )
+    }
+
+    /// [`start_with`](Self::start_with) of the `accent-cli` at `exe`.
+    fn start_as(
+        exe: &std::path::Path,
+        scratch: &Scratch,
+        args: &[&str],
+        env: &[(&str, &std::ffi::OsStr)],
+    ) -> Client {
+        let mut child = Command::new(exe)
             .arg("mcp")
             .arg("--vault")
             .arg(scratch.dir.join("vault"))
@@ -1279,6 +1295,54 @@ fn render_diagram_says_why_it_cannot_draw() {
         started.elapsed()
     );
     c.close();
+}
+
+/// The app draws a diagram of the vault by its path, so that its pictures and the vault's
+/// `preamble.sty` are read, and under a scope from its text alone. A stand-in beside `accent-cli`
+/// answers with what it was asked.
+#[test]
+fn render_diagram_names_the_vault_where_no_scope_is_set() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("render-vault");
+    let cli = scratch.dir.join("accent-cli");
+    // By `cp`: a copy this process writes is busy while a child another test forks holds it.
+    let copied = Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_accent-cli"))
+        .arg(&cli)
+        .status();
+    assert!(copied.unwrap().success());
+    let app = scratch.dir.join("accent");
+    std::fs::write(&app, "#!/bin/sh\necho \"$@\"\n").unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(scratch.dir.join("vault/open")).unwrap();
+    let diagram = r#"<mxfile><diagram id="1"><mxGraphModel><root><mxCell id="0"/></root>
+        </mxGraphModel></diagram></mxfile>"#;
+    std::fs::write(scratch.dir.join("vault/open/flow.drawio"), diagram).unwrap();
+    let drawn = || {
+        let mut c = Client::start_as(&cli, &scratch, &["--read-only"], &[]);
+        c.initialize();
+        let args = json!({"name": "render_diagram", "arguments": {"path": "open/flow.drawio"}});
+        let msg = c.ask("tools/call", args);
+        c.close();
+        let data = msg["result"]["content"][1]["data"].as_str().unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    let root = scratch.dir.join("vault").canonicalize().unwrap();
+    let root = root.display();
+    assert_eq!(
+        drawn(),
+        format!(
+            "--export {root}/open/flow.drawio --vault {root} -o - --format png --page 1 --max-size 1568\n"
+        )
+    );
+    scope(&scratch, r#"["open"]"#);
+    assert_eq!(
+        drawn(),
+        "--export - -o - --format png --page 1 --max-size 1568\n"
+    );
 }
 
 #[test]

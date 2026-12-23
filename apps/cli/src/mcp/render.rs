@@ -4,6 +4,7 @@
 //! says so instead.
 
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -15,8 +16,10 @@ const DEADLINE: Duration = Duration::from_secs(15);
 /// down to anyway.
 const LONGEST: u32 = 1568;
 
-/// Page `page` (from 1) of the diagram `xml` as a PNG.
-pub(super) fn png(xml: &str, page: usize) -> Result<Vec<u8>, String> {
+/// Page `page` (from 1) of a diagram as a PNG: of the file `at` names by its vault's root and its
+/// path there, drawn as its window draws it, or without one of `xml` alone, which finds no picture
+/// and no `preamble.sty`.
+pub(super) fn png(xml: &str, page: usize, at: Option<(&Path, &str)>) -> Result<Vec<u8>, String> {
     let app = std::env::current_exe()
         .map(|exe| exe.with_file_name("accent"))
         .ok()
@@ -24,8 +27,16 @@ pub(super) fn png(xml: &str, page: usize) -> Result<Vec<u8>, String> {
         .ok_or(
             "drawing a page needs the accent app beside accent-cli, and this machine has none",
         )?;
-    let mut child = Command::new(app)
-        .args(["--export", "-", "-o", "-", "--format", "png", "--page"])
+    let mut draw = Command::new(app);
+    match at {
+        Some((root, rel)) => {
+            draw.arg("--export").arg(root.join(rel));
+            draw.arg("--vault").arg(root)
+        }
+        None => draw.args(["--export", "-"]),
+    };
+    let mut child = draw
+        .args(["-o", "-", "--format", "png", "--page"])
         .arg(page.to_string())
         .arg("--max-size")
         .arg(LONGEST.to_string())
