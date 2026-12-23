@@ -224,7 +224,7 @@ private fun Rendered(
     val html = remember(text, colors, open.rel, open.html, top) {
         // A book's page was written as it was read, off this thread.
         val body = open.html ?: model.html(text.toString(), open.rel)
-        page(body, colors.onSurface, colors.surface, colors.primary, top)
+        page(body, colors.onSurface, colors.surface, colors.primary, top, book = open.book != null)
     }
     // The view, and the page it has finished loading. Both are held here rather than read from
     // inside the client, which is built once and would keep whichever note was open then.
@@ -312,7 +312,7 @@ private fun Rendered(
     LaunchedEffect(open.printing) {
         if (!open.printing) return@LaunchedEffect
         try {
-            printNote(context, model, open.rel, text.toString(), paperAccent(colors))
+            printNote(context, model, open.rel, text.toString(), paperAccent(colors), book = open.book != null)
         } finally {
             model.printing(false)
         }
@@ -513,9 +513,17 @@ internal fun pageRequest(
 
 /**
  * Wrap `to_html` in the current app palette and optional Mermaid scripts, the text and every jump
- * into it landing [top] CSS pixels down: the bar a note is read under, and none on paper.
+ * into it landing [top] CSS pixels down: the bar a note is read under, and none on paper. A
+ * [book]'s page is set as one ([bookCss]).
  */
-internal fun page(body: String, fg: Color, bg: Color, accent: Color, top: Int = 0): String = """
+internal fun page(
+    body: String,
+    fg: Color,
+    bg: Color,
+    accent: Color,
+    top: Int = 0,
+    book: Boolean = false,
+): String = """
 <!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${if (diagrams(body)) mermaid(if (bg.dark()) "dark" else "neutral") else ""}
@@ -562,7 +570,23 @@ ${if (diagrams(body)) mermaid(if (bg.dark()) "dark" else "neutral") else ""}
   .conflict > div { display: flow-root; padding: 0 12px; }
   .conflict-label { margin: 0 -12px; padding: 2px 12px; font-size: 0.85em; font-weight: 700; }
 ${conflictCss(fg)}
+${if (book) bookCss(top) else ""}
 </style></head><body>$body</body></html>
+"""
+
+/**
+ * An ebook's page as the desktop sets it (DESIGN.md, Preview, Book Layout): a column about 68
+ * characters wide where the screen has room, paragraphs following on one another, centred titles
+ * and pictures no taller than the screen under the bar, [top] pixels, less two lines.
+ */
+private fun bookCss(top: Int): String = """
+  body { box-sizing: border-box; max-width: calc(34em + 32px); margin: 0 auto 96px; padding: ${top}px 16px 0; }
+  body > p + p { margin-top: 0; text-indent: 1.3em; }
+  body > p:has(+ p) { margin-bottom: 0; }
+  body > p.plate { margin: 0.8em 0; text-align: center; text-indent: 0; }
+  h1, h2, h3 { font-weight: inherit; text-align: center; margin: 2.4em 0 1.2em; }
+  :is(h1, h2, h3) + :is(h1, h2, h3) { margin-top: 0; }
+  img { max-height: calc(100vh - ${top}px - 3.2em); }
 """
 
 /** Style conflict blocks with desktop tints and marker captions ([conflictTints]). */

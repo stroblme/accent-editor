@@ -98,6 +98,8 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - An ebook reads as a note without Edit, its conversion read from the app's cache and written as a page off the main thread, its pictures served from the cache folder beside it (DESIGN.md, Ebook).
   A tap on one opens it on the image's screen as a note's does, and as it is no file of the vault its tab is the book's.
   The command palette's Convert to Note writes the note into the vault beside the book and opens it.
+  Its page is set as the desktop's Book Layout sets one (DESIGN.md, Preview), on paper too, with a column of about 68 characters on a screen wide enough for it and pictures no taller than the screen under the bar less two lines (`bookCss`).
+  Notes keep their page, as the switch for them is the desktop's alone.
 - Editing: the same text with the same styling spans, markup visible and dimmed.
 - Paste writes formatted text another app copied beside its plain text, a browser's or an office suite's, as the note's Markdown or org, as the desktop's `Ctrl+V` does (DESIGN.md, Editing).
   The plain text goes in where the HTML marks nothing, in a code block, the front matter or a table row, in a file that is no note, and where text is dropped.

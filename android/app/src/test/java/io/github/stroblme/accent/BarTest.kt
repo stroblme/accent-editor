@@ -14,6 +14,8 @@ class BarTest {
         assertTrue(read, "96px; padding-top: 57px;" in read)
         val printed = page("<h1>Title</h1>", Color.Black, Color.White, Color.Blue)
         assertTrue(printed, "96px; padding-top: 0px;" in printed)
+        val book = page("<h1>Title</h1>", Color.Black, Color.White, Color.Blue, top = 57, book = true)
+        assertTrue(book, "96px; padding: 57px 16px 0;" in book)
     }
 
     /** A link to a heading lands where the text starts, below the bar. */

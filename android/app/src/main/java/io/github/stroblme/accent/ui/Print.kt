@@ -28,8 +28,15 @@ import kotlin.coroutines.resume
  * Print the current note, including edits, on a light page through the system print UI.
  * Use a hidden WebView so the reader's scroll position and marks remain intact.
  */
-suspend fun printNote(context: Context, model: VaultModel, rel: String, text: String, accent: Color) {
-    val html = page(model.html(text, rel), InkLight, PageLight, accent)
+suspend fun printNote(
+    context: Context,
+    model: VaultModel,
+    rel: String,
+    text: String,
+    accent: Color,
+    book: Boolean,
+) {
+    val html = page(model.html(text, rel), InkLight, PageLight, accent, book = book)
     val view = WebView(context)
     view.settings.javaScriptEnabled = diagrams(html)
     view.settings.allowFileAccess = false
