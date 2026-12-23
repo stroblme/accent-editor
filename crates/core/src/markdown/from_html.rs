@@ -12,6 +12,8 @@ use accent_drawio::Marks;
 use accent_drawio::html::{Tag, attributes, html_char};
 use std::marker::PhantomData;
 
+use super::from_mathml::{dollars, formula, without_bars};
+
 /// The Markdown `html` reads as, or `None` where it carries no formatting worth keeping (see
 /// [`formatted`]), so the paste takes the clipboard's plain text instead.
 pub fn from_html(html: &str) -> Option<String> {
@@ -54,6 +56,7 @@ impl Page {
     pub(crate) fn write(&self, book: &Book) -> (String, Vec<Vec<String>>) {
         let mut writer = Writer::<Markdown> {
             book: Some(book),
+            math: holds_math(&self.0),
             ..Writer::default()
         };
         let out = join(&writer.blocks(&self.0.children, &self.0), false);
@@ -289,20 +292,22 @@ impl Look {
 }
 
 /// An element read off the HTML, with the look of the text inside it.
-struct Element {
+pub(super) struct Element {
     /// Lowercased; empty for the root.
-    name: String,
-    attrs: Vec<(String, String)>,
+    pub(super) name: String,
+    pub(super) attrs: Vec<(String, String)>,
     look: Look,
     /// Whether a block element is among its descendants.
     holds_block: bool,
-    children: Vec<Node>,
+    pub(super) children: Vec<Node>,
 }
 
-enum Node {
+pub(super) enum Node {
     /// Text with its character references decoded and its whitespace as written.
     Text(String),
     Element(Element),
+    /// A formula in an ebook's page, its TeX and whether it is a display.
+    Formula(String, bool),
     /// A drawing in an ebook's page, its `<svg>` as written.
     Drawing(String),
 }
@@ -371,7 +376,7 @@ fn is_block(name: &str) -> bool {
 }
 
 /// The value of attribute `name`.
-fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(super) fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     accent_drawio::model::attr(attrs, name)
 }
 
@@ -437,7 +442,8 @@ fn drawing_end(rest: &str) -> Option<usize> {
 /// The HTML as a tree under a nameless root. Comments, declarations and the skipped elements go;
 /// an end tag closes the nearest element of its name and all inside it, and one matching none is
 /// ignored, as a browser does; a list item, a cell or a row closes the one still open before it.
-/// An `ebook`'s names may have prefixes, and its drawings are kept as they are written.
+/// An `ebook`'s names may have prefixes, its formulas are read, and its drawings are kept as they
+/// are written.
 fn parse(html: &str, ebook: bool) -> Element {
     let mut stack = vec![Element {
         name: String::new(),
@@ -477,7 +483,7 @@ fn parse(html: &str, ebook: bool) -> Element {
                     close(&mut stack, at);
                 }
             } else if SKIPPED.contains(&name)
-                && !(ebook && name == "svg")
+                && !(ebook && matches!(name, "svg" | "math"))
                 && !tag.attrs.trim_end().ends_with('/')
             {
                 // Left to be read as an end tag that matches nothing.
@@ -532,10 +538,18 @@ fn parse(html: &str, ebook: bool) -> Element {
 /// Close the open elements from `at` on, each into the one it is in.
 fn close(stack: &mut Vec<Element>, at: usize) {
     while stack.len() > at.max(1) {
-        let element = stack.pop().expect("longer than at");
+        let mut element = stack.pop().expect("longer than at");
+        // An `<epub:switch>` says a formula again in other words, for a reader without MathML.
+        if element.name == "switch" && holds_math(&element) {
+            (element.children).retain(|n| !matches!(n, Node::Element(e) if e.name == "default"));
+        }
         let parent = stack.last_mut().expect("the root stays");
         parent.holds_block |= element.holds_block || is_block(&element.name);
-        parent.children.push(Node::Element(element));
+        let formula = (element.name == "math").then(|| formula(&element));
+        parent.children.push(match formula.flatten() {
+            Some((tex, display)) => Node::Formula(tex, display),
+            None => Node::Element(element),
+        });
     }
 }
 
@@ -555,7 +569,7 @@ fn carries_formatting(root: &Element) -> bool {
                     found.free |= !look.pre;
                     found.formatted |= look.marks(Look::default()).contains(&true);
                 }
-                Node::Text(_) | Node::Drawing(_) => {}
+                Node::Text(_) | Node::Formula(..) | Node::Drawing(_) => {}
                 Node::Element(child) => {
                     let picture = child.name == "img" && web_src(child).is_some();
                     found.free |= picture && !child.look.pre;
@@ -613,7 +627,7 @@ fn web_src(img: &Element) -> Option<&str> {
 }
 
 /// Whitespace as HTML shows it outside `<pre>`: each stretch of it one space.
-fn collapse(text: &str) -> String {
+pub(super) fn collapse(text: &str) -> String {
     text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -624,6 +638,7 @@ fn raw_text(element: &Element, out: &mut String) {
             Node::Text(text) => out.push_str(text),
             Node::Element(br) if br.name == "br" => out.push('\n'),
             Node::Element(child) => raw_text(child, out),
+            Node::Formula(tex, _) => out.push_str(tex),
             Node::Drawing(_) => {}
         }
     }
@@ -676,6 +691,8 @@ struct Writer<'a, S> {
     ids: Vec<Vec<String>>,
     /// The ids met since the last block was written.
     pending: Vec<String>,
+    /// The page holds a formula, so every dollar of its text is escaped.
+    math: bool,
     syntax: PhantomData<S>,
 }
 
@@ -695,6 +712,15 @@ impl<S: Syntax> Writer<'_, S> {
     /// outside an ebook's page.
     fn resolved(&self, address: &str) -> Option<String> {
         self.book.and_then(|book| (book.resolve)(address.trim()))
+    }
+
+    /// A formula of an ebook's page, in a table's cell on its line.
+    fn formula(&self, tex: &str, display: bool, look: Look) -> Piece {
+        let md = match self.cell {
+            true => dollars(&without_bars(tex), false),
+            false => dollars(tex, display),
+        };
+        Piece::Markdown(md, look)
     }
 
     /// The picture a drawing of an ebook's page is kept as, or nothing.
@@ -717,6 +743,9 @@ impl<S: Syntax> Writer<'_, S> {
                     self.block(e, parent, &mut out);
                 }
                 Node::Element(e) => self.inline(e, &mut line),
+                Node::Formula(tex, display) => {
+                    line.push(self.formula(tex, *display, parent.look));
+                }
                 Node::Drawing(svg) => line.extend(self.drawing(svg, parent.look)),
             }
         }
@@ -901,6 +930,8 @@ impl<S: Syntax> Writer<'_, S> {
         self.anchor(e);
         match e.name.as_str() {
             "br" => line.push(Piece::Break),
+            // Beside a formula no TeX says, whose text is kept.
+            "annotation" => {}
             "img" => {
                 let alt = attr(&e.attrs, "alt").unwrap_or_default();
                 let src = web_src(e)
@@ -908,7 +939,10 @@ impl<S: Syntax> Writer<'_, S> {
                     .or_else(|| attr(&e.attrs, "src").and_then(|src| self.resolved(src)));
                 match src {
                     Some(src) => {
-                        let md = S::image(&src, &collapse(alt), self.link);
+                        let mut md = S::image(&src, &collapse(alt), self.link);
+                        if self.math {
+                            md = escape_dollars(&md);
+                        }
                         line.push(Piece::Markdown(md, e.look));
                     }
                     None => push_text(line, alt, e.look),
@@ -970,6 +1004,7 @@ impl<S: Syntax> Writer<'_, S> {
             match node {
                 Node::Text(text) => push_text(line, text, e.look),
                 Node::Element(child) => self.inline(child, line),
+                Node::Formula(tex, display) => line.push(self.formula(tex, *display, e.look)),
                 Node::Drawing(svg) => line.extend(self.drawing(svg, e.look)),
             }
         }
@@ -1030,9 +1065,18 @@ impl<S: Syntax> Writer<'_, S> {
                         None => text,
                     };
                     mark::<S>(&mut out, &mut open, look.marks(base));
+                    let written = out.len();
                     match piece {
                         Piece::Text(..) => S::escape(&mut out, text),
+                        // Two formulas side by side are two.
+                        _ if text.starts_with('$') && out.ends_with('$') => {
+                            out.push_str(&format!(" {text}"));
+                        }
                         _ => out.push_str(text),
+                    }
+                    if self.math && matches!(piece, Piece::Text(..)) {
+                        let text = out.split_off(written);
+                        out.push_str(&escape_dollars(&text));
                     }
                 }
             }
@@ -1124,6 +1168,30 @@ fn push_text(line: &mut Vec<Piece>, text: &str, look: Look) {
     }
 }
 
+/// Whether a formula is in `e`.
+fn holds_math(e: &Element) -> bool {
+    e.children.iter().any(|node| match node {
+        Node::Element(e) => holds_math(e),
+        Node::Formula(..) => true,
+        _ => false,
+    })
+}
+
+/// `md` with a slash before each dollar that has none, so none starts a formula where another
+/// ends one.
+fn escape_dollars(md: &str) -> String {
+    let mut out = String::with_capacity(md.len());
+    let mut slashed = false;
+    for c in md.chars() {
+        if c == '$' && !slashed {
+            out.push('\\');
+        }
+        slashed = c == '\\' && !slashed;
+        out.push(c);
+    }
+    out
+}
+
 /// The rows of `table`, in its head, bodies and foot or straight in it, and its caption.
 fn collect_rows<'a>(
     table: &'a Element,
@@ -1163,9 +1231,11 @@ fn code_span(code: &str) -> String {
 }
 
 /// Markdown rendered on its own and put straight after markup that is no space (a link's `[`, a
-/// picture's `![`, a cell's `<br>`), where a `$` it starts with could close a formula.
+/// picture's `![`, a cell's `<br>`), where a `$` it starts with could close a formula. One that
+/// starts a formula itself, which text's own dollars never do ([`escape`]), stays.
 fn after_markup(md: &str) -> String {
-    match md.starts_with('$') {
+    let closes = |(i, _): &(usize, &str)| *i > 0 && !md[..*i].ends_with([' ', '\\', '\n']);
+    match md.starts_with('$') && !md.match_indices('$').any(|m| closes(&m)) {
         true => format!("\\{md}"),
         false => md.to_string(),
     }
@@ -1260,7 +1330,7 @@ pub(crate) fn shown(html: &str) -> String {
                     );
                 }
                 Node::Element(child) => walk(child, out),
-                Node::Drawing(_) => {}
+                Node::Formula(..) | Node::Drawing(_) => {}
             }
         }
     }

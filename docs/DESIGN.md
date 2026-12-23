@@ -297,6 +297,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   IPython's own syntax is not Python: a line magic or a shell line (`%`, `!`) reads as a comment at the margin or a `pass` in a block, `x = !cmd` reads as `x = []`, and `obj?` as `obj`; a cell under a cell magic is blank lines, apart from `%%time`, `%%timeit` and `%%capture`, whose body is Python. pyright's warning that a cell's last expression is unused (`reportUnusedExpression`) is dropped: a notebook shows that value.
 - **Ebooks** (user decisions 2026-12-19). `accent_core::epub` reads an EPUB 2 or 3 with a zip reader of its own over the `miniz_oxide` SyncTeX already inflates with and the `quick-xml` the diagrams already parse with, since the format allows only stored and Deflate entries and the `zip` crate would bring a dozen crates for them.
   Its spine documents become one note, written one after another by the writer a formatted paste uses (`markdown::from_html`), each link to a chapter or a heading pointed at that heading's slug and every picture linked from a folder beside the note.
+  Its MathML is written as TeX there too (`markdown::from_mathml`), each formula only where the note it is written into renders it and reads it back as that formula.
   An entry's name is only ever looked up and never becomes a path, and a picture is written under its own file name alone, and only where that name is a picture's, so a book writes nothing but pictures into its folder.
   A drawing is written out again element by element (`epub::svg`) without its scripts, its animations and any reference out of the book, and the book's pictures it shows are put inside it, since a picture loads no other file.
   An entry inflates to 64 MiB at most, a book's chapters to 64 MiB together and everything read from one book to 512 MiB.
@@ -1766,7 +1767,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Convert to Note writes `book.md` beside the book, with its `title`, `author` and `source: "[[book.epub]]"` in front matter, and its pictures in `book/`, each under the first free name (`book 1.md`, `book 1/`), and then opens it (user decision 2026-12-19).
   It is in the palette and on the book's tab and file menus after the exports, and greyed for a book outside the vault.
   On a remote vault the book crosses once to be converted here, and each picture goes back over the master as a pasted one does.
-- What a note cannot hold is left out, which is MathML, the styling a book's CSS classes give and its footnotes, whose marks stay text.
+- A formula (MathML) becomes the TeX it says it was made from, or its elements written as TeX, and one that no TeX renders keeps its text.
+- What a note cannot hold is left out, which is the styling a book's CSS classes give and its footnotes, whose marks stay text.
   A book's text is not indexed until it is converted (user decision 2026-12-19).
 - War and Peace converts in 0.6–0.8 s to a 3.2 MB note of 387 headings, whose Outline takes 17–24 ms (AMCOMP's 20-core Xeon E5-2683 v4 under a load of 40–50, 2026-12-19).
   A book is one page, as a note is (user decision 2026-12-19), and War and Peace's page goes in over 6–7 s of the main thread, in batches the window draws between.

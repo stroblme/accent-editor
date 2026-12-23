@@ -107,7 +107,7 @@ impl Macros {
 
 /// `text` without its comments: a `%` that is no `\%` to the end of its line, which TeX reads
 /// as nothing, the line break too.
-fn uncommented(text: &str) -> String {
+pub(super) fn uncommented(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {

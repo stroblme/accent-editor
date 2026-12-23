@@ -14,8 +14,10 @@ thiserror.workspace = true
 roxmltree = "0.21"
 
 [dev-dependencies]
-# TeX as a note writes it, through the MathML core makes of it (`tests/latex.rs`).
-accent-core.workspace = true
+# TeX as a note writes it, through the MathML core makes of it, and an ebook's formulas as the
+# TeX a note writes them in (`tests/latex.rs`).
+accent-core = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
 
 [build-dependencies]
 pkg-config = "0.3"

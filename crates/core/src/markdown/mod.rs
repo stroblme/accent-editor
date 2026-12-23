@@ -10,6 +10,7 @@
 mod atoms;
 mod blocks;
 mod from_html;
+mod from_mathml;
 mod frontmatter;
 mod html;
 mod links;

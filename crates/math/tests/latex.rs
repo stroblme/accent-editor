@@ -531,3 +531,65 @@ fn generated_formulas_never_break_the_layout() {
     }
     assert!(taken > 1500, "pulldown-latex took only {taken} of 2000");
 }
+
+/// An ebook's MathML is written as TeX that renders in full, whatever sign stands in it as an
+/// operator, over limits or as an accent, or it is left as text.
+#[test]
+fn an_ebook_s_formulas_render_in_full() {
+    use accent_core::epub::{Epub, Options, fixture};
+    let ranges = [
+        '!'..='~',
+        '\u{a1}'..='\u{ff}',
+        '\u{391}'..='\u{3f6}',
+        '\u{2010}'..='\u{2044}',
+        '\u{20d0}'..='\u{20dc}',
+        '\u{2100}'..='\u{214f}',
+        '\u{2190}'..='\u{23df}',
+        '\u{27e6}'..='\u{27ff}',
+        '\u{2a00}'..='\u{2a3f}',
+    ];
+    let mut body = String::new();
+    for c in ranges.into_iter().flatten() {
+        let mo = format!("<mo>&#{};</mo>", c as u32);
+        for math in [
+            format!("<mi>a</mi>{mo}<mi>b</mi>{mo}"),
+            format!("<munderover>{mo}<mi>i</mi><mi>n</mi></munderover><msub>{mo}<mi>i</mi></msub>"),
+            format!("<mover><mi>x</mi>{mo}</mover><munder><mi>xy</mi>{mo}</munder>"),
+            format!("<mrow>{mo}<mfrac><mi>a</mi><mi>b</mi></mfrac>{mo}</mrow>"),
+        ] {
+            body.push_str(&format!("<p><math>{math}</math></p>"));
+        }
+    }
+    for alphabet in [
+        "normal",
+        "bold",
+        "bold-italic",
+        "double-struck",
+        "script",
+        "fraktur",
+    ] {
+        let mi = format!("<mi mathvariant='{alphabet}'>");
+        body.push_str(&format!("<p><math>{mi}R</mi>{mi}ab</mi></math></p>"));
+    }
+    let manifest = r#"<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>"#;
+    let opf = fixture::package("", manifest, r#"><itemref idref="a"/>"#);
+    let page = fixture::xhtml(&body);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.epub");
+    std::fs::write(&path, fixture::epub(&opf, &[("a.xhtml", page.as_bytes())])).unwrap();
+    let options = Options {
+        pictures: "a".into(),
+        source: None,
+    };
+    let note = Epub::open(&path).unwrap().to_note(&options, &|| false);
+    let text = note.unwrap().text;
+    let paragraphs: Vec<&str> = text.trim().split("\n\n").collect();
+    let formulas = (paragraphs.iter()).filter_map(|p| p.strip_prefix('$')?.strip_suffix('$'));
+    let mut written = 0;
+    for tex in formulas {
+        assert!(sane(&laid(tex, false)), "{tex}");
+        written += 1;
+    }
+    println!("{written} of {} formulas written as TeX", paragraphs.len());
+    assert!(written * 10 > paragraphs.len() * 9, "{written}");
+}
