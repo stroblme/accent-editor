@@ -1,6 +1,7 @@
 //! Our own ink through a save, its transforms, the eraser's cuts and the name that marks it ours.
 
 use super::*;
+use crate::pdf::ink::transformed;
 
 #[test]
 fn ink_round_trips_through_save() {
@@ -542,4 +543,138 @@ fn a_taken_stroke_draws_again_as_it_was() {
     let highlight = doc.cos.annots(0).unwrap()[0].reference().unwrap();
     assert!(doc.take_ink(0, highlight).is_err());
     assert_eq!(doc.annotation_count(0).unwrap(), before + 1);
+}
+
+/// Whether two paths are the same point for point, to within a hundredth of a point: what a
+/// stroke's numbers are written to.
+fn within_a_hundredth(a: &[(f32, f32)], b: &[(f32, f32)]) -> bool {
+    let near = |p: f32, q: f32| (p - q).abs() < 0.01;
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(p, q)| near(p.0, q.0) && near(p.1, q.1))
+}
+
+/// A stroke's numbers go into the file to a hundredth of a point, which takes an 80-point
+/// stroke from 7.0 to 4.7 KB: read back, erased in part, scaled and moved it is what it was to
+/// within that hundredth, and written again it does not wander.
+#[test]
+fn a_stroke_is_kept_to_a_hundredth_of_a_point() {
+    let Some((dir, mut doc)) = open_tiny() else {
+        return;
+    };
+    let wave: Vec<(f32, f32)> = (0..80)
+        .map(|i| (10.0 + i as f32 * 2.0, 50.0 + (i as f32 * 0.4).sin() * 20.0))
+        .collect();
+    let pen = InkStyle {
+        width: 2.0,
+        rgba: [255, 0, 0, 255],
+        multiply: false,
+    };
+    let base = doc.save().unwrap().len();
+    let (_, at) = doc.add_ink(0, &wave, pen, 1.0).unwrap();
+    let added = &doc.save().unwrap()[base..];
+    assert!(added.len() < 4800, "{} bytes", added.len());
+    let list = memchr::memmem::find(added, b"/InkList [[10 50 10.18 49.29 ").is_some();
+    assert!(list, "{}", String::from_utf8_lossy(added));
+
+    // What `add_ink` draws, before any of it is written, flattened at a hundredth of the
+    // tolerance a stroke is read at, so that its chords stand for the curve.
+    let thinned = thin(&wave, 1.0);
+    let mut drawn = vec![Seg::Move(thinned[0])];
+    drawn.extend((catmull_rom(&thinned).into_iter()).map(|[c1, c2, end]| Seg::Bezier(c1, c2, end)));
+    let fine: Vec<_> = flatten(&transformed(&drawn, [100.0, 0.0, 0.0, 100.0, 0.0, 0.0]))
+        .into_iter()
+        .map(|(x, y)| (x / 100.0, y / 100.0))
+        .collect();
+    let read = doc.ink_at(0, at).unwrap().unwrap();
+    assert!(read.points.iter().all(|&p| hit(&fine, p, 0.01)));
+
+    // Erased across the middle, each piece is the stretch of the stroke it leaves.
+    let (from, to) = ((88.0, 0.0), (88.0, 100.0));
+    let runs = cut(&read.points, from, to, 1.0 + pen.width / 2.0).unwrap();
+    let pieces = doc.cut_ink(0, at, from, to, 1.0).unwrap().unwrap().left;
+    assert_eq!(pieces.len(), 2);
+    for (piece, run) in pieces.iter().zip(&runs) {
+        let left = doc.ink_at(0, *piece).unwrap().unwrap();
+        assert!(within_a_hundredth(&left.points, run));
+    }
+
+    // Scaled and moved, a piece lands where the matrix takes what it was.
+    let piece = pieces[0];
+    let before = doc.ink_at(0, piece).unwrap().unwrap().points;
+    let m = [1.5, 0.0, 0.0, 0.75, -2.333, 7.777];
+    doc.transform_ink(0, piece, m).unwrap();
+    let after = doc.ink_at(0, piece).unwrap().unwrap().points;
+    let want: Vec<_> = before.iter().map(|&p| apply(m, p)).collect();
+    assert!(within_a_hundredth(&after, &want));
+
+    // Moved off and back again and again, it stays where it was, and each save reads alike.
+    let (there, back) = (
+        [1.0, 0.0, 0.0, 1.0, 0.337, -0.211],
+        [1.0, 0.0, 0.0, 1.0, -0.337, 0.211],
+    );
+    for _ in 0..10 {
+        doc.transform_ink(0, piece, there).unwrap();
+        doc.transform_ink(0, piece, back).unwrap();
+    }
+    let returned = doc.ink_at(0, piece).unwrap().unwrap().points;
+    assert!(within_a_hundredth(&returned, &after));
+    doc.transform_ink(0, piece, IDENTITY).unwrap();
+    assert_eq!(doc.ink_at(0, piece).unwrap().unwrap().points, returned);
+    let saved = reopen(&dir, &doc);
+    assert_eq!(saved.ink_at(0, piece).unwrap().unwrap().points, returned);
+}
+
+/// A stroke accent wrote before it wrote hundredths, its numbers at six decimals, still moves and
+/// erases as one of ours.
+#[test]
+fn a_stroke_written_at_six_decimals_still_moves_and_erases() {
+    let drawing = "q\n1 0 0 RG\n2 w\n1 J\n1 j\n10 50 m\n\
+        10.333333 48.701939 11.333333 44.602818 12 42.211632 c\n\
+        12.666667 39.820446 13.333333 37.461613 14 35.652878 c\n\
+        14.666667 33.844147 15.333333 32.29995 16 31.359222 c\n\
+        16.666666 30.418495 17.333334 29.932724 18 30.00853 c\n\
+        18.666666 30.084335 19.333334 30.733688 20 31.814056 c\n\
+        20.666666 32.894424 21.333334 34.576378 22 36.490738 c\n\
+        22.666666 38.405102 23.333334 40.854111 24 43.300236 c\n\
+        24.666666 45.746361 25.333334 48.57579 26 51.167484 c\n\
+        S\nQ\n";
+    let rect = "[8 27.932724 28 53.167484]";
+    let Some((_dir, mut doc)) = open_pdf(&pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[4 0 R]>>".to_string(),
+        format!(
+            "<</Type /Annot/Subtype /Ink/Rect {rect}/InkList [[10 50 12 42.211632 14 35.652878 \
+             16 31.359222 18 30.00853 20 31.814056 22 36.490738 24 43.300236 26 51.167484]]\
+             /C [1 0 0]/CA 1/BS <</W 2>>/F 4/AP <</N 5 0 R>>/P 3 0 R/NM (accent-4)>>"
+        ),
+        format!(
+            "<</Type /XObject/Subtype /Form/BBox {rect}/Resources <<>>/Length {}>>stream\n\
+             {drawing}\nendstream",
+            drawing.len()
+        ),
+    ])) else {
+        return;
+    };
+    let old = doc.inks(0).unwrap();
+    let [stroke] = old.as_slice() else {
+        panic!("{old:?}");
+    };
+    assert!(stroke.ours && stroke.cuttable, "{stroke:?}");
+
+    let m = [1.0, 0.0, 0.0, 1.0, 50.0, 10.0];
+    doc.transform_ink(0, stroke.at, m).unwrap();
+    let moved = doc.ink_at(0, stroke.at).unwrap().unwrap();
+    let want = stroke.bounds.under(m);
+    let near = |p: f32, q: f32| (p - q).abs() < 0.01;
+    assert!(
+        near(moved.bounds.left, want.left) && near(moved.bounds.bottom, want.bottom),
+        "{:?} {want:?}",
+        moved.bounds
+    );
+
+    let cut = doc.cut_ink(0, stroke.at, (68.0, 0.0), (68.0, 100.0), 0.5);
+    assert_eq!(cut.unwrap().map(|c| c.left.len()), Some(2));
 }

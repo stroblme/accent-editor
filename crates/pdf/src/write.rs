@@ -16,6 +16,12 @@ pub(crate) fn real(v: f64) -> String {
     }
 }
 
+/// A page coordinate as accent writes one, to a hundredth of a point, which no screen or pen
+/// tells apart, where an `f32` written with six decimals spells out its rounding (`123.449997`).
+pub fn hundredth(v: f32) -> f64 {
+    (f64::from(v) * 100.0).round() / 100.0
+}
+
 /// `object` appended to `out`.
 pub(crate) fn object(out: &mut Vec<u8>, object: &Object) {
     match object {

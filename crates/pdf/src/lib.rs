@@ -36,7 +36,7 @@ pub use pdf::{Pdf, read};
 pub use source::Source;
 pub use text::text_string;
 pub use update::Update;
-pub use write::new_document;
+pub use write::{hundredth, new_document};
 
 /// An indirect object's name: its number and generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

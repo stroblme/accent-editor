@@ -6,7 +6,7 @@ use accent_pdf::{Content, Dict, Object, Ref, form, helvetica_width, winansi};
 use serde::{Deserialize, Serialize};
 
 use super::annot::{OURS, PRINT};
-use super::cos::{Objects, decoded, dict, helvetica, name, reals, text};
+use super::cos::{Objects, coords, decoded, dict, helvetica, name, text};
 use super::doc::Space;
 use super::form::Da;
 use super::{IDENTITY, PdfDoc, Rect};
@@ -215,7 +215,7 @@ impl Objects {
         let written = [
             (&b"Type"[..], name(b"Annot")),
             (b"Subtype", name(b"FreeText")),
-            (b"Rect", reals(rect)),
+            (b"Rect", coords(rect)),
             (b"Contents", text(&typed.text)),
             (b"DA", Object::String(da)),
             (b"Border", Object::Array(vec![Object::Int(0); 3])),

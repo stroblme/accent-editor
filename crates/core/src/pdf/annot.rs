@@ -8,7 +8,7 @@ use crate::{Error, Result};
 use accent_pdf::{Content, Dict, Object, Ref, form};
 use pdfium_render::prelude::*;
 
-use super::cos::{Objects, dict, name, number, real, reals, text};
+use super::cos::{Objects, coords, dict, name, number, real, reals, text};
 use super::doc::Space;
 use super::ink::{
     Drawn, IDENTITY, Seg, apply, catmull_rom, cut, flatten, points_of, polyline, segments_of, then,
@@ -852,21 +852,22 @@ impl Objects {
 
         let ink_list = (segs.chunk_by(|_, next| !matches!(next, Seg::Move(_))))
             .map(|path| {
-                reals(
+                coords(
                     flatten(path)
                         .into_iter()
                         .flat_map(|q| <[f32; 2]>::from(up(q))),
                 )
             })
             .collect();
+        let width = Object::Real(accent_pdf::hundredth(width));
         let annot = dict([
             (b"Type", name(b"Annot")),
             (b"Subtype", name(b"Ink")),
-            (b"Rect", reals(rect)),
+            (b"Rect", coords(rect)),
             (b"InkList", Object::Array(ink_list)),
             (b"C", reals([r, g, b])),
             (b"CA", real(alpha)),
-            (b"BS", Object::Dict(dict([(b"W", real(width))]))),
+            (b"BS", Object::Dict(dict([(b"W", width)]))),
             (b"F", Object::Int(PRINT)),
             (b"AP", Object::Dict(dict([(b"N", Object::Ref(appearance))]))),
         ]);
@@ -935,8 +936,8 @@ impl Objects {
         let mut annot = dict([
             (b"Type", name(b"Annot")),
             (b"Subtype", name(b"Highlight")),
-            (b"Rect", reals(rect)),
-            (b"QuadPoints", reals(corners)),
+            (b"Rect", coords(rect)),
+            (b"QuadPoints", coords(corners)),
             (b"C", reals([r, g, b])),
             (b"CA", real(alpha)),
             (b"F", Object::Int(PRINT)),
@@ -1042,12 +1043,12 @@ impl Objects {
         strokes: &[Vec<(f32, f32)>],
     ) -> Result<()> {
         let mut annot = self.dict(at)?;
-        annot.set(b"Rect", reals(space.edges(rect)));
+        annot.set(b"Rect", coords(space.edges(rect)));
         if !strokes.is_empty() {
             let up = |&p: &(f32, f32)| <[f32; 2]>::from(space.own(p));
             let list = strokes
                 .iter()
-                .map(|s| reals(s.iter().flat_map(up)))
+                .map(|s| coords(s.iter().flat_map(up)))
                 .collect();
             annot.set(b"InkList", Object::Array(list));
         }

@@ -165,6 +165,18 @@ pub(super) fn reals(values: impl IntoIterator<Item = f32>) -> Object {
     Object::Array(values.into_iter().map(real).collect())
 }
 
+/// Page coordinates as an array, a rectangle or a list of points, each to a hundredth of a point
+/// as an appearance stream's path and box are ([`accent_pdf::hundredth`]), so a `/Rect` meets
+/// its `/BBox`.
+pub(super) fn coords(values: impl IntoIterator<Item = f32>) -> Object {
+    Object::Array(
+        values
+            .into_iter()
+            .map(|v| Object::Real(accent_pdf::hundredth(v)))
+            .collect(),
+    )
+}
+
 pub(super) fn dict<const N: usize>(entries: [(&[u8], Object); N]) -> Dict {
     accent_pdf::Dict(entries.map(|(k, v)| (k.to_vec(), v)).into())
 }

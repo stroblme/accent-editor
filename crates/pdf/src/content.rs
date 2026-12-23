@@ -1,7 +1,7 @@
 //! Appearance streams: the operators an annotation's drawing and its text need (ISO 32000-1
 //! §8.4–8.5, §9.3–9.4), and the form XObject that holds them.
 
-use crate::write::{real, string};
+use crate::write::{hundredth, real, string};
 use crate::{Dict, Object, Stream};
 
 /// A content stream, an operator at a time.
@@ -10,8 +10,17 @@ pub struct Content(Vec<u8>);
 
 impl Content {
     fn op(&mut self, operands: &[f32], op: &str) -> &mut Self {
+        self.written(operands.iter().map(|&v| f64::from(v)), op)
+    }
+
+    /// A path's coordinates or a line's width, each to a [`hundredth`] of a point.
+    fn path(&mut self, operands: &[f32], op: &str) -> &mut Self {
+        self.written(operands.iter().map(|&v| hundredth(v)), op)
+    }
+
+    fn written(&mut self, operands: impl Iterator<Item = f64>, op: &str) -> &mut Self {
         for v in operands {
-            self.0.extend(real(f64::from(*v)).bytes());
+            self.0.extend(real(v).bytes());
             self.0.push(b' ');
         }
         self.0.extend(op.bytes());
@@ -36,7 +45,7 @@ impl Content {
 
     /// `w`: the line width.
     pub fn width(&mut self, w: f32) -> &mut Self {
-        self.op(&[w], "w")
+        self.path(&[w], "w")
     }
 
     /// `J`: 0 butt, 1 round, 2 square caps.
@@ -60,21 +69,21 @@ impl Content {
     }
 
     pub fn move_to(&mut self, (x, y): (f32, f32)) -> &mut Self {
-        self.op(&[x, y], "m")
+        self.path(&[x, y], "m")
     }
 
     pub fn line_to(&mut self, (x, y): (f32, f32)) -> &mut Self {
-        self.op(&[x, y], "l")
+        self.path(&[x, y], "l")
     }
 
     /// `c`: a cubic through two control points to `end`.
     pub fn curve_to(&mut self, c1: (f32, f32), c2: (f32, f32), end: (f32, f32)) -> &mut Self {
-        self.op(&[c1.0, c1.1, c2.0, c2.1, end.0, end.1], "c")
+        self.path(&[c1.0, c1.1, c2.0, c2.1, end.0, end.1], "c")
     }
 
     /// `re`: a rectangle from its corner `(x, y)`, `w` across and `h` up.
     pub fn rect(&mut self, (x, y): (f32, f32), w: f32, h: f32) -> &mut Self {
-        self.op(&[x, y, w, h], "re")
+        self.path(&[x, y, w, h], "re")
     }
 
     /// `W n`: clip to the path, which is not painted.
@@ -164,9 +173,10 @@ impl Content {
 }
 
 /// A form XObject of `content` drawn in `bbox`, as an annotation's `/AP /N` is, deflated where
-/// that saves more than the 20 bytes `/Filter /FlateDecode` adds.
+/// that saves more than the 20 bytes `/Filter /FlateDecode` adds. The box goes to a [`hundredth`]
+/// of a point, as the `/Rect` round it does, so a reader fits the one into the other unscaled.
 pub fn form(bbox: [f32; 4], content: Vec<u8>, resources: Dict) -> Stream {
-    let bbox = bbox.iter().map(|v| Object::Real(f64::from(*v))).collect();
+    let bbox = bbox.iter().map(|&v| Object::Real(hundredth(v))).collect();
     let mut dict = Dict(vec![
         (b"Type".to_vec(), Object::Name(b"XObject".to_vec())),
         (b"Subtype".to_vec(), Object::Name(b"Form".to_vec())),
