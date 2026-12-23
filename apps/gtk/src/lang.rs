@@ -80,9 +80,12 @@ pub struct Document {
     waiting: RefCell<Option<Vec<oneshot::Sender<()>>>>,
     /// The "no language server" toast has been said for this document; it is not said again.
     toasted: Cell<bool>,
-    /// The text was too long for one request to its host, as it opened or since, so it is on no
-    /// language layer, which its owner said then ([`drop_too_long`](Self::drop_too_long)).
-    too_long: Cell<bool>,
+    /// The remote vault it was dropped from, or not opened on, as too long for one request to its
+    /// host ([`drop_too_long`](Self::drop_too_long)), which it goes back to once its text is short
+    /// enough again ([`take_back`](Self::take_back)). `None` while it is not dropped.
+    dropped: RefCell<Option<Arc<Vault>>>,
+    /// The last [`close`](Self::close), until it is known to be over.
+    closing: RefCell<Option<glib::JoinHandle<()>>>,
     /// The language server the document waits on to open, by name, once that has taken
     /// [`SLOW_START`]; `None` before and once it answers or fails.
     starting: RefCell<Option<String>>,
@@ -124,23 +127,60 @@ impl Document {
         !self.toasted.replace(true)
     }
 
-    /// Whether the text was too long for its host's language layer, and said so.
+    /// Whether the text is too long for its host's language layer, which its owner said.
     pub fn too_long(&self) -> bool {
-        self.too_long.get()
+        self.dropped.borrow().is_some()
     }
 
-    /// Drop the document where `text` is past what one request to its host carries, on a remote
-    /// vault (`remote`), since a document goes there whole as it opens and after an edit the host
-    /// refused: closed there, answering nothing from then on, as one too long as its tab opened
-    /// (user decision 2026-11-28). Answers whether it did, which is once, for its owner to say so.
-    pub fn drop_too_long(&self, remote: bool, text: &str) -> bool {
-        if self.too_long.get() || !remote || accent_api::rpc::carries(text) {
+    /// Drop the document where `text`, read only for a remote `vault`, is past what one request to
+    /// its host carries, since a document goes there whole as it opens and after an edit the host
+    /// refused: closed there, answering nothing until [`take_back`](Self::take_back), as one too
+    /// long as its tab opened (user decision 2026-11-28). Answers whether it did, which is once,
+    /// for its owner to say so.
+    pub fn drop_too_long<T: AsRef<str>>(
+        &self,
+        vault: &Arc<Vault>,
+        text: impl FnOnce() -> T,
+    ) -> bool {
+        if self.too_long() || !vault.is_remote() || accent_api::rpc::carries(text().as_ref()) {
             return false;
         }
-        self.too_long.set(true);
+        self.drop_from(vault.clone());
+        true
+    }
+
+    fn drop_from(&self, vault: Arc<Vault>) {
+        self.dropped.replace(Some(vault));
         self.support.take();
         self.close();
-        true
+    }
+
+    /// The vault to open a dropped document on again, once `text`, what it holds now, is one its
+    /// host takes: `None` while it is not, for one not dropped, and while the link is down, whose
+    /// return looks again.
+    ///
+    /// Its close is waited for first: the two are requests of their own, and a close that landed
+    /// after the opening would close the document just opened. It stays dropped meanwhile, so a
+    /// caller cancelled here leaves it to the next one.
+    pub async fn take_back(&self, text: impl FnOnce() -> String) -> Option<Arc<Vault>> {
+        let vault = self.dropped.borrow().clone()?;
+        let link = vault.remote().map(|remote| remote.state());
+        if link.is_some_and(|state| state != accent_api::remote::State::Connected)
+            || !accent_api::rpc::carries(&text())
+        {
+            return None;
+        }
+        if let Some(closing) = self.closing.take() {
+            // Waited on in a task of its own, kept in the close's place for the next caller.
+            let (over, closed) = oneshot::channel();
+            let waiting = glib::spawn_future_local(async move {
+                let _ = closing.await;
+                let _ = over.send(());
+            });
+            self.closing.replace(Some(waiting));
+            let _ = closed.await;
+        }
+        self.dropped.take()
     }
 
     /// The text changed: the server's copy is stale until the next [`flush`](Self::flush).
@@ -251,7 +291,7 @@ impl Document {
             self.sent.set(wanted);
             return Flushed::Done;
         };
-        if self.drop_too_long(vault.is_remote(), &text) {
+        if self.drop_too_long(&vault, || &text) {
             return Flushed::Dropped;
         }
         tracing::debug!("changed {key}, {} chars", text.chars().count());
@@ -277,12 +317,13 @@ impl Document {
             return;
         };
         let key = self.key();
-        glib::spawn_future_local(async move {
+        let closing = glib::spawn_future_local(async move {
             tracing::debug!("closing {key}");
             if let Err(e) = vault.close_document(&key).await {
                 tracing::debug!("closing {key}: {e:#}");
             }
         });
+        self.closing.replace(Some(closing));
     }
 }
 
@@ -535,12 +576,15 @@ pub fn attach(tab: &Rc<Tab>, vault: Option<Arc<Vault>>, hooks: Hooks) {
 }
 
 /// Open the tab's document on `vault`, unless it is open there already or opening, or too long
-/// for its host ([`Document::drop_too_long`]). A file from outside the vault opens only as a
-/// dependency a running server named ([`Support::dependency`]); any other keeps no vault, as a tab
-/// outside every vault has none, until it is joined again.
+/// for its host ([`Document::drop_too_long`]), which the window then says. A file from outside the
+/// vault opens only as a dependency a running server named ([`Support::dependency`]); any other
+/// keeps no vault, as a tab outside every vault has none, until it is joined again.
 pub fn join(tab: &Rc<Tab>, vault: Arc<Vault>) {
     if tab.lang.vault().is_some() || tab.lang.doc.too_long() {
         return;
+    }
+    if tab.lang.doc.drop_too_long(&vault, || tab.text()) {
+        return dropped(tab);
     }
     let opening = open(tab, vault);
     index_outline(tab);
@@ -698,8 +742,8 @@ pub fn retarget(tab: &Rc<Tab>, old_rel: &str) {
     let Some(vault) = tab.lang.vault() else {
         return;
     };
-    // The old path is closed as it is dropped. The text is read out only for a remote vault.
-    if vault.is_remote() && tab.lang.doc.drop_too_long(true, &tab.text()) {
+    // The old path is closed as it is dropped.
+    if tab.lang.doc.drop_too_long(&vault, || tab.text()) {
         return dropped(tab);
     }
     let old = old_rel.to_string();
@@ -823,7 +867,10 @@ async fn pause(delay: Duration) {
 /// `rest` is the remaining delay after ghost completion.
 async fn refresh(tab: Rc<Tab>, rest: Duration) {
     let Some(vault) = tab.lang.vault() else {
-        return outline_alone(tab, rest).await;
+        return match tab.lang.doc.take_back(|| tab.text()).await {
+            Some(vault) => join(&tab, vault),
+            None => outline_alone(tab, rest).await,
+        };
     };
     let edits = tab.save.edits.get();
     flush(tab.clone()).await;
@@ -1252,24 +1299,43 @@ mod tests {
         assert!(!state.above_outline(7), "between the two");
     }
 
-    /// A remote vault's document is dropped once its text is past what one request to the host
-    /// carries, whether as it opens or as it grows, and its owner told so the once; a local
-    /// vault's never is.
+    /// A document too long for its host goes back to the vault it was dropped from once its text
+    /// fits, and not before the close its drop sent is over, a caller cancelled meanwhile leaving
+    /// it to the next. A local vault's is never dropped.
     #[test]
-    fn a_text_past_one_request_drops_its_remote_document_once() {
-        let doc = Document::default();
-        *doc.support.borrow_mut() = Some(Rc::new(Support::default()));
+    fn a_dropped_document_goes_back_once_it_fits_and_its_close_is_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, _events) =
+            Vault::open_at(dir.path(), &dir.path().join("i.db"), Default::default()).unwrap();
+        let vault = Arc::new(vault);
         // Six bytes a character as JSON, so past the line in about 11 MB.
-        let long = "\u{1}".repeat(accent_api::rpc::MAX_LINE / 6);
-        assert!(
-            !doc.drop_too_long(false, &long),
-            "a local vault takes any text"
-        );
-        assert!(!doc.drop_too_long(true, "short"));
-        assert!(doc.support().is_some(), "kept for a text that fits");
-        assert!(doc.drop_too_long(true, &long), "past the line");
-        assert!(doc.too_long() && doc.support().is_none());
-        assert!(!doc.drop_too_long(true, &format!("{long}x")), "said once");
+        let long = || "\u{1}".repeat(accent_api::rpc::MAX_LINE / 6);
+        let short = || "short".to_string();
+        let doc = Document::default();
+        assert!(!doc.drop_too_long(&vault, long), "a local vault takes any");
+        glib::MainContext::new().block_on(async {
+            assert!(doc.take_back(short).await.is_none(), "never dropped");
+            doc.support.replace(Some(Rc::new(Support::default())));
+            doc.drop_from(vault.clone());
+            assert!(doc.too_long() && doc.support().is_none());
+            assert!(!doc.drop_too_long(&vault, long), "said once");
+            assert!(doc.take_back(long).await.is_none(), "still too long");
+
+            let (close, closed) = oneshot::channel::<()>();
+            let closing = glib::spawn_future_local(async move {
+                let _ = closed.await;
+            });
+            doc.closing.replace(Some(closing));
+            let soon = Duration::from_millis(20);
+            for _ in 0..2 {
+                let early = glib::future_with_timeout(soon, doc.take_back(short)).await;
+                assert!(early.is_err() && doc.too_long(), "its close is on its way");
+            }
+            close.send(()).unwrap();
+            let back = doc.take_back(short).await;
+            assert!(back.is_some_and(|back| Arc::ptr_eq(&back, &vault)));
+            assert!(!doc.too_long());
+        });
     }
 
     /// Every kind names a file that is actually in the GResource directory: a missing icon is a

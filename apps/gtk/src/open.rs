@@ -1325,18 +1325,6 @@ impl App {
             .then(|| vault.clone())
     }
 
-    /// Whether `vault`'s language layer takes `tab`'s text: on a remote vault, one a single
-    /// request carries to the host ([`lang::Document::drop_too_long`]). One past that opens on
-    /// none, as a file outside every vault, and the tab says so once (user decision 2026-11-28).
-    fn takes_language(&self, tab: &Tab, vault: &Vault) -> bool {
-        // The text is read out only for a remote vault: a local one takes any.
-        if !vault.is_remote() || !tab.lang.doc.drop_too_long(true, &tab.text()) {
-            return true;
-        }
-        self.say_too_long(&tab.rel());
-        false
-    }
-
     /// Say that the file at `rel`, a tab's or a notebook's, has no language server for being too
     /// long for one request to its host, as it opens or once it grows so.
     pub(crate) fn say_too_long(&self, rel: &str) {
@@ -1487,10 +1475,9 @@ impl App {
 
         // A file inside the vault gets a document on the language layer; a loose note outlines
         // itself, and loose code joins the server that named it, if one did.
-        let vault = self.language_vault(&tab);
         lang::attach(
             &tab,
-            vault.filter(|vault| self.takes_language(&tab, vault)),
+            self.language_vault(&tab),
             lang::Hooks {
                 on_symbols: Rc::new(glib::clone!(
                     #[weak(rename_to = app)]

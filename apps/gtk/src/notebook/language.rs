@@ -303,7 +303,7 @@ impl NotebookTab {
         };
         let program = self.text_of(kind);
         let layer = self.lang.layer(kind);
-        if layer.doc.drop_too_long(vault.is_remote(), &program.text) {
+        if layer.doc.drop_too_long(&vault, || &program.text) {
             return self.dropped(kind);
         }
         let text = program.text.clone();
@@ -383,7 +383,10 @@ impl NotebookTab {
     /// nothing. As in a note, the markdown cell typed in asks for its ghost text first.
     pub(super) fn language_changed(self: &Rc<Self>) {
         let docs = [&self.lang.code.doc, &self.lang.prose.doc];
-        if docs.iter().all(|doc| doc.vault().is_none()) {
+        if docs
+            .iter()
+            .all(|doc| doc.vault().is_none() && !doc.too_long())
+        {
             return;
         }
         for doc in docs {
@@ -425,10 +428,16 @@ impl NotebookTab {
         }
     }
 
-    /// Send the server both texts as they stand.
+    /// Send the server both texts as they stand, one dropped as too long opened again once it is
+    /// not ([`lang::Document::take_back`]).
     async fn flush_language(self: Rc<Self>) {
-        self.clone().flush_layer(Kind::Code).await;
-        self.flush_layer(Kind::Markdown).await;
+        for kind in [Kind::Code, Kind::Markdown] {
+            let doc = self.lang.layer(kind).doc.clone();
+            match doc.take_back(|| self.text_of(kind).text).await {
+                Some(vault) => self.open_layer(kind, vault, None),
+                None => self.clone().flush_layer(kind).await,
+            }
+        }
     }
 
     /// Send the server the cells of `kind` as they stand, if that is not the text it holds.
@@ -702,7 +711,8 @@ impl NotebookTab {
         };
         glib::idle_add_local_once(move || {
             let Some(cell) = cell.upgrade() else { return };
-            if cell.completion.borrow().is_some() || cell.doc.vault().is_none() {
+            let none = cell.doc.vault().is_none() && !cell.doc.too_long();
+            if cell.completion.borrow().is_some() || none {
                 return;
             }
             let features: Rc<dyn lang::Editor> = cell.clone();
