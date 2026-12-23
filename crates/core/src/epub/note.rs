@@ -9,7 +9,9 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
+use super::style::{self, Sheet};
 use super::svg::{self, Drawing};
 use super::{Epub, MAX_XHTML, footnotes, fragment, href_path};
 use crate::markdown::{self, Anchors, Page, link_destination, slugs};
@@ -20,7 +22,9 @@ use crate::{Error, Result};
 pub struct Options {
     /// The folder beside the note its pictures go in, by its name, which their links start with.
     pub pictures: String,
-    /// What the front matter's `source:` says, a link to the ebook; `None` writes no front matter.
+    /// What the front matter's `source:` says of a note of its own, a link to the ebook. `None`
+    /// is the note a book is read as, without front matter and with what of the book's styling
+    /// Markdown has no syntax for as HTML.
     pub source: Option<String>,
 }
 
@@ -134,6 +138,22 @@ impl Epub {
     pub fn to_note(&self, options: &Options, stop: &dyn Fn() -> bool) -> Result<Converted> {
         let mut pages = Vec::with_capacity(self.spine.len());
         let mut total = 0;
+        // Each stylesheet once, since the documents of a book share them.
+        let (mut sheets, mut css) = (HashMap::new(), 0);
+        let mut page = |at: &str, bytes: &[u8]| {
+            let html = String::from_utf8_lossy(bytes);
+            let sheets = style::sheets(&html, |address| {
+                let path = href_path(parent_dir(at), address);
+                let read = |path: &String| {
+                    let bytes = self.read(path).ok()?;
+                    css += bytes.len();
+                    (css <= style::MAX_CSS)
+                        .then(|| Rc::new(Sheet::read(&String::from_utf8_lossy(&bytes))))
+                };
+                sheets.entry(path).or_insert_with_key(read).clone()
+            });
+            Page::read(&html, &|name, attrs| style::declared(&sheets, name, attrs))
+        };
         for at in &self.spine {
             if stop() {
                 return Err(Error::Cancelled);
@@ -145,7 +165,7 @@ impl Epub {
                     "the book's text is larger than 64 MiB".into(),
                 ));
             }
-            pages.push(Page::read(&String::from_utf8_lossy(&bytes)));
+            pages.push(page(at, &bytes));
         }
         let mut docs: Vec<&str> = self.spine.iter().map(String::as_str).collect();
         // A document of notes that cannot be read is notes missing, not a book that cannot be.
@@ -154,7 +174,7 @@ impl Epub {
                 && total + bytes.len() as u64 <= MAX_XHTML
             {
                 total += bytes.len() as u64;
-                pages.push(Page::read(&String::from_utf8_lossy(&bytes)));
+                pages.push(page(at, &bytes));
                 docs.push(at);
             }
         }
@@ -165,6 +185,7 @@ impl Epub {
             true => docs[i].to_string(),
             false => href_path(parent_dir(docs[i]), address),
         };
+        let usual = (options.source.is_none()).then(|| style::usual(&pages));
         // A title set as a paragraph is found by the table of contents, which says it too.
         for (at, page) in self.spine.iter().zip(&mut pages) {
             (self.toc.iter().filter(|t| t.path == *at))
@@ -192,6 +213,7 @@ impl Epub {
             let (_, mut found) = page.write(&markdown::Book {
                 resolve: &|address| pictures.entry(&href_path(dir, address)),
                 drawing: &|xml| pictures.drawing(dir, xml),
+                usual,
             });
             if found.headings == 0
                 && let Some(entry) = self.toc.iter().find(|t| t.path == self.spine[i])
@@ -230,6 +252,7 @@ impl Epub {
             let (text, _) = page.write(&markdown::Book {
                 resolve: &|address| link(i, address),
                 drawing: &|xml| pictures.drawing(parent_dir(docs[i]), xml),
+                usual,
             });
             text
         };
@@ -249,7 +272,13 @@ impl Epub {
             }
             let text = match &titled[i] {
                 Some(heading) if text.is_empty() => heading.clone(),
-                Some(heading) => format!("{heading}\n\n{text}"),
+                Some(heading) => format!("{heading}\n\n{}", text.trim_start_matches("<br>\n\n")),
+                // The first page's text, or that of a title with a page of its own.
+                None if (body.rsplit("\n\n").next())
+                    .is_none_or(|b| b.is_empty() || b.starts_with('#')) =>
+                {
+                    text.trim_start_matches("<br>\n\n").to_string()
+                }
                 None => text,
             };
             starts.push(body.len() + usize::from(!body.is_empty() && !text.is_empty()) * 2);
@@ -444,23 +473,51 @@ mod tests {
 
     /// A title set as a paragraph is the chapter's heading, said once, and a link leads to the
     /// heading its place stands under: in a document that has none the last one before it, and at
-    /// an id nothing has the document's first.
+    /// an id nothing has the document's first. What the classes say is on the page the book is
+    /// read on, where a note of its own keeps the italic, the bold and the capitals.
     #[test]
-    fn a_book_without_headings_has_its_contents_and_links_to_them() {
-        let text = note(&styled(), None).text;
-        assert_eq!(
-            text,
-            "# What Is Here\n\n\
-             [1\\. The First Shelf](#1-the-first-shelf)\n\n\
-             [The lamp](#1-the-first-shelf)\n\n\
-             [2\\. The Second Shelf](#2-the-second-shelf)\n\n\
+    fn a_book_of_styled_paragraphs_has_its_titles_its_links_and_its_looks() {
+        let entry = |md: &str| {
+            format!("<span style=\"display: block; text-align: center\">{md}</span>\n\n")
+        };
+        let entries = [
+            "[1\\. The First Shelf](#1-the-first-shelf)",
+            "[The lamp](#1-the-first-shelf)",
+            "[2\\. The Second Shelf](#2-the-second-shelf)",
+        ];
+        let read = format!(
+            "# What Is Here\n\n{}\
              # 1\\. The FIRST Shelf\n\n\
-             Dust settles on the patient.\n\n\
-             Nobody had opened the cupboard since the spring.\n\n\
+             *Dust settles on the* patient.\n\n\
+             <span style=\"display: block; text-align: right\">\
+             <span style=\"font-variant: small-caps\"><small>A Housekeeper</small></span></span>\n\n\
+             <br>\n\n\
+             NOBODY HAD opened the cupboard since the spring.\n\n\
+             It **stuck**, and it stayed shut.\n\n\
+             <br>\n\n\
              The lamp burned low, [as it would](#1-the-first-shelf).\n\n\
              # 2 The Second Shelf\n\n\
-             It held jars, [as said](#what-is-here).\n"
+             It held jars, [as said](#what-is-here).\n\n{}\n",
+            entries.map(entry).concat(),
+            entry("![A ladder](book/figure.svg)").trim_end()
         );
+        assert_eq!(note(&styled(), None).text, read);
+        let own = note(&styled(), Some("[[book.epub]]")).text;
+        let own = own.split_once("---\n\n").unwrap().1;
+        let plain = format!(
+            "# What Is Here\n\n{}\n\n\
+             # 1\\. The FIRST Shelf\n\n\
+             *Dust settles on the* patient.\n\n\
+             A Housekeeper\n\n\
+             NOBODY HAD opened the cupboard since the spring.\n\n\
+             It **stuck**, and it stayed shut.\n\n\
+             The lamp burned low, [as it would](#1-the-first-shelf).\n\n\
+             # 2 The Second Shelf\n\n\
+             It held jars, [as said](#what-is-here).\n\n\
+             ![A ladder](book/figure.svg)\n",
+            entries.join("\n\n")
+        );
+        assert_eq!(own, plain);
     }
 
     #[test]

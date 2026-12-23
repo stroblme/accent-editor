@@ -206,24 +206,39 @@ interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
 
 /// "A Plain Shelf", a book as page-layout programs export one, without a heading element in it: a
 /// contents page of paragraphs, a chapter's title a paragraph in a document of its own, and the
-/// chapter's text in the next.
+/// chapter's text in the next, all their looks in classes.
 pub fn styled() -> Vec<u8> {
-    let contents = xhtml(
-        r##"<p id="top">What Is Here</p>
-<p><a href="first.xhtml#t1">1. The First Shelf</a></p>
-<p><a href="first-text.xhtml#lamp">The lamp</a></p>
-<p><a href="second.xhtml#gone">2. The Second Shelf</a></p>"##,
+    let sheet = "/* Set once for the whole book. */ p { margin: 0; text-indent: 1.2em }\n\
+        p.entry { text-align: center }\n.label { font-size: 1.8em; font-weight: 700; \
+        text-transform: uppercase }\n.motto { margin-left: 2em; font-style: italic }\n\
+        .whence { font-size: 75%; font-variant: small-caps; text-align: right }\n\
+        .upright { font-style: normal }\n.scene { margin: 1.5em 0 0 }\n\
+        .loud { text-transform: uppercase }\n.key { font-weight: 600 }";
+    let page = |body: &str| {
+        let linked = "<head><link rel=\"stylesheet\" href=\"looks.css\"/></head><body>";
+        xhtml(body).replacen("<body>", linked, 1)
+    };
+    let contents = page(
+        r##"<p id="top" class="label">What Is Here</p>
+<p class="entry"><a href="first.xhtml#t1">1. The First Shelf</a></p>
+<p class="entry"><a href="first-text.xhtml#lamp">The lamp</a></p>
+<p class="entry"><a href="second.xhtml#gone">2. The Second Shelf</a></p>"##,
     );
-    let first = xhtml(
-        r#"<div><p id="p1"><a id="t1"></a><span>1. The</span> <span>FIRST Shelf</span></p>
-<p>Dust settles on the patient.</p></div>"#,
+    let first = page(
+        r#"<div><p id="p1" class="label"><a id="t1"></a><span>1. The</span> <span>FIRST Shelf</span></p>
+<p class="motto">Dust settles on the <span class="upright">patient</span>.</p>
+<p class="whence">A Housekeeper</p></div>"#,
     );
-    let first_text = xhtml(
-        r##"<p>Nobody had opened the cupboard since the spring.</p>
-<p id="lamp">The lamp burned low, <a href="#lamp">as it would</a>.</p>"##,
+    let first_text = page(
+        r##"<p><span class="loud">Nobody had</span> opened the cupboard since the spring.</p>
+<p>It <span class="key">stuck</span>, and it stayed shut.</p>
+<p class="scene" id="lamp">The lamp burned low, <a href="#lamp">as it would</a>.</p>"##,
     );
-    let second = xhtml(
-        r#"<p>2 The Second Shelf</p><p>It held jars, <a href="contents.xhtml#top">as said</a>.</p>"#,
+    let second = page(
+        r#"<p class="label">2 The Second Shelf</p>
+<p>It held jars, <a href="contents.xhtml#top">as said</a>.</p>
+<p class="entry"><svg xmlns="http://www.w3.org/2000/svg" width="300" height="3000">
+<title>A ladder</title><rect width="300" height="3000" fill="tan"/></svg></p>"#,
     );
     let nav = xhtml(
         r#"<nav epub:type="toc"><ol><li><a href="contents.xhtml">What is here</a></li>
@@ -252,7 +267,8 @@ pub fn styled() -> Vec<u8> {
         }
     }
     let opf = package("<dc:title>A Plain Shelf</dc:title>", &manifest, &spine);
-    let files: Vec<(&str, &[u8])> = docs.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+    let mut files: Vec<(&str, &[u8])> = docs.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+    files.push(("looks.css", sheet.as_bytes()));
     epub(&opf, &files)
 }
 

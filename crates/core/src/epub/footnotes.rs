@@ -540,7 +540,10 @@ mod tests {
     /// `pages`, named `0`, `1`, … in links, as the notes written of the first `chapters` of
     /// them, each aside after its chapter.
     fn written(pages: &[&str], chapters: usize) -> Vec<String> {
-        let mut read: Vec<Page> = pages.iter().map(|html| Page::read(html)).collect();
+        let mut read: Vec<Page> = pages
+            .iter()
+            .map(|html| Page::read(html, &|_, _| String::new()))
+            .collect();
         let asides = number(&mut read, chapters, &|page, href| {
             let (to, id) = href.split_once('#')?;
             Some((to.parse().unwrap_or(page), id.to_string()))
@@ -548,6 +551,7 @@ mod tests {
         let book = crate::markdown::Book {
             resolve: &|_| None,
             drawing: &|_| None,
+            usual: None,
         };
         let mut out: Vec<String> = read[..chapters].iter().map(|p| p.write(&book).0).collect();
         for aside in asides {

@@ -17,6 +17,7 @@ pub(super) fn bench_ebook(app: &Rc<App>, step: &str) {
         until("ebook", "reconciled", 30_000, || app.reconciled.get()).await;
         match step.as_str() {
             "open" => open(&app).await,
+            "look" => look(&app).await,
             "back" => back(&app).await,
             "convert" => convert(&app).await,
             "outside" => outside(&app).await,
@@ -247,6 +248,33 @@ async fn convert(app: &Rc<App>) {
         "bench ebook removed open={}",
         app.doc_for("moved.epub").is_some()
     );
+}
+
+/// A book whose looks are all in its stylesheet, on its page: where each paragraph starts, and a
+/// drawing taller than the window fitted into it, again once the window is less tall.
+async fn look(app: &Rc<App>) {
+    let book = accent_core::epub::fixture::styled();
+    if let Err(e) = std::fs::write(app.root().join("shelf.epub"), book) {
+        return println!("bench ebook wrote=false {e}");
+    }
+    app.open_path("shelf.epub");
+    let Some(rendered) = shown(app, "shelf.epub", 20_000).await else {
+        return println!("bench ebook look none");
+    };
+    let starts = rendered.preview().as_ref().map(|p| p.starts());
+    println!("bench ebook look {:?}", starts.unwrap_or_default());
+    let (width, height) = app.window.default_size();
+    let mut tall = Vec::new();
+    for height in [height, height * 2 / 3] {
+        app.window.set_default_size(width, height);
+        glib::timeout_future(Duration::from_millis(1000)).await;
+        let preview = rendered.preview();
+        let figure = preview.as_ref().and_then(|p| p.figures().0.pop());
+        tall.extend(figure.map(|f| (f.loaded && f.fits, f.size.1, f.size.1 < height)));
+    }
+    let whole = tall.iter().all(|(fits, _, whole)| *fits && *whole);
+    let less = matches!(tall[..], [(_, first, _), (_, then, _)] if then < first);
+    println!("bench ebook tall whole={whole} less={less}");
 }
 
 /// A book outside the vault: written over, it is read again; its tab closed while it converts, the

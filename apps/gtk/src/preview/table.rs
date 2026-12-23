@@ -72,6 +72,8 @@ fn span(tags: &Tags, tag: &gtk::TextTag) -> Option<(&'static str, &'static str)>
         (&tags.strong, "<b>", "</b>"),
         (&tags.strike, "<s>", "</s>"),
         (&tags.underline, "<u>", "</u>"),
+        (&tags.small, "<small>", "</small>"),
+        (&tags.small_caps, "<span variant=\"smallcaps\">", "</span>"),
         (&tags.sub, "<sub>", "</sub>"),
         (&tags.sup, "<sup>", "</sup>"),
         (&tags.fnref, "<sup>", "</sup>"),

@@ -443,7 +443,8 @@ pub fn footnotes(blocks: &[Block<'_>]) -> Vec<Vec<Footnote>> {
         .collect()
 }
 
-/// Whether `block` is a paragraph of pictures and nothing else, which a book's page centres.
+/// Whether `block` is a paragraph of pictures and nothing else but tags, which a book's page
+/// centres.
 pub fn is_plate(block: &Block) -> bool {
     let mut nodes = (block.nodes.iter()).filter(|node| !matches!(node, Node::Line { .. }));
     if !matches!(nodes.next(), Some(Node::Event(Event::Start(Cm::Paragraph)))) {
@@ -469,7 +470,8 @@ pub fn is_plate(block: &Block) -> bool {
             Event::Start(Cm::Link { .. })
             | Event::End(TagEnd::Link | TagEnd::Paragraph)
             | Event::SoftBreak
-            | Event::HardBreak,
+            | Event::HardBreak
+            | Event::InlineHtml(_),
         )
         | Node::WikiLink { .. }
         | Node::Embed { .. }

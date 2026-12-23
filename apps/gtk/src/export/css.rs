@@ -79,12 +79,20 @@ pub(crate) fn paper_css(config: &Config, book: bool) -> String {
 fn book_css(measure: f64) -> String {
     let (above, below) = preview::TITLE_ROOM;
     let indent = preview::INDENT;
+    // A paragraph an ebook centres or sets at the right (`epub::style`).
+    let centred = r#":has(> [style*="align: center"])"#;
+    let aligned = r#":has(> [style*="align: "])"#;
     format!(
         "/* A book's page. Its own paragraphs follow on one another, and the first after anything\n\
             else is not indented. */\n\
          body {{ max-width: calc({measure:.1}em + 96px); }}\n\
          body > p + p {{ margin-top: 0; text-indent: {indent}em; }}\n\
          body > p:has(+ p) {{ margin-bottom: 0; }}\n\
+         body > p{aligned} {{ text-indent: 0; }}\n\
+         body > br + p {{ margin-top: 0; text-indent: 0; }}\n\
+         body > p{aligned} + p:not({aligned}), body > p:not({centred}) + p{centred} {{\n  \
+           margin-top: 0.8em; text-indent: 0;\n}}\n\
+         body > p:has(+ br) {{ margin-bottom: 0; }}\n\
          body > p.plate {{ margin: 0.8em 0; text-align: center; text-indent: 0; }}\n\
          h1, h2, h3 {{ font-weight: inherit; text-align: center; margin: {above}em 0 {below}em; }}\n\
          :is(h1, h2, h3) + :is(h1, h2, h3) {{ margin-top: 0; }}\n\

@@ -302,7 +302,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Its MathML is written as TeX there too (`markdown::from_mathml`), each formula only where the note it is written into renders it and reads it back as that formula.
   An entry's name is only ever looked up and never becomes a path, and a picture is written under its own file name alone, and only where that name is a picture's, so a book writes nothing but pictures into its folder.
   A drawing is written out again element by element (`epub::svg`) without its scripts, its animations and any reference out of the book, and the book's pictures it shows are put inside it, since a picture loads no other file.
-  An entry inflates to 64 MiB at most, a book's chapters to 64 MiB together and everything read from one book to 512 MiB.
+  An entry inflates to 64 MiB at most, a book's chapters to 64 MiB together, its stylesheets to 4 MiB and everything read from one book to 512 MiB.
   ZIP64 is read as well, its 64-bit sizes and offsets held to the file's length as the plain ones are.
   A book whose chapters `encryption.xml` names is refused as DRM, while an obfuscated font is passed over.
   Opening a book writes nothing into the vault, and its conversion goes to `~/.cache/accent/books` (`cacheDir/books` on Android) under the digest of the converter's version, the vault, the path and the book's stat, so a book opened again costs one stat and a remote one downloads nothing.
@@ -978,7 +978,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   It asks the vault again a second after the vault last changed, never superseding the Search pane's query nor superseded by it, and a preview out of sight asks once it is shown. An edit that leaves the query as it was keeps the list.
   Copy writes its fence. Printouts and the HTML export show the query as code under the caption, and Android's rendered note adds a Show Results link that opens Browse's Search on it.
   In the editor the fence is coloured as the query language (`accent-search.lang`).
-- A note's raw HTML is unwrapped (user decision 2026-10-22): its tags are dropped and their text shown, a `<p>` or a `<div>` breaking the paragraph; `<b>`, `<i>`, `<u>`, `<sub>`, `<sup>`, `<kbd>` and `<br>` style or break the text, `<img>` is a picture, `<iframe>` and `<video>` a link to their source, and a comment, `<style>` and `<script>` show nothing.
+- A note's raw HTML is unwrapped (user decision 2026-10-22): its tags are dropped and their text shown, a `<p>` or a `<div>` breaking the paragraph; `<b>`, `<i>`, `<u>`, `<sub>`, `<sup>`, `<small>`, `<kbd>` and `<br>` style or break the text, a `<br>` alone in a block is an empty line, `<img>` is a picture, `<iframe>` and `<video>` a link to their source, and a comment, `<style>` and `<script>` show nothing.
+  A `<span>` sets small capitals (`font-variant: small-caps`) or a whole line in the middle or at the right (`display: block; text-align: right`), as an ebook's note has them, and any other shows its text alone.
   A `<details>` block is always open, its summary a bold line: GtkTextView cannot hide text safely.
   A named character in it (`&middot;`, `&mdash;`) is read as the HTML standard names it, as one in the prose and in a diagram's HTML label is.
 - A table's cells wrap, ruled and padded as the stylesheet's, each column aligned as its delimiter row says and the header bold; a cell holds the prose's inline styles, and a link, a wikilink or a tag in one is followed as on the page.
@@ -1800,8 +1801,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A footnote is one the book names so, or a mark's short label whose text links back to where the mark stands, as Project Gutenberg writes them.
   Any other link stays a link, since a footnote missed reads better than a chapter taken for one.
   A document of notes out of the reading order (`linear="no"`) is no chapter, and the notes marked in a chapter follow it.
-- What a note cannot hold is left out, which is the styling a book's CSS classes give.
-  A book's text is not indexed until it is converted (user decision 2026-12-19).
+- What of a book's styling carries meaning is kept, since many books give it in CSS classes alone (user decision 2026-12-23).
+  That is italic, bold, small capitals, capitals, centred and right-aligned paragraphs, text under nine tenths of the book's usual size, and an empty line where a paragraph stands an em or more further off than most.
+  Fonts, colours and exact sizes stay the reader's.
+  The stylesheets a chapter links and holds are read for selectors that name one element by itself (`epub::style`), so what a book says in longer ones is missed.
+  Capitals are written as capitals, as they are drawn, searched and copied, though a chapter's title keeps its text.
+  Convert to Note keeps the italic, the bold and the capitals, as Markdown has no syntax for the rest, which the note in the cache holds as the HTML every preview draws (Preview).
+- A book's text is not indexed until it is converted (user decision 2026-12-19).
 - War and Peace converts in 0.6–0.8 s to a 3.2 MB note of 387 headings, whose Outline takes 17–24 ms (AMCOMP's 20-core Xeon E5-2683 v4 under a load of 40–50, 2026-12-19).
   A book is one page, as a note is (user decision 2026-12-19), and War and Peace's page goes in over 6–7 s of the main thread, in batches the window draws between.
   Its reading place, opened again or built again once the preview was let go, is jumped to from the batch that writes it with a page under it (user decision 2026-12-19), after 0.8 s of the main thread for a place a tenth into the book, 2.1 s a third in and 4.4–4.8 s five sixths in, where it waited for the whole page before, 5.1–5.6 s wherever it was (`ACCENT_BENCH_EBOOK=time:<book>@<percent>`, a load of 1–2).

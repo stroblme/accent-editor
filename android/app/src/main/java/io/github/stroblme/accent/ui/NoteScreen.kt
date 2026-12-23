@@ -583,6 +583,12 @@ private fun bookCss(top: Int): String = """
   body { box-sizing: border-box; max-width: calc(34em + 32px); margin: 0 auto 96px; padding: ${top}px 16px 0; }
   body > p + p { margin-top: 0; text-indent: 1.3em; }
   body > p:has(+ p) { margin-bottom: 0; }
+  /* A paragraph an ebook centres or sets at the right, and the empty line that sets a scene off. */
+  body > p:has(> [style*="align: "]) { text-indent: 0; }
+  body > br + p { margin-top: 0; text-indent: 0; }
+  body > p:has(> [style*="align: "]) + p:not(:has(> [style*="align: "])),
+  body > p:not(:has(> [style*="align: center"])) + p:has(> [style*="align: center"]) { margin-top: 0.8em; text-indent: 0; }
+  body > p:has(+ span + br) { margin-bottom: 0; }
   body > p.plate { margin: 0.8em 0; text-align: center; text-indent: 0; }
   h1, h2, h3 { font-weight: inherit; text-align: center; margin: 2.4em 0 1.2em; }
   :is(h1, h2, h3) + :is(h1, h2, h3) { margin-top: 0; }

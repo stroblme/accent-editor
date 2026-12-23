@@ -335,8 +335,11 @@ mod tests {
         let book = Book {
             resolve: &|_| None,
             drawing: &|_| None,
+            usual: None,
         };
-        Page::read(&format!("<p>{math}</p>")).write(&book).0
+        Page::read(&format!("<p>{math}</p>"), &|_, _| String::new())
+            .write(&book)
+            .0
     }
 
     #[test]

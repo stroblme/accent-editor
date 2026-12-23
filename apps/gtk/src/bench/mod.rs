@@ -288,8 +288,9 @@ use user_commands::bench_commands;
 ///   costs (`native::bench_preview`).
 /// - `ACCENT_BENCH_EBOOK=open`: an ebook written into a scratch vault and read in its tab, its
 ///   Outline, pictures and links, a link to a heading followed through XTEST, the vault left as it
-///   was, a second opening found in the cache, and a place deep in it kept; `back`: that place put
-///   back by the next launch; `convert`: Convert to Note twice, `book.md` then `book 1.md`;
+///   was, a second opening found in the cache, and a place deep in it kept; `look`: a book styled by
+///   its stylesheet alone, where each paragraph starts and a tall drawing's size; `back`: the
+///   place put back by the next launch; `convert`: Convert to Note twice, `book.md` then `book 1.md`;
 ///   `outside`: a book outside the vault written over, and one closed while it converts;
 ///   `time:<chapters>`: a generated book's first render, its page rebuilt at its place after the
 ///   preview was let go, and a jump, as `bench ebook-time` (`ebook::bench_ebook`).

@@ -67,8 +67,11 @@ pub(super) struct Tags {
     pub dd: gtk::TextTag,
     pub rule: gtk::TextTag,
     pub display: gtk::TextTag,
-    /// Org's `#+begin_center` block.
+    /// Org's `#+begin_center` block and a centred line, and a line at the right.
     pub center: gtk::TextTag,
+    pub right: gtk::TextTag,
+    pub small: gtk::TextTag,
+    pub small_caps: gtk::TextTag,
     /// A display formula's line right under another's, the margin between them collapsed.
     pub collapsed: gtk::TextTag,
     pub math: gtk::TextTag,
@@ -166,6 +169,9 @@ impl Tags {
             center: set("center", &|t| {
                 t.set_justification(gtk::Justification::Center)
             }),
+            right: set("right", &|t| t.set_justification(gtk::Justification::Right)),
+            small: set("small", &|t| t.set_scale(0.85)),
+            small_caps: set("small-caps", &|t| t.set_variant(pango::Variant::SmallCaps)),
             collapsed: set("collapsed", &|t| t.set_pixels_above_lines(0)),
             math: set("math", &|t| t.set_family(Some("monospace"))),
             html: set("html", &|t| t.set_family(Some("monospace"))),
@@ -583,7 +589,9 @@ mod glyph {
 // --------------------------------------------------------------------------------- raw HTML
 
 /// What a run of raw HTML in a note shows (user decision 2026-10-22: unwrap). A comment, a
-/// `<style>` or `<script>` show nothing; `<br>` breaks the line; a few tags style their text;
+/// `<style>` or `<script>` show nothing; `<br>` breaks the line, and is an empty one alone in a
+/// block; a few tags style their text, and a `<span>` sets it in small capitals or, `display:
+/// block`, its line in the middle or at the right, as an ebook's note has them (`epub::style`);
 /// `<img>` is a picture, `<iframe>` and `<video>` a link to their source; every other tag is
 /// dropped and its content shown, a block-level one breaking the paragraph.
 #[derive(Debug, Clone, PartialEq)]
@@ -593,6 +601,7 @@ pub(crate) enum Piece {
     Paragraph,
     Open(Style),
     Close(Style),
+    CloseSpan,
     Image { src: String, alt: String },
     Link { href: String, label: String },
 }
@@ -605,6 +614,10 @@ pub(crate) enum Style {
     Strong,
     Emphasis,
     Underline,
+    Small,
+    SmallCaps,
+    Center,
+    Right,
     /// A `<details>` block's `<summary>`: a bold line, the block always open (GtkTextView cannot
     /// hide text safely, ISSUES.md).
     Summary,
@@ -687,6 +700,17 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
                 false => Piece::Open(Style::Summary),
                 true => Piece::Close(Style::Summary),
             }),
+            ("span", true) => out.push(Piece::CloseSpan),
+            ("span", false) => {
+                let css = tag.attr("style").unwrap_or_default().replace(' ', "");
+                let looks = [
+                    ("font-variant:small-caps", Style::SmallCaps),
+                    ("display:block;text-align:center", Style::Center),
+                    ("display:block;text-align:right", Style::Right),
+                ];
+                let look = looks.iter().find(|(look, _)| css.contains(look));
+                out.extend(look.map(|(_, style)| Piece::Open(*style)));
+            }
             (name, closing) => {
                 let style = match name {
                     "sub" => Some(Style::Sub),
@@ -695,6 +719,7 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
                     "b" | "strong" => Some(Style::Strong),
                     "i" | "em" => Some(Style::Emphasis),
                     "u" | "ins" => Some(Style::Underline),
+                    "small" => Some(Style::Small),
                     _ => None,
                 };
                 match style {
@@ -926,14 +951,19 @@ pub(super) fn write(
 
 /// Set the line `at` starts by the line before it, again where a patch changed that one. A
 /// display formula under another loses its margin above, as a browser collapses the two into one,
-/// and a paragraph under another and a title under another are told to a book's page.
+/// and a paragraph under another and a title under another are told to a book's page: a line at
+/// the right goes with what is above it, one in the middle only with others there, and none is
+/// set apart from an empty line any further.
 pub(super) fn adjoin(page: &Page, at: &gtk::TextIter) {
     let tags = &page.tags;
     let mut before = *at;
     let second = before.backward_line();
     let both = |is: &dyn Fn(&gtk::TextIter) -> bool| second && is(at) && is(&before);
     let display = both(&|at| at.has_tag(&tags.display));
-    let run = both(&|at| at.has_tag(&tags.run) && !at.has_tag(&tags.display));
+    let side = |at: &gtk::TextIter| [&tags.center, &tags.right].map(|side| at.has_tag(side));
+    let (blank, own) = (before.ends_line(), side(at));
+    let run = both(&|at| at.has_tag(&tags.run) && !at.has_tag(&tags.display))
+        && (blank || at.ends_line() || own[1] || own == side(&before));
     let titles = both(&|at| tags.headings[..TITLES].iter().any(|h| at.has_tag(h)));
     let mut end = *at;
     end.forward_line();
@@ -943,7 +973,8 @@ pub(super) fn adjoin(page: &Page, at: &gtk::TextIter) {
         false => page.buffer.apply_tag(tag, from, to),
     };
     set(&tags.collapsed, display, at, &end);
-    set(&tags.under, run || titles, at, &end);
+    let first = blank || own.contains(&true);
+    set(&tags.under, titles || run && !first, at, &end);
     if second {
         set(&tags.over, run, &before, at);
     }
@@ -1251,6 +1282,12 @@ impl Writer<'_> {
                         self.newline();
                     }
                 }
+                Piece::CloseSpan => {
+                    let spans = [&tags.small_caps, &tags.center, &tags.right];
+                    if let Some(i) = self.tags.iter().rposition(|t| spans.contains(&t)) {
+                        self.tags.remove(i);
+                    }
+                }
                 Piece::Image { src, alt } => figure::html_image(self, &src, &alt),
                 Piece::Link { href, label } => {
                     self.open_link(Href::Url(href));
@@ -1498,7 +1535,11 @@ impl Writer<'_> {
                 }
             }
             Event::End(TagEnd::HtmlBlock) => {
-                if let Some(html) = self.html.take() {
+                let html = self.html.take().unwrap_or_default();
+                if html.trim() == "<br>" {
+                    self.text("\n");
+                    self.tag_line(&tags.run);
+                } else {
                     self.html(&html);
                 }
                 self.newline();
@@ -1588,6 +1629,10 @@ fn style_tag(tags: &Tags, style: Style) -> &gtk::TextTag {
         Style::Strong => &tags.strong,
         Style::Emphasis => &tags.em,
         Style::Underline => &tags.underline,
+        Style::Small => &tags.small,
+        Style::SmallCaps => &tags.small_caps,
+        Style::Center => &tags.center,
+        Style::Right => &tags.right,
         Style::Summary => &tags.summary,
     }
 }
@@ -1609,6 +1654,7 @@ mod tests {
                 Piece::Paragraph,
                 text(" Hello "),
                 text("there"),
+                Piece::CloseSpan,
                 text(" "),
                 Piece::Paragraph
             ]
@@ -1636,6 +1682,16 @@ mod tests {
                 text("2"),
                 Piece::Close(Style::Sub),
                 text("O")
+            ]
+        );
+        assert_eq!(
+            classify("<span style=\"display: block; text-align: right\"><small>x</small></span>"),
+            vec![
+                Piece::Open(Style::Right),
+                Piece::Open(Style::Small),
+                text("x"),
+                Piece::Close(Style::Small),
+                Piece::CloseSpan
             ]
         );
         assert_eq!(

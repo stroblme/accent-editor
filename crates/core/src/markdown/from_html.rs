@@ -24,7 +24,7 @@ pub fn from_html(html: &str) -> Option<String> {
 /// What `html` reads as in the syntax `S`, or `None` where it carries no formatting worth keeping
 /// (see [`formatted`]).
 pub(crate) fn convert<S: Syntax>(html: &str) -> Option<String> {
-    let root = parse(copied(html), false);
+    let root = parse(copied(html), None);
     if !carries_formatting(&root) {
         return None;
     }
@@ -54,11 +54,26 @@ pub(crate) struct Book<'a> {
     pub resolve: &'a dyn Fn(&str) -> Option<String>,
     /// The picture a drawing (`<svg>`) is kept as and what describes it.
     pub drawing: &'a dyn Fn(&str) -> Option<(String, String)>,
+    /// What text in this book usually looks like, for a page that carries what of its styling
+    /// Markdown has no syntax for as HTML; `None` keeps the italic, the bold and the capitals.
+    pub usual: Option<Usual>,
 }
 
+/// The size most of a book's text has and the room most of its paragraphs keep, in ems of a
+/// page's text.
+#[derive(Clone, Copy)]
+pub(crate) struct Usual {
+    pub size: f32,
+    pub room: f32,
+}
+
+/// What an ebook's stylesheets and an element's own `style` declare of it, by its name and its
+/// attributes.
+pub(crate) type Styles<'a> = &'a dyn Fn(&str, &[(String, String)]) -> String;
+
 impl Page {
-    pub(crate) fn read(html: &str) -> Page {
-        Page(parse(copied(html), true))
+    pub(crate) fn read(html: &str, styles: Styles) -> Page {
+        Page(parse(copied(html), Some(styles)))
     }
 
     /// The page as Markdown, and where its ids lead. Unlike a paste it is written whatever
@@ -67,6 +82,8 @@ impl Page {
         let mut writer = Writer::<Markdown> {
             book: Some(book),
             math: holds_math(&self.0),
+            // A page's first paragraph is off from the page before, where no title leads it.
+            room: Some(f32::INFINITY),
             ..Writer::default()
         };
         let out = join(&writer.blocks(&self.0.children, &self.0), false);
@@ -121,9 +138,10 @@ pub(crate) fn heading(level: usize, text: &str) -> String {
 /// What a note's syntax writes for each thing [`convert`] reads off the HTML: Markdown's here,
 /// org's in `crate::org::from_html`.
 pub(crate) trait Syntax: Default {
-    /// Each mark's opening and closing, in the order they nest, the outermost first: underline,
-    /// superscript, subscript, strikethrough, bold, italic.
-    const MARKS: [(&'static str, &'static str); 6];
+    /// Each mark's opening and closing, in the order they nest, the outermost first: an ebook's
+    /// small capitals and smaller text, underline, superscript, subscript, strikethrough, bold,
+    /// italic.
+    const MARKS: [(&'static str, &'static str); 8];
     /// A hard line break in a paragraph.
     const BREAK: &'static str;
     /// A line break in a table's cell, which is one line.
@@ -161,7 +179,9 @@ pub(crate) trait Syntax: Default {
 struct Markdown;
 
 impl Syntax for Markdown {
-    const MARKS: [(&'static str, &'static str); 6] = [
+    const MARKS: [(&'static str, &'static str); 8] = [
+        ("<span style=\"font-variant: small-caps\">", "</span>"),
+        ("<small>", "</small>"),
         ("<u>", "</u>"),
         ("<sup>", "</sup>"),
         ("<sub>", "</sub>"),
@@ -246,7 +266,7 @@ impl Syntax for Markdown {
 /// whitespace (`<pre>`, `white-space: pre`): its plain text is the better paste.
 pub fn formatted(html: &str) -> Option<&str> {
     let body = copied(html);
-    carries_formatting(&parse(body, false)).then_some(body)
+    carries_formatting(&parse(body, None)).then_some(body)
 }
 
 /// A link's destination as written: literally where it reads back whole, otherwise between `<`
@@ -278,14 +298,27 @@ pub(crate) struct Look {
     sub: bool,
     pub(crate) sup: bool,
     pre: bool,
+    /// An ebook's alone ([`Look::styled`]): capitals, small ones, how large it is and the room
+    /// above and below it, in ems of the page's text, and which side its paragraph is aligned to,
+    /// where that is not the left.
+    caps: bool,
+    small_caps: bool,
+    pub(crate) size: f32,
+    pub(crate) room: (f32, f32),
+    align: Option<&'static str>,
 }
 
 impl Look {
     /// Which of [`Syntax::MARKS`] this look has where `base` does not: a heading is bold already,
-    /// and a link underlined.
-    fn marks(self, base: Look) -> [bool; 6] {
+    /// and a link underlined. Small text is under nine tenths of the `usual` size.
+    fn marks(self, base: Look, usual: Option<Usual>) -> [bool; 8] {
         let mark = |on: bool, had: bool| on && !had;
+        let small = |look: Look| {
+            usual.is_some_and(|usual| look.size < 0.9 * usual.size && !look.sub && !look.sup)
+        };
         [
+            mark(usual.is_some() && self.small_caps, base.small_caps),
+            mark(small(self), small(base)),
             mark(self.underline, base.underline),
             mark(self.sup, base.sup),
             mark(self.sub, base.sub),
@@ -336,6 +369,69 @@ impl Look {
         }
         look
     }
+
+    /// This look of an ebook's element `name` as `style` sets it, all that is declared of it. A
+    /// paste keeps to its tags and its own marks.
+    fn styled(mut self, name: &str, style: &str, parent: Look) -> Look {
+        let mut marks = Marks {
+            bold: self.bold,
+            italic: self.italic,
+            ..Marks::default()
+        };
+        marks.style(style);
+        (self.bold, self.italic) = (marks.bold, marks.italic);
+        if name == "small" {
+            self.size = 0.8 * parent.size;
+        }
+        let declared: Vec<(&str, String)> = (style.split(';'))
+            .filter_map(|d| d.split_once(':'))
+            .map(|(name, value)| (name.trim(), value.trim().to_ascii_lowercase()))
+            .collect();
+        for (name, value) in &declared {
+            match (*name, value.as_str()) {
+                ("font-variant" | "font-variant-caps", v) => {
+                    self.small_caps = v.contains("small-caps");
+                }
+                ("text-transform", v) => self.caps = v == "uppercase",
+                ("text-align", "center") => self.align = Some("center"),
+                ("text-align", "right" | "end") => self.align = Some("right"),
+                ("text-align", _) => self.align = None,
+                ("font-size", "small" | "smaller") => self.size = 0.8 * parent.size,
+                ("font-size", v) => self.size = length(v, parent.size).unwrap_or(self.size),
+                _ => {}
+            }
+        }
+        // In ems of the element's own size, so after it.
+        let usual = if name == "p" { self.size } else { 0.0 };
+        self.room = (usual, usual);
+        for (name, value) in &declared {
+            let side = |i| length(value.split_whitespace().nth(i)?, self.size);
+            let (above, below) = match *name {
+                "margin" => (side(0), side(2).or(side(0))),
+                "margin-top" => (side(0), None),
+                "margin-bottom" => (None, side(0)),
+                _ => continue,
+            };
+            self.room = (above.unwrap_or(self.room.0), below.unwrap_or(self.room.1));
+        }
+        self
+    }
+}
+
+/// A CSS length in ems of the page's text, one in ems of its own being `em` large each. A share
+/// is one of them, as a font's size has it.
+fn length(value: &str, em: f32) -> Option<f32> {
+    let unit = value.trim_start_matches(|c: char| c.is_ascii_digit() || "+-.".contains(c));
+    let n: f32 = value[..value.len() - unit.len()].parse().ok()?;
+    Some(match unit {
+        "em" => n * em,
+        "%" => n / 100.0 * em,
+        "rem" => n,
+        "px" => n / 16.0,
+        "pt" => n / 12.0,
+        "" if n == 0.0 => 0.0,
+        _ => return None,
+    })
 }
 
 /// An element read off the HTML, with the look of the text inside it.
@@ -452,7 +548,7 @@ fn copied(html: &str) -> &str {
 }
 
 /// Where `needle`, ASCII, is in `s`, letters matching in either case.
-fn find_ignoring_case(s: &str, needle: &str) -> Option<usize> {
+pub(crate) fn find_ignoring_case(s: &str, needle: &str) -> Option<usize> {
     (s.as_bytes().windows(needle.len())).position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
@@ -493,10 +589,12 @@ fn drawing_end(rest: &str) -> Option<usize> {
 /// The HTML as a tree under a nameless root. Comments, declarations and the skipped elements go;
 /// an end tag closes the nearest element of its name and all inside it, and one matching none is
 /// ignored, as a browser does; a list item, a cell or a row closes the one still open before it.
-/// An `ebook`'s names may have prefixes, its formulas are read, and its drawings are kept as they
-/// are written.
-fn parse(html: &str, ebook: bool) -> Element {
+/// An ebook's page, read with its `styles`, may have prefixed names, its formulas are read, and
+/// its drawings are kept as they are written.
+fn parse(html: &str, styles: Option<Styles>) -> Element {
+    let ebook = styles.is_some();
     let mut stack = vec![Element::default()];
+    stack[0].look.size = 1.0;
     let mut rest = html;
     let mut drawings = ebook;
     while let Some((c, len)) = html_char(rest) {
@@ -553,8 +651,12 @@ fn parse(html: &str, ebook: bool) -> Element {
                 }
                 let attrs = attributes(tag.attrs);
                 let parent = stack.last().map_or(Look::default(), |e| e.look);
+                let mut look = Look::of(&tag, &attrs, parent);
+                if let Some(styles) = styles {
+                    look = look.styled(name, &styles(name, &attrs), parent);
+                }
                 let element = Element {
-                    look: Look::of(&tag, &attrs, parent),
+                    look,
                     name: tag.name.clone(),
                     attrs,
                     holds_block: false,
@@ -612,7 +714,7 @@ fn carries_formatting(root: &Element) -> bool {
                 Node::Text(text) if !text.trim().is_empty() => {
                     let look = element.look;
                     found.free |= !look.pre;
-                    found.formatted |= look.marks(Look::default()).contains(&true);
+                    found.formatted |= look.marks(Look::default(), None).contains(&true);
                 }
                 Node::Text(_) => {}
                 Node::Element(child) => {
@@ -740,6 +842,8 @@ struct Writer<'a, S> {
     pending: Vec<String>,
     /// The footnotes met since the outermost block began, which are written after it.
     notes: Vec<Block>,
+    /// The room since the last paragraph, or `None` where something else came last.
+    room: Option<f32>,
     /// The page holds a formula, so every dollar of its text is escaped.
     math: bool,
     syntax: PhantomData<S>,
@@ -822,9 +926,12 @@ impl<S: Syntax> Writer<'_, S> {
             match node {
                 Node::Text(text) => push_text(&mut line, text, parent.look),
                 Node::Element(e) if is_block(&e.name) || e.holds_block => {
-                    self.paragraphs(&mut line, &mut out);
+                    self.paragraphs(&mut line, parent.look.align, &mut out);
                     self.anchor(e);
+                    let (above, below) = e.look.room;
+                    self.room = self.room.map(|room| room.max(above));
                     self.block(e, parent, &mut out);
+                    self.room = self.room.map(|room| room.max(below));
                 }
                 Node::Element(e) => self.inline(e, &mut line),
                 Node::Formula(tex, display) => {
@@ -834,7 +941,7 @@ impl<S: Syntax> Writer<'_, S> {
                 Node::Mark(n) => line.push(Self::mark(*n, parent.look)),
                 Node::Note(n, e) => {
                     if is_block(&e.name) {
-                        self.paragraphs(&mut line, &mut out);
+                        self.paragraphs(&mut line, parent.look.align, &mut out);
                     }
                     self.note(*n, e);
                 }
@@ -843,7 +950,7 @@ impl<S: Syntax> Writer<'_, S> {
                 out.append(&mut self.notes);
             }
         }
-        self.paragraphs(&mut line, &mut out);
+        self.paragraphs(&mut line, parent.look.align, &mut out);
         if !self.nested && !self.cell {
             out.append(&mut self.notes);
         }
@@ -852,9 +959,9 @@ impl<S: Syntax> Writer<'_, S> {
 
     /// [`Writer::blocks`] in a list item or a quote.
     fn nested_blocks(&mut self, nodes: &[Node], parent: &Element) -> Vec<Block> {
-        let outer = std::mem::replace(&mut self.nested, true);
+        let outer = (std::mem::replace(&mut self.nested, true), self.room);
         let blocks = self.blocks(nodes, parent);
-        self.nested = outer;
+        (self.nested, self.room) = outer;
         blocks
     }
 
@@ -868,7 +975,14 @@ impl<S: Syntax> Writer<'_, S> {
             {
                 let mut line = Vec::new();
                 self.contents(e, &mut line);
-                let text = self.render(&line, e.look, " ");
+                // A title says of a chapter what its size and its capitals would.
+                let base = Look {
+                    caps: true,
+                    small_caps: true,
+                    size: 0.0,
+                    ..e.look
+                };
+                let text = self.render(&line, base, " ");
                 if !text.is_empty() {
                     let level = usize::from(e.name.as_bytes()[1] - b'0');
                     out.push(paragraph(S::heading(level, &text)));
@@ -904,8 +1018,16 @@ impl<S: Syntax> Writer<'_, S> {
                 self.place();
                 out.push(paragraph(S::RULE.into()))
             }
-            _ => out.extend(self.blocks(&e.children, e)),
+            _ => {
+                let inner = self.blocks(&e.children, e);
+                // An empty paragraph is an empty line.
+                if inner.is_empty() && !e.holds_block {
+                    self.room = self.room.map(|room| room + e.look.size);
+                }
+                return out.extend(inner);
+            }
         }
+        self.room = None;
     }
 
     /// The items of `list`, each item's lines after its first under its text, as deep as its
@@ -1085,6 +1207,7 @@ impl<S: Syntax> Writer<'_, S> {
                 // Underlined is how a link looks, not a mark of its text.
                 let base = Look {
                     underline: true,
+                    caps: false,
                     ..e.look
                 };
                 let text = self.render(&inner, base, " ");
@@ -1118,8 +1241,10 @@ impl<S: Syntax> Writer<'_, S> {
     }
 
     /// `line` as paragraphs: each run between two line breaks or more is one, a single break in
-    /// it a hard line break, a cell's in a cell.
-    fn paragraphs(&mut self, line: &mut Vec<Piece>, out: &mut Vec<Block>) {
+    /// it a hard line break, a cell's in a cell. One of an ebook page's own keeps the side it is
+    /// `align`ed to, and an empty line above it where it is an em or more further from the last
+    /// than usual.
+    fn paragraphs(&mut self, line: &mut Vec<Piece>, align: Option<&str>, out: &mut Vec<Block>) {
         let pieces = std::mem::take(line);
         let breaks = if self.cell { S::CELL_BREAK } else { S::BREAK };
         let mut rest = pieces.as_slice();
@@ -1127,8 +1252,27 @@ impl<S: Syntax> Writer<'_, S> {
             let end = (0..rest.len())
                 .find(|&i| matches!(rest[i..], [Piece::Break, Piece::Break, ..]))
                 .unwrap_or(rest.len());
-            let md = self.render(&rest[..end], Look::default(), breaks);
+            // Of any size but a small one.
+            let base = Look {
+                size: f32::INFINITY,
+                ..Look::default()
+            };
+            let mut md = self.render(&rest[..end], base, breaks);
             if !md.is_empty() {
+                let page = !self.nested && !self.cell;
+                if let Some(usual) = self.usual().filter(|_| page) {
+                    let picture = md.trim_start_matches('[').starts_with("![") && md.ends_with(')');
+                    if !picture && self.room.is_some_and(|room| room > usual.room + 0.95) {
+                        let md = "<br>".into();
+                        out.push(Block { md, list: false });
+                    }
+                    self.room = (!picture).then_some(0.0);
+                    if let Some(side) = align {
+                        md = format!(
+                            "<span style=\"display: block; text-align: {side}\">{md}</span>"
+                        );
+                    }
+                }
                 self.place();
                 out.push(Block { md, list: false });
             }
@@ -1140,15 +1284,19 @@ impl<S: Syntax> Writer<'_, S> {
         }
     }
 
+    fn usual(&self) -> Option<Usual> {
+        self.book.and_then(|book| book.usual)
+    }
+
     /// Pieces as Markdown, their marks where they differ from `base`'s, a break written as
     /// `breaks`; trimmed, with no break at either end.
     fn render(&self, pieces: &[Piece], base: Look, breaks: &str) -> String {
         let mut out = String::new();
-        let mut open = [false; 6];
+        let mut open = [false; 8];
         for piece in pieces {
             match piece {
                 Piece::Break => {
-                    mark::<S>(&mut out, &mut open, [false; 6]);
+                    mark::<S>(&mut out, &mut open, [false; 8]);
                     let kept = out.trim_end_matches(' ').len();
                     out.truncate(kept);
                     if !out.is_empty() && !out.ends_with(breaks) {
@@ -1171,9 +1319,18 @@ impl<S: Syntax> Writer<'_, S> {
                         }
                         None => text,
                     };
-                    mark::<S>(&mut out, &mut open, look.marks(base));
+                    let mut want = look.marks(base, self.usual());
+                    // Around punctuation alone against a letter no star would open or close, so
+                    // a book's goes along with the text before it.
+                    if self.book.is_some() && !text.contains(char::is_alphanumeric) {
+                        want[6..].copy_from_slice(&open[6..]);
+                    }
+                    mark::<S>(&mut out, &mut open, want);
                     let written = out.len();
                     match piece {
+                        Piece::Text(..) if look.caps && !base.caps => {
+                            S::escape(&mut out, &text.to_uppercase());
+                        }
                         Piece::Text(..) => S::escape(&mut out, text),
                         // Two formulas side by side are two.
                         _ if text.starts_with('$') && out.ends_with('$') => {
@@ -1197,7 +1354,7 @@ impl<S: Syntax> Writer<'_, S> {
                 }
             }
         }
-        mark::<S>(&mut out, &mut open, [false; 6]);
+        mark::<S>(&mut out, &mut open, [false; 8]);
         out.trim_end_matches(breaks).trim().to_string()
     }
 }
@@ -1232,12 +1389,12 @@ fn items(items: Vec<Vec<Block>>, start: Option<u64>) -> String {
 // ponytail: a mark between punctuation and a letter (`**Note:**text`) neither opens nor closes
 // in CommonMark and shows its stars, nor one against a letter in org (`*a*s`); CommonMark's
 // flanking rules decide where `<b>` would do.
-fn mark<S: Syntax>(out: &mut String, open: &mut [bool; 6], want: [bool; 6]) {
+fn mark<S: Syntax>(out: &mut String, open: &mut [bool; 8], want: [bool; 8]) {
     // Everything inside a mark that closes closes with it, and opens again after it.
-    if let Some(first) = (0..6).find(|&i| open[i] && !want[i]) {
+    if let Some(first) = (0..8).find(|&i| open[i] && !want[i]) {
         let kept = out.trim_end_matches(' ').len();
         let spaces = out.split_off(kept);
-        for i in (first..6).rev() {
+        for i in (first..8).rev() {
             if open[i] {
                 out.push_str(S::MARKS[i].1);
                 open[i] = false;
@@ -1245,7 +1402,7 @@ fn mark<S: Syntax>(out: &mut String, open: &mut [bool; 6], want: [bool; 6]) {
         }
         out.push_str(&spaces);
     }
-    for i in 0..6 {
+    for i in 0..8 {
         if want[i] && !open[i] {
             out.push_str(S::MARKS[i].0);
             open[i] = true;
@@ -1451,7 +1608,7 @@ pub(crate) fn shown(html: &str) -> String {
         }
     }
     let mut out = String::new();
-    walk(&parse(html, false), &mut out);
+    walk(&parse(html, None), &mut out);
     out
 }
 
@@ -1488,8 +1645,12 @@ mod tests {
         let book = Book {
             resolve: &|_| None,
             drawing: &|svg| Some((svg.len().to_string(), String::new())),
+            usual: None,
         };
-        assert_eq!(Page::read(html).write(&book).0, "a![](55)b![](6)cd");
+        assert_eq!(
+            Page::read(html, &|_, _| String::new()).write(&book).0,
+            "a![](55)b![](6)cd"
+        );
         assert_eq!(
             from_html("<b>a</b><svg><text>t</text></svg>b").unwrap(),
             "**a**b"

@@ -8,6 +8,7 @@
 mod cache;
 mod footnotes;
 mod note;
+mod style;
 mod svg;
 mod zip;
 

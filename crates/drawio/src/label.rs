@@ -264,7 +264,7 @@ impl Tag<'_> {
         }
         // An inline style wins over the tag, as in a browser.
         if let Some(style) = attr(&attrs, "style") {
-            css(marks, style);
+            marks.style(style);
         }
     }
 }
@@ -280,38 +280,38 @@ fn is_block(name: &str) -> bool {
     )
 }
 
-/// The declarations of an inline `style` that change how text looks; the rest (background,
-/// font family, alignment) are ignored.
-fn css(marks: &mut Marks, style: &str) {
-    for declaration in style.split(';') {
-        let Some((property, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let value = value.trim().to_ascii_lowercase();
-        match property.trim().to_ascii_lowercase().as_str() {
-            "font-size" => marks.size = css_px(&value).or(marks.size),
-            "color" => marks.color = Color::parse(&value).or(marks.color),
-            "font-weight" => {
-                marks.bold = match value.as_str() {
-                    "bold" | "bolder" => true,
-                    "normal" | "lighter" => false,
-                    n => n
-                        .parse::<f64>()
-                        .map_or(marks.bold, |weight| weight >= 600.0),
+impl Marks {
+    /// The declarations of an inline `style` that change how text looks; the rest (background,
+    /// font family, alignment) are ignored.
+    pub fn style(&mut self, style: &str) {
+        for declaration in style.split(';') {
+            let Some((property, value)) = declaration.split_once(':') else {
+                continue;
+            };
+            let value = value.trim().to_ascii_lowercase();
+            match property.trim().to_ascii_lowercase().as_str() {
+                "font-size" => self.size = css_px(&value).or(self.size),
+                "color" => self.color = Color::parse(&value).or(self.color),
+                "font-weight" => {
+                    self.bold = match value.as_str() {
+                        "bold" | "bolder" => true,
+                        "normal" | "lighter" => false,
+                        n => n.parse::<f64>().map_or(self.bold, |weight| weight >= 600.0),
+                    }
                 }
-            }
-            "font-style" => {
-                marks.italic = match value.as_str() {
-                    "italic" | "oblique" => true,
-                    "normal" => false,
-                    _ => marks.italic,
+                "font-style" => {
+                    self.italic = match value.as_str() {
+                        "italic" | "oblique" => true,
+                        "normal" => false,
+                        _ => self.italic,
+                    }
                 }
+                // An underline is drawn across the children; they cannot take it back.
+                "text-decoration" | "text-decoration-line" => {
+                    self.underline |= value.contains("underline");
+                }
+                _ => {}
             }
-            // An underline is drawn across the children; they cannot take it back.
-            "text-decoration" | "text-decoration-line" => {
-                marks.underline |= value.contains("underline");
-            }
-            _ => {}
         }
     }
 }

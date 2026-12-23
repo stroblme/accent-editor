@@ -1531,6 +1531,31 @@ impl Preview {
             .collect()
     }
 
+    /// Where each block's first line starts, and how: at the `edge`, `in` as a book's paragraph
+    /// under another, in the `middle` or at the `right`, or `empty`.
+    pub fn starts(&self) -> Vec<String> {
+        let (page, view) = (&self.page, &self.page.view);
+        let indent = (text::INDENT * page.px.get()).round() as i32;
+        let place = |s: &Shown| {
+            let start = page.buffer.iter_at_mark(&s.mark);
+            let mut end = start;
+            if start.ends_line() {
+                return "empty".to_string();
+            }
+            end.forward_to_line_end();
+            let from = view.iter_location(&start).x() - view.left_margin();
+            let to = view.iter_location(&end).x() - view.left_margin();
+            let place = match from {
+                0 => "edge",
+                _ if from == indent => "in",
+                _ if (page.text_width() - to).abs() <= 2 => "right",
+                _ => "middle",
+            };
+            format!("{place} {}", page.buffer.text(&start, &end, false))
+        };
+        page.shown.borrow().iter().map(place).collect()
+    }
+
     /// The middle of the first `text` on the page, in the window's coordinates.
     pub fn point_of(&self, text: &str) -> Option<(f64, f64)> {
         let buffer = &self.page.buffer;

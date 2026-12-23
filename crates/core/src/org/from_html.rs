@@ -20,7 +20,10 @@ pub fn from_html(html: &str) -> Option<String> {
 struct Org;
 
 impl Syntax for Org {
-    const MARKS: [(&'static str, &'static str); 6] = [
+    const MARKS: [(&'static str, &'static str); 8] = [
+        // No ebook is written in org.
+        ("", ""),
+        ("", ""),
         ("_", "_"),
         ("^{", "}"),
         ("_{", "}"),
