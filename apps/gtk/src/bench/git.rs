@@ -1489,8 +1489,8 @@ pub(super) fn bench_git_markers(app: &Rc<App>, rel: &str) {
         rows("split_back");
 
         tab.compare(
-            "Mine",
-            ("Disk", &original),
+            |_| ["Mine".into(), "Disk".into()],
+            &original,
             diff::Side::New,
             false,
             None,

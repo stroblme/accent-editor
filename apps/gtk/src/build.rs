@@ -943,15 +943,12 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
             };
             let (title, text) = (title.to_string(), text.to_string());
             let show = move |app: &Rc<App>, tab: &Rc<Tab>| {
-                let name = doc::file_name(&tab.rel()).to_string();
-                let compare = tab.compare(
-                    &format!("{name} (Working Tree)"),
-                    (&title, &text),
-                    diff::Side::New,
-                    false,
-                    None,
-                    "Working Tree",
-                );
+                let titles = move |rel: &str| {
+                    let name = doc::file_name(rel);
+                    [format!("{name} (Working Tree)"), title.clone()]
+                };
+                let compare =
+                    tab.compare(titles, &text, diff::Side::New, false, None, "Working Tree");
                 if !register(Rc::downgrade(&compare)) {
                     tab.leave_compare();
                 }

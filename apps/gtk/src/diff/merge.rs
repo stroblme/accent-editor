@@ -419,6 +419,11 @@ impl Merge {
         }
     }
 
+    /// Title the file's own column.
+    pub fn set_title(&self, title: &str) {
+        self.pane(MID).set_title(title);
+    }
+
     /// Make the side columns what a rename made the editor: see `Columns::retype`.
     pub fn retype(&self, flavour: Flavour, language: Option<&sourceview5::Language>) {
         self.columns.retype(flavour, language);

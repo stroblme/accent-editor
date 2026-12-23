@@ -634,6 +634,7 @@ impl Tab {
         self.page.set_title(&self.tab_title());
         self.page
             .set_tooltip(&crate::fileops::display_path(root, new_rel));
+        self.retitle();
         if crate::doc::opens_differently(&old_rel, new_rel)
             && let Some(flavour) = crate::open::text_flavour(new_rel)
         {

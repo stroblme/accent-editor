@@ -35,6 +35,13 @@ impl Hosted {
         }
     }
 
+    fn set_titles(&self, [mine, other]: &[String; 2]) {
+        match self {
+            Hosted::Compare(c) => c.set_titles(mine, other),
+            Hosted::Merge(m) => m.set_title(mine),
+        }
+    }
+
     /// Lay the columns over the texts again: on every edit of the editor's.
     pub fn refresh(&self) {
         match self {
@@ -96,6 +103,10 @@ impl Hosted {
     }
 }
 
+/// What the editor's column and the one beside it are titled, by the path the file is at, which a
+/// rename changes ([`Tab::retitle`]). A merge asks for the first alone.
+type Titles = Box<dyn Fn(&str) -> [String; 2]>;
+
 /// What the tab is hosting, and how to put the document back: see [`Tab::host`].
 pub(super) struct Comparing {
     hosted: Hosted,
@@ -104,6 +115,7 @@ pub(super) struct Comparing {
     /// The box the document sits in, on its side of the paned.
     holder: gtk::Box,
     pub(super) label: String,
+    titles: Titles,
     /// The banner question this comparison is the answer to, see [`Tab::comparing_answers`].
     pub(super) answers: Option<Alert>,
     /// Opened fold headers as text and edit-tracking marks ([`Tab::open_folds`]).
@@ -226,28 +238,29 @@ pub fn rehang_companion(flavour: Flavour, buffer: &sourceview5::Buffer, view: &s
 }
 
 impl Tab {
-    /// Show `other` (title, text) beside the editor at `side`. Preserve editor
-    /// text so user edits form the merge. `hunk_buttons` adds Take/Keep Both
+    /// Show the text `other` beside the editor at `side`, under `titles` ([`Titles`]). Preserve
+    /// editor text so user edits form the merge. `hunk_buttons` adds Take/Keep Both
     /// to the peer; `below` holds host controls and `label` names the comparison.
     /// One with a question below is left unanswered by Stop Comparing, and one without, the
     /// working tree's, is finished by Done.
     pub fn compare(
         self: &Rc<Self>,
-        mine: &str,
-        other: (&str, &str),
+        titles: impl Fn(&str) -> [String; 2] + 'static,
+        other: &str,
         side: diff::Side,
         hunk_buttons: bool,
         below: Option<gtk::Widget>,
         label: &str,
     ) -> Rc<diff::Compare> {
         let stop = below.is_some().then_some("Stop Comparing");
-        let hosted = self.host(mine, stop, below, label, |tab, editor| {
+        let title = titles(&self.rel())[1].clone();
+        let hosted = self.host(Box::new(titles), stop, below, label, |tab, editor| {
             // A comparison is a merge of its own, with its own tints and buttons over these lines.
             tab.conflicts.set_enabled(false);
             let companion = diff::pane(
-                other.0,
+                &title,
                 tab.flavour(),
-                other.1,
+                other,
                 &tab.view.widget_name(),
                 tab.buffer.language().as_ref(),
             );
@@ -282,8 +295,9 @@ impl Tab {
             title("Current", labels.as_ref().map(|l| &l.0)),
             title("Incoming", labels.as_ref().map(|l| &l.1)),
         ];
-        let name = crate::doc::file_name(&self.rel()).to_string();
-        let hosted = self.host(&name, Some("Stop Merging"), None, "Merge", |tab, editor| {
+        let name = |rel: &str| [crate::doc::file_name(rel).to_string(), String::new()];
+        let stop = Some("Stop Merging");
+        let hosted = self.host(Box::new(name), stop, None, "Merge", |tab, editor| {
             // The blocks keep their tints; their buttons go beside them, in every column.
             tab.conflicts.set_band(false);
             let side = |stage: usize| {
@@ -318,12 +332,12 @@ impl Tab {
         }
     }
 
-    /// Wrap the editor with `make`, a `mine` title and leave button: a close button tooltipped
+    /// Wrap the editor with `make`, its title and leave button: a close button tooltipped
     /// `stop`, or Done where there is none. Place `below` under columns and `label` in the tab
     /// title.
     fn host(
         self: &Rc<Self>,
-        mine: &str,
+        titles: Titles,
         stop: Option<&str>,
         below: Option<gtk::Widget>,
         label: &str,
@@ -365,7 +379,7 @@ impl Tab {
             }
         ));
         let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let header = diff::header(mine, Some(close.upcast_ref()));
+        let header = diff::header(&titles(&self.rel())[0], Some(close.upcast_ref()));
         holder.append(&header);
         holder.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         // GTK 4.22 gives the overlay scrollbar a fade handler on the scroller's adjustment at
@@ -410,6 +424,7 @@ impl Tab {
             shown,
             holder,
             label: label.to_string(),
+            titles,
             answers: None,
             shut,
             numbers,
@@ -420,6 +435,15 @@ impl Tab {
         self.set_clamp();
         self.page.set_title(&self.tab_title());
         hosted
+    }
+
+    /// Title the columns by the path a rename gave the file.
+    pub(super) fn retitle(&self) {
+        if let Some(comparing) = &*self.comparing.borrow() {
+            comparing
+                .hosted
+                .set_titles(&(comparing.titles)(&self.rel()));
+        }
     }
 
     /// What the find bar searches in this tab: the comparison's or the merge's column `focused`

@@ -6,10 +6,11 @@ use super::*;
 /// path to `.txt` (a note becoming code), `.py` (another language), `.org` (code becoming a note),
 /// `.md` (another syntax), each keeping its tab, and `.png` (no text at all, a tab of its own),
 /// typing into the text tab before each and undoing that once the rename has landed. It is compared
-/// with its own text through the first two, and merged through the next two. After each prints
+/// with the disk through the first two, and merged through the next two. After each prints
 /// `bench retype <name> doc=<kind> flavour=<flavour> language=<id> same=<same tab>
 /// undo=<undo kept> undone=<the typing undone> mono=<monospace> styled=<a note's tags applied>
-/// at=<place in the bar> beside=<the columns beside it set up as it is, and their rows level>`.
+/// at=<place in the bar> beside=<the columns beside it set up as it is, and their rows level>`,
+/// then `bench retype_titles <name> <what the title rows of the comparison or the merge say>`.
 pub(super) fn bench_retype(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
@@ -35,8 +36,8 @@ pub(super) fn bench_retype(app: &Rc<App>) {
             if let Some((tab, text)) = before.as_ref().zip(untyped.clone()) {
                 match to {
                     "retype.txt" => {
-                        let other = ("Theirs", text.as_str());
-                        tab.compare("Mine", other, crate::diff::Side::Old, false, None, "Drill");
+                        app.compare_with_disk(tab);
+                        until("retype", "compared", 10_000, || tab.comparison()).await;
                     }
                     "retype.org" => {
                         tab.merge([text.clone(), text.clone(), text]);
@@ -85,10 +86,24 @@ pub(super) fn bench_retype(app: &Rc<App>) {
                 tab.is_some_and(|t| !styles(t.buffer.upcast_ref()).is_empty()),
                 tab.and_then(|t| beside(t)),
             );
+            if let Some(hosted) = tab.and_then(|tab| tab.hosted()) {
+                println!("bench retype_titles {to} {:?}", titles(hosted.widget()));
+            }
             from = to.to_string();
         }
         bench_quit(&app);
     });
+}
+
+/// What the title rows under `widget` say, left to right.
+fn titles(widget: &gtk::Widget) -> Vec<String> {
+    let children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+    children
+        .flat_map(|child| match child.downcast_ref::<gtk::Label>() {
+            Some(label) if label.has_css_class("heading") => vec![label.label().to_string()],
+            _ => titles(&child),
+        })
+        .collect()
 }
 
 /// Which of a note's tags for a heading or an emphasis `buffer` carries, as a note's styling leaves

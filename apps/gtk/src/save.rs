@@ -805,8 +805,8 @@ impl App {
             }
         ));
         tab.compare(
-            &format!("{rel} (unsaved)"),
-            (&format!("{rel} (on disk)"), &disk),
+            |rel| [format!("{rel} (unsaved)"), format!("{rel} (on disk)")],
+            &disk,
             diff::Side::Old,
             true,
             Some(choice_row(&keep_theirs, &keep_mine)),
@@ -892,9 +892,10 @@ impl App {
         let theirs_title = written_at(&conflict, &theirs_etag);
         let key = original.clone();
         self.with_tab(&key, Opened::Kept, "compare", move |app, tab| {
-            let mine_title = match tab.save.etag.get() {
-                Some(etag) => written_at(&original, &etag),
-                None => original.clone(),
+            let etag = tab.save.etag.get();
+            let titles = move |rel: &str| {
+                let mine = etag.map_or(rel.to_string(), |etag| written_at(rel, &etag));
+                [mine, theirs_title.clone()]
             };
             let keep_theirs = gtk::Button::with_label("Keep Theirs");
             let keep_mine = gtk::Button::with_label("Keep Mine");
@@ -935,8 +936,8 @@ impl App {
                 }
             ));
             tab.compare(
-                &mine_title,
-                (&theirs_title, &theirs),
+                titles,
+                &theirs,
                 diff::Side::Old,
                 true,
                 Some(choice_row(&keep_theirs, &keep_mine)),

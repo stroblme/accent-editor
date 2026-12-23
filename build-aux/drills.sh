@@ -881,16 +881,20 @@ EOF
 
 # An open note renamed to other extensions: the same tab, its typing still undone, while it stays
 # a note or code, each styled as it would open and the columns of a comparison or a merge beside it
-# with it, and its place in the bar otherwise.
+# with it, their titles its new name, and its place in the bar otherwise.
 drill_retype() {
 	printf '# Retype\n\nSome *text*.\n' >"$vault/retype.md"
 	echo "# Other" >"$vault/other.md"
 	launch 60 ACCENT_BENCH_RETYPE=1 >"$dir/retype"
 	has "$dir/retype" \
 		'bench retype retype.txt doc=text flavour=Some(Code) language=Some("text") same=true undo=true undone=true mono=true styled=false at=Some(0) beside=Some((true, true))' \
+		'bench retype_titles retype.txt ["retype.txt (unsaved)", "retype.txt (on disk)"]' \
 		'bench retype retype.py doc=text flavour=Some(Code) language=Some("python3") same=true undo=true undone=true mono=true styled=false at=Some(0) beside=Some((true, true))' \
+		'bench retype_titles retype.py ["retype.py (unsaved)", "retype.py (on disk)"]' \
 		'bench retype retype.org doc=text flavour=Some(Note(Org)) language=Some("org") same=true undo=true undone=true mono=false styled=true at=Some(0) beside=Some((true, true))' \
+		'bench retype_titles retype.org ["Current", "retype.org", "(Result)", "Incoming"]' \
 		'bench retype retype.md doc=text flavour=Some(Note(Markdown)) language=Some("markdown") same=true undo=true undone=true mono=false styled=true at=Some(0) beside=Some((true, true))' \
+		'bench retype_titles retype.md ["Current", "retype.md", "(Result)", "Incoming"]' \
 		'bench retype retype.png doc=image flavour=None language=None same=false undo=false undone=false mono=false styled=false at=Some(0) beside=None'
 }
 

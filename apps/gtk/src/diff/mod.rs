@@ -96,6 +96,15 @@ pub struct Pane {
     pub finder: Rc<editor::Finder>,
 }
 
+impl Pane {
+    /// Say `title` in the title row ([`header`]).
+    fn set_title(&self, title: &str) {
+        if let Some(label) = self.header.first_child().and_downcast::<gtk::Label>() {
+            label.set_label(title);
+        }
+    }
+}
+
 /// A pane's title bar, with room for one control beside it. The comparison puts its Show All
 /// Unchanged Lines in front of that control on one of the two.
 pub fn header(title: &str, trailing: Option<&gtk::Widget>) -> gtk::Box {
@@ -1139,6 +1148,13 @@ impl Compare {
             hues.map(|hue| tint(hue, fg, EMPH_ALPHA)),
         );
         self.columns.links.set_tints(0, fill, outline);
+    }
+
+    /// Title the editor's column `mine` and the one beside it `other`.
+    pub fn set_titles(&self, mine: &str, other: &str) {
+        let side = self.editable.unwrap_or(Side::New);
+        self.pane(side).set_title(mine);
+        self.pane(side.other()).set_title(other);
     }
 
     /// Make the companion what a rename made the editor: see [`Columns::retype`].

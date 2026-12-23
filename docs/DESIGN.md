@@ -2162,6 +2162,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - A side-by-side line diff, in a tab rather than a dialog: it is something to work beside, and git produces them by the dozen.
 - One involving a file — the working tree against the index, a note changed under its buffer, a sync conflict copy — happens in the file's own tab: the editor is the editable side, a read-only companion styled the same sits beside it, and the diff is highlighting over both.
+  Its column titles name the file as it is called now, so a rename while it is open changes them, while the Index side keeps the name the index has.
 - A read-only side is read as the editor is (user decision 2026-11-03), in a file's tab and in a staged change's alike.
   Its caret moves, selects and copies with the editor's keys, a column of carets included, and the caret chords act in the column the keyboard is in, but nothing is typed into it.
   Both columns number their lines whatever Line Numbers says, so their gutters are equally wide.

@@ -151,8 +151,8 @@ pub(in crate::bench) fn bench_compare_large(app: &Rc<App>, rel: &str) {
         let other = variant(&text, 0, every);
         let t = Instant::now();
         let compare = tab.compare(
-            "Mine",
-            ("Theirs", &other),
+            |_| ["Mine".into(), "Theirs".into()],
+            &other,
             diff::Side::New,
             true,
             None,

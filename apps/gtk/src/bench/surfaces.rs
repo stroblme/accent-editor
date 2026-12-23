@@ -38,8 +38,8 @@ pub(super) fn bench_surfaces(app: &Rc<App>, rels: &str) {
         // Line numbers off by the preference, which a comparison shows on both columns anyway.
         tab.set_line_numbers(false);
         let compare = tab.compare(
-            "Mine",
-            ("Theirs", &other(&code_text)),
+            |_| ["Mine".into(), "Theirs".into()],
+            &other(&code_text),
             diff::Side::New,
             false,
             None,

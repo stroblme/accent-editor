@@ -230,7 +230,8 @@ fn bench_find_compare(app: &Rc<App>) {
         wait(SETTLED.as_millis() as u64).await;
         let index = compared("bar");
         for (side, case) in [(diff::Side::Old, "old"), (diff::Side::New, "new")] {
-            let compare = tab.compare("Mine", ("Index", &index), side, false, None, case);
+            let titles = |_: &str| ["Mine".into(), "Index".into()];
+            let compare = tab.compare(titles, &index, side, false, None, case);
             let what = format!("{case} settled");
             until_every("find", &what, 5000, 20, First::Look, || compare.settled()).await;
             wait(300).await;
