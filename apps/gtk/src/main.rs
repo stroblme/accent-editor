@@ -903,8 +903,8 @@ impl App {
             // them at once and sends them on from a thread of its own, in that order
             // (`Remote::send_hello`).
             let next = match vault.is_remote() {
-                true => config.vault(&self.root()),
-                false => config.local_vault(&self.root()),
+                true => config.vault(vault.key()),
+                false => config.local_vault(vault.key()),
             };
             let python_changed = vault.config().debug.python != next.debug.python;
             vault.set_config(next);
@@ -1032,7 +1032,7 @@ impl App {
             let shell = self.shell.clone();
             settings::Preferences::new(
                 self.config.clone(),
-                self.vault().map(|v| v.root().to_path_buf()),
+                self.vault().map(|v| v.key().to_path_buf()),
                 self.vault().is_some_and(|v| v.remote().is_none()),
                 move |config: &Config| {
                     if let Some(shell) = shell.upgrade() {

@@ -2,7 +2,10 @@
 //! is told once in a toast, and told again once it went back to what accent wrote and broke a
 //! second time. `=aside`: a `config.toml.broken` naming `agent_dirs` raises the window's banner,
 //! whose button opens it beside `config.toml`, while the vault has no limit of its own, and the
-//! banner goes once the file is deleted and stays down for one that names none.
+//! banner goes once the file is deleted and stays down for one that names none. `=remote`, on a
+//! vault at an `ssh://` address whose host never answers: the window, its Preferences and Select
+//! Python Environment read and write the address's entry, never the one of a vault on this machine
+//! at the host's path.
 
 use super::*;
 
@@ -12,7 +15,8 @@ pub(super) fn bench_config(app: &Rc<App>, step: &str) {
         match step.as_str() {
             "reread" => reread(&app).await,
             "aside" => aside(&app).await,
-            _ => eprintln!("ACCENT_BENCH_CONFIG=reread|aside"),
+            "remote" => remote(&app).await,
+            _ => eprintln!("ACCENT_BENCH_CONFIG=reread|aside|remote"),
         }
         bench_quit(&app);
     });
@@ -105,4 +109,39 @@ async fn aside(app: &Rc<App>) {
     println!("bench config aside plain shown={}", shown());
     let _ = std::fs::write(&aside, "agent_dirs = [");
     says("named", true).await;
+}
+
+async fn remote(app: &Rc<App>) {
+    let Some(vault) = app.vault().cloned() else {
+        return;
+    };
+    let (key, root) = (vault.key().to_path_buf(), vault.root());
+    let templates = || vault.config().templates_dir;
+    println!("bench config remote opened templates={:?}", templates());
+    // Any change to a vault's entry puts the window's into effect again (`App::apply_config`).
+    let mut entry = app.config.borrow().vault(&key);
+    entry.new_file_dir = "Inbox".into();
+    app.config.borrow_mut().set_vault(&key, entry);
+    app.config_changed();
+    println!("bench config remote applied templates={:?}", templates());
+    let _ = WidgetExt::activate_action(&app.window, "win.preferences", None);
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let row = app.window.visible_dialog().and_then(|dialog| {
+        find_widget(dialog.upcast_ref(), &|w| {
+            w.downcast_ref::<adw::EntryRow>()
+                .is_some_and(|row| row.title() == "Templates Folder")
+        })
+    });
+    let row = row.and_downcast::<adw::EntryRow>();
+    println!(
+        "bench config remote preferences templates={:?}",
+        row.map(|row| row.text().to_string())
+    );
+    app.pick_python(vec!["python3".into()]);
+    let picked = |at: &Path| !app.config.borrow().vault(at).debug.python.is_empty();
+    println!(
+        "bench config remote python address={} path={}",
+        picked(&key),
+        picked(&root)
+    );
 }

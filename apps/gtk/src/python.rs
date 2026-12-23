@@ -39,12 +39,14 @@ impl App {
 
     /// Keep `command` as the vault's Python, empty for the default configuration.
     pub(crate) fn pick_python(&self, command: Vec<String>) {
-        let root = self.root();
+        let Some(key) = self.vault().map(|v| v.key().to_path_buf()) else {
+            return;
+        };
         let mut config = self.config.borrow_mut();
-        let mut vault = config.vault(&root);
+        let mut vault = config.vault(&key);
         if vault.debug.python != command {
             vault.debug.python = command;
-            config.set_vault(&root, vault);
+            config.set_vault(&key, vault);
             drop(config);
             self.config_changed();
         }

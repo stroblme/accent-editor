@@ -68,8 +68,9 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    /// `root` enables per-vault settings; `None` omits that group for standalone files. `local`
-    /// says the vault is on this machine, whose folders the agent's can be picked from.
+    /// `root`, the vault's key (`Vault::key`, a remote one's `ssh://` address), enables per-vault
+    /// settings; `None` omits that group for standalone files. `local` says the vault is on this
+    /// machine, its key being its root, whose folders the agent's can be picked from.
     /// `on_change` applies edits live after config is saved.
     pub fn new(
         config: Rc<RefCell<Config>>,

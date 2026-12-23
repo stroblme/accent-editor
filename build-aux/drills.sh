@@ -493,6 +493,22 @@ drill_config_aside() {
 		'bench config aside named shown=true'
 }
 
+# A remote vault keys its settings by its address (DESIGN.md, Preferences), against a host that
+# never answers: the `ssh` first on PATH fails at once and reaches nothing.
+drill_config_remote() {
+	mkdir -p "$dir/bin" "$XDG_CONFIG_HOME/accent"
+	printf '#!/bin/sh\nexit 255\n' >"$dir/bin/ssh"
+	chmod +x "$dir/bin/ssh"
+	printf '[vaults."ssh://box%s"]\ntemplates_dir = "Remote"\n[vaults."%s"]\ntemplates_dir = "Local"\n' \
+		"$vault" "$vault" >"$XDG_CONFIG_HOME/accent/config.toml"
+	env PATH="$dir/bin:$PATH" ACCENT_BENCH_CONFIG=remote timeout 60 "$accent" "ssh://box$vault" >"$dir/remote"
+	has "$dir/remote" \
+		'bench config remote opened templates="Remote"' \
+		'bench config remote applied templates="Remote"' \
+		'bench config remote preferences templates=Some("Remote")' \
+		'bench config remote python address=true path=false'
+}
+
 # Its shells are real, so under a scratch HOME, and its editor is build-aux/fake-editor.sh alone,
 # linked in as `nano` and `kak` ahead of the system's on the login shell's PATH.
 drill_editor() {
