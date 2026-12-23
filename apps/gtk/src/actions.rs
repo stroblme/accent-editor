@@ -754,6 +754,7 @@ impl App {
                 }
             }
             "insert-template" => self.insert_template(),
+            "clip-link" => self.clip_link(None),
             "present" => self.set_presenting(self.presenting.get().is_none()),
             "laser" => self.toggle_laser(),
             "fullscreen" => self.window.set_fullscreened(!self.window.is_fullscreen()),

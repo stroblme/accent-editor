@@ -117,6 +117,7 @@ impl App {
             on_tag: with(|app, tag| app.show_tag(tag)),
             on_search: with(|app, query| app.show_search(query)),
             on_invert: with(|app, key| app.invert_image(key)),
+            on_clip: with(|app, url| app.clip_link(Some(url))),
             search,
         }
     }

@@ -6,9 +6,11 @@ use crate::statusbar::Bytes;
 use accent_core::bib::Attachment;
 
 impl App {
-    pub(super) fn add_reference(self: &Rc<Self>, path: &str) {
+    /// Add Reference into the bibliography `path`, its DOI and its PDF's address filled in with
+    /// `doi` and `pdf`.
+    pub(crate) fn add_reference(self: &Rc<Self>, path: &str, doi: &str, pdf: &str) {
         let form = dialogs::form();
-        let input = field(&form, "DOI or DOI URL", "");
+        let input = field(&form, "DOI or DOI URL", doi);
         let raw = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
         let view = gtk::TextView::builder()
             .buffer(&raw)
@@ -27,7 +29,7 @@ impl App {
         let download = gtk::CheckButton::with_label("Download PDF after adding the reference");
         download.set_active(self.config.borrow().bibliography_download_pdf);
         form.append(&download);
-        let direct = field(&form, "PDF URL (optional)", "");
+        let direct = field(&form, "PDF URL (optional)", pdf);
         let note = gtk::Label::builder()
             .label(format!("Destination: {path}"))
             .wrap(true)

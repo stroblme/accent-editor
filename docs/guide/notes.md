@@ -68,6 +68,14 @@ Running this command again on the same day opens the existing note without chang
 For a different day, `{{date-1}}` means yesterday, and `{{date+1}}` means tomorrow.
 The `accent-target` line is only an instruction to Accent, so it does not appear in the new note.
 
+## Clip a web page
+
+Run **Clip Link…** from the command palette to save a web page's address, title, author, date and description as a note.
+It takes the link at the caret or on the clipboard, and you can also right-click a link in the preview.
+The first clip writes the template `Clip.md` into your Templates Folder, where you can change what a clip looks like and where it goes.
+A clip template has an `accent-target:` line and a `{{url}}`, and it can use `{{title}}`, `{{site}}`, `{{description}}`, `{{author}}` and `{{published}}` as well.
+If you clip an address again, Accent opens the note you already have and offers **Clip Again**.
+
 ## Preview and export
 
 Press `Ctrl+M` to open the rendered preview in a tab beside the note, or switch between that preview and its editor.

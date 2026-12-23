@@ -168,6 +168,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         | "win.new-folder"
         | "win.new-drawing"
         | "win.new-from-template"
+        | "win.clip-link"
         | "win.rename"
         | "win.cut-file"
         | "win.copy-file"

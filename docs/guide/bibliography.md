@@ -11,6 +11,7 @@ Choose **Add Reference** to enter a DOI or DOI URL, paste BibTeX, or fill in an 
 Review the metadata before adding it.
 The **Download PDF** checkbox optionally tries to attach a PDF as the reference is added.
 A failed download keeps the reference, and **Attach PDF** can import a file downloaded elsewhere.
+When you save a paper's web page with **Clip Link…** and a bibliography is selected, a message offers **Add Reference…** with the DOI filled in.
 
 Click a reference to find it in the source, or use **Edit Reference** from its row menu to edit fields.
 The source and the pane share autosave and Undo.

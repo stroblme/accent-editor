@@ -523,6 +523,7 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
         &["<Primary><Shift>d"],
     ),
     ("win.insert-template", "Insert Template…", &[]),
+    ("win.clip-link", "Clip Link…", &[]),
     ("win.present", "Presentation Mode", &["F5"]),
     // Presentation's own `L`, heard by the window while presenting (`wire::wire_window`): a bare
     // letter in the table would be taken from every entry.

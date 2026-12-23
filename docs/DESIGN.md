@@ -990,7 +990,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A table's cells wrap, ruled and padded as the stylesheet's, each column aligned as its delimiter row says and the header bold; a cell holds the prose's inline styles, and a link, a wikilink or a tag in one is followed as on the page.
   Its columns share the page as a browser's automatic table layout shares them (CSS 2.1, user decision 2026-10-30), so a cell wraps at the words a printout's does: each column as wide as its widest cell where they all fit, otherwise its longest word and a share of the rest in proportion to what more its cells would take unwrapped.
 - Its text is one selection across blocks, and Copy writes a formula, a picture, a table and a task's box as the markdown they came from.
-  Its menu is Copy and Select All, and Copy Image and Invert Image Colours over a picture (Image).
+  Its menu is Copy and Select All, Copy Image and Invert Image Colours over a picture (Image), and Clip Link… over a link to the web (Notes).
   Page Up, Page Down, the arrows, Home and End scroll it, and Space and Shift+Space page.
 - Its page follows the editor's column rule (Typography): Column Width's share of the preview's own width over the same floor, gutters included, scaled by the zoom.
   Full-Width Preview, off by default, lets it fill the pane, for a note of wide tables (user decision 2026-10-14).
@@ -2922,7 +2922,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 
 ### Notes
 
-- Rename `F2`, Move to Trash `Delete` (tree only), Delete… (a remote vault's Move to Trash, unbound), New from Template… `Ctrl+Shift+D`, Insert Template… (unbound).
+- Rename `F2`, Move to Trash `Delete` (tree only), Delete… (a remote vault's Move to Trash, unbound), New from Template… `Ctrl+Shift+D`, Insert Template… and Clip Link… (unbound).
 - Each template that names an `accent-target:` is also a command of its own, New and the template's name, which does what New from Template does with that template.
   It is unbound until its palette row is given a chord, and a template without a target has no such command, since New from Template has nowhere to put its note.
 - A name with `/` in it is a path from the file's own folder, `..` included, so Rename is the move too and the keyboard needs no second dialog.
@@ -2934,6 +2934,18 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Every `{{cursor}}` is a stop: the first takes the caret, Tab moves to the next and past the last to the template's end, Shift+Tab back, Escape leaves the rest.
   So a template asks for its fields in the editor, with `#` and `[[` completion, rather than in a dialog, and Templater's prompts and pickers are left out.
   Stops and a completion's placeholders are all Tab walks: GtkSourceView gets no snippet files, so Tab after a word expands nothing.
+- Clip Link… writes a web page's address and what the page says of itself into a new note, through a template that names `{{url}}` and an `accent-target:`.
+  Its dialog takes the web link at the caret or else the one on the clipboard, and asks for a template only where there are several.
+  Such a template also has `{{site}}`, `{{description}}`, `{{author}}` and `{{published}}`, and it is left out of New from Template and has no command of its own, since only a clip can fill it.
+- The first clip of a vault without such a template writes `Clip.md` into the Templates folder as a file like any other, and its toast offers Open Template (user decision 2026-12-23, no hidden built-in).
+  It makes the folder where there is none, takes `Clip 1.md` where the name is another file's, and writes the note first, so a clip that fails leaves no template behind.
+- The address is kept as it was given, without its fragment and its tracking parameters, and one clipped before opens its note with Clip Again on the toast (user decisions 2026-12-23).
+  Any note whose `source:` is that address counts, so a note written by hand is found too.
+- A PDF, a picture or another file at the address is said and nothing is written, and a page that does not come offers Clip Address Only.
+  This machine fetches the page, on a remote vault too, with no cookies and no script run, on a status bar line with a Stop.
+- Everything a page says is hostile until it is text.
+  A value stands on one line, quoted in front matter and escaped in the body, and is one file name in the target, so a page can write no heading, link, tag, placeholder, folder or directive of its own.
+- A page that names a DOI offers Add Reference… for the bibliography in front or in the pane, with the DOI and the page's PDF address filled in.
 - The placeholders are strftime's — `{{date}}`, `{{time}}`, `{{date:%Y-%m-%d}}`, a signed day offset `{{date-1}}` / `{{date+3:%A}}`, `{{title}}`, `{{cursor}}`: one small mapping instead of a moment.js subset.
 - **Rename and New File are one rule**: both take the name as typed, read `/` as a path from the folder they were opened on, create the folders it names as New Folder would, and show the vault-relative destination in a dim line under the entry, the only place `../Archive/note.md` says where it lands.
 - New File with a name ending `.ipynb` writes the empty notebook nbformat writes, one empty Python code cell, rather than an empty file, so it opens as a notebook (user decision 2026-10-20: no command of its own; marimo is left out).

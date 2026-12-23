@@ -315,7 +315,7 @@ pub fn run(app: &Rc<App>) {
         // itself, the switch on by default, and a toast offers to open it.
         assert!(app.config.borrow().bibliography_download_pdf);
         let url = serve("%PDF-1.4\n% downloaded on add\n", false);
-        app.add_reference(&tab.rel());
+        app.add_reference(&tab.rel(), "", "");
         glib::timeout_future(Duration::from_millis(200)).await;
         let dialog = app.window.visible_dialog().expect("add reference");
         let pages = dialog

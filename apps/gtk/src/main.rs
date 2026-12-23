@@ -13,6 +13,7 @@ mod bench;
 mod bibliography;
 mod build;
 mod chrome;
+mod clip;
 mod clipboard;
 mod codeblocks;
 mod commands;

@@ -4,7 +4,7 @@ use crate::statusbar::Bytes;
 use accent_api::link::Stop;
 use soup::prelude::*;
 
-pub(super) fn session() -> soup::Session {
+pub(crate) fn session() -> soup::Session {
     let session = soup::Session::new();
     session.set_timeout(30);
     session.set_user_agent("Accent/2 bibliography");
@@ -24,6 +24,17 @@ pub(super) async fn get(
     cancel: &gio::Cancellable,
     counted: Option<&Bytes>,
 ) -> Result<Vec<u8>, String> {
+    let (message, stream) = open(session, url, accept, cancel).await?;
+    read(&message, &stream, limit, cancel, counted).await
+}
+
+/// Ask for `url`: the answer's headers and the stream its body comes on, for a 200 alone.
+pub(crate) async fn open(
+    session: &soup::Session,
+    url: &str,
+    accept: &str,
+    cancel: &gio::Cancellable,
+) -> Result<(soup::Message, gio::InputStream), String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("Use an HTTP or HTTPS URL".into());
     }
@@ -45,6 +56,17 @@ pub(super) async fn get(
         let host = message.uri().and_then(|u| u.host()).unwrap_or_default();
         return Err(format!("{host} answered HTTP {}", message.status_code()));
     }
+    Ok((message, stream))
+}
+
+/// The body of what [`open`] answered, at most `limit` bytes, counted into `counted`.
+pub(crate) async fn read(
+    message: &soup::Message,
+    stream: &gio::InputStream,
+    limit: usize,
+    cancel: &gio::Cancellable,
+    counted: Option<&Bytes>,
+) -> Result<Vec<u8>, String> {
     let total = message.response_headers().map_or(0, |h| h.content_length());
     let mut bytes = Vec::new();
     loop {
@@ -176,7 +198,7 @@ pub(super) async fn pdf(
 
 /// Await `work` with `line()` on the status bar and a Stop beside it that cancels `cancel`, as
 /// a copy's line has.
-pub(super) async fn on_bar<T>(
+pub(crate) async fn on_bar<T>(
     app: &Rc<App>,
     line: impl Fn() -> String + 'static,
     cancel: &gio::Cancellable,

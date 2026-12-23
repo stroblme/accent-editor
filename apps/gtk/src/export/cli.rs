@@ -343,6 +343,7 @@ fn wiring(resolve: Arc<Resolve>, preamble: Preamble) -> Wiring {
         on_tag: nowhere(),
         on_search: nowhere(),
         on_invert: nowhere(),
+        on_clip: nowhere(),
         search: Arc::new(|_: &str, _| None),
     }
 }

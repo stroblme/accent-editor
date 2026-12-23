@@ -119,7 +119,9 @@ fn section(action: &str) -> Option<&'static str> {
         "merge-resolved" | "diff-show-changes" => "Git",
         _ if starts(&["diff-"]) => "Git",
         _ if starts(&["git-", "conflict-", "hunk-"]) => "Git",
-        "rename" | "trash" | "delete" | "new-from-template" | "insert-template" => "Notes",
+        "rename" | "trash" | "delete" | "new-from-template" | "insert-template" | "clip-link" => {
+            "Notes"
+        }
         "follow-link" | "quick-fix" | "source-action" | "fold" | "unfold" | "fold-all"
         | "unfold-all" | "lsp-restart-file" | "python-environment" => "Code",
         _ if starts(&["debug-"]) => "Debugging",

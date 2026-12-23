@@ -42,6 +42,11 @@ drill_bibliography() {
 	launch 90 ACCENT_BENCH_BIBLIOGRAPHY=1
 }
 
+drill_clip() {
+	launch 60 ACCENT_BENCH_CLIP=1 >"$dir/clip"
+	expect clip
+}
+
 drill_keys() {
 	launch 60 ACCENT_BENCH_KEYS=1 >"$dir/keys"
 	expect keys

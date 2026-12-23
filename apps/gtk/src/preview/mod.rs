@@ -55,8 +55,9 @@ pub(crate) type Keys = Rc<RefCell<HashSet<String>>>;
 
 /// What a page reaches in the window: assets through `resolve`, the vault's `preamble`, the
 /// inverted and web images' keys, links through `on_open`, tags through `on_tag`, a link to a
-/// search's results through `on_search`, Invert Image Colours through `on_invert`, and `search`
-/// for its saved searches. One for every page of a window, a notebook's rendered cells sharing it.
+/// search's results through `on_search`, Invert Image Colours through `on_invert`, a web link to
+/// clip through `on_clip`, and `search` for its saved searches. One for every page of a window, a
+/// notebook's rendered cells sharing it.
 #[derive(Clone)]
 pub struct Wiring {
     pub resolve: std::sync::Arc<crate::assets::Resolve>,
@@ -67,6 +68,7 @@ pub struct Wiring {
     pub on_tag: Rc<dyn Fn(&str)>,
     pub on_search: Rc<dyn Fn(&str)>,
     pub on_invert: Rc<dyn Fn(&str)>,
+    pub on_clip: Rc<dyn Fn(&str)>,
     pub search: SavedSearch,
 }
 
@@ -345,6 +347,16 @@ impl Page {
         }
         let resolve = wiring.resolve.clone();
         let on_invert = wiring.on_invert.clone();
+        let on_clip = wiring.on_clip.clone();
+        let clip = gio::SimpleAction::new("clip", Some(glib::VariantTy::STRING));
+        clip.connect_activate(move |_, url| {
+            if let Some(url) = url.and_then(|url| url.str()) {
+                on_clip(url);
+            }
+        });
+        let links = gio::SimpleActionGroup::new();
+        links.add_action(&clip);
+        view.insert_action_group("link", Some(&links));
         let figures = figure::Figures::new(
             sheet.is_some(),
             &view,
@@ -1489,6 +1501,18 @@ fn wire(page: &Rc<Page>) {
             items.append(Some("Select All"), Some("selection.select-all"));
             let over = offset_at(&page.view, x, y);
             for item in over.map_or_else(Vec::new, |o| figure::menu_items(&page, o)) {
+                items.append_item(&item);
+            }
+            // Only the web's own links lead to a page.
+            let link = over
+                .and_then(|o| page.href_at(o))
+                .map(|href| page.route(&href));
+            if let Some((Click::Leave, url)) = link
+                && crate::clip::is_web(&url)
+            {
+                let label = crate::actions::label_of("win.clip-link");
+                let item = gio::MenuItem::new(Some(label), None);
+                item.set_action_and_target_value(Some("link.clip"), Some(&url.to_variant()));
                 items.append_item(&item);
             }
             let at = gdk::Rectangle::new(x as i32, y as i32, 1, 1);

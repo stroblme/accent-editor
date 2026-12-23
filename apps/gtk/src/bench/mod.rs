@@ -8,6 +8,7 @@ mod answer;
 mod attach;
 mod blocks;
 mod chrome;
+mod clip;
 mod coast;
 mod compare;
 mod complete;
@@ -593,6 +594,10 @@ use user_commands::bench_commands;
 /// - `ACCENT_BENCH_NOTEBOOK_LSP=<ipynb>,<marimo .py>`: notebooks it writes, their code cells
 ///   answered by `build-aux/fake-lsp.py --notebook` (`notebook_lsp::bench_notebook_lsp`). Saves:
 ///   a scratch vault under `/tmp`.
+/// - `ACCENT_BENCH_CLIP=1`: Clip Link from a note's link through its dialog, the template it
+///   makes, the DOI's offer, the address clipped before and Clip Again, a PDF, a refused page and
+///   its address alone, a fetch stopped and Preview's menu on the link (`clip::bench_clip`).
+///   Writes notes: a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_BIBLIOGRAPHY=1`: source-preserving edits, undo, manual transfer and sidebar visibility.
 ///   `time:<rel>`: rows built and main-loop time for an edit and a search of the bibliography
 ///   `rel`, the pane hidden and shown. Edits it; a scratch vault under `/tmp`.
@@ -628,6 +633,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         scratch_only(app, "ACCENT_BENCH_BIBLIOGRAPHY");
         crate::bibliography::bench::run(app);
         return;
+    }
+    if std::env::var_os("ACCENT_BENCH_CLIP").is_some() {
+        return clip::bench_clip(app);
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_PREVIEW") {
         return native::bench_preview(app, &arg);

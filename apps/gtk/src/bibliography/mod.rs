@@ -4,7 +4,7 @@ pub mod bench;
 mod edit;
 mod import;
 mod operations;
-mod web;
+pub(crate) mod web;
 
 use crate::{App, Opened, Tab, dialogs, work};
 use accent_core::bib::{self, Library};
@@ -765,7 +765,7 @@ impl App {
             panel.select(&tab.rel());
         }
     }
-    fn bibliography_target(&self) -> Option<(String, Vec<usize>)> {
+    pub(crate) fn bibliography_target(&self) -> Option<(String, Vec<usize>)> {
         // A sidebar action operates on its selection even while a different .bib tab is open.
         let sidebar_focused = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|w| {
             self.sidebar_column.is_ancestor(&w) || w.is_ancestor(&self.sidebar_column)
@@ -817,7 +817,7 @@ impl App {
     ) {
         match name {
             "open" => self.open_bibliography(path, None),
-            "add" => self.add_reference(path),
+            "add" => self.add_reference(path, "", ""),
             "copy-keys" | "cite" => self.cite_references(path, selected, name == "cite"),
             _ => {
                 let name = name.to_string();

@@ -4,7 +4,7 @@ use super::pdf::{linked_note, links_read, online, opened, rebuild, vault_pages, 
 use super::*;
 
 /// Press the button saying `label` on the newest toast that has one, as a click on it does.
-fn press_toast(app: &Rc<App>, label: &str) -> bool {
+pub(super) fn press_toast(app: &Rc<App>, label: &str) -> bool {
     let button = find_widget(app.toasts.widget().upcast_ref(), &|w| {
         w.downcast_ref::<gtk::Button>()
             .is_some_and(|b| b.label().as_deref() == Some(label))

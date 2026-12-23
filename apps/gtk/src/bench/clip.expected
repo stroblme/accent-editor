@@ -1,0 +1,46 @@
+bench clip dialog "SITE/paper?utm_source=feed#top" can=true
+bench clip dialog "no address" can=false
+bench clip toasts clipped ["The page has a DOI", "Made Templates/Clip.md, the template of your clips"]
+bench clip note Qubits a review.md
+bench clip | ---
+bench clip | source: "SITE/paper"
+bench clip | author: "Ada Doe, Sam Jones"
+bench clip | published: "2024-05-06"
+bench clip | tags: [clip]
+bench clip | ---
+bench clip | 
+bench clip | # Qubits: a \[\[review\]\]
+bench clip | 
+bench clip | What is known, and \*what is not\*.
+bench clip template Templates/Clip.md
+bench clip | ---
+bench clip | accent-target: {{title}}.md
+bench clip | source: {{url}}
+bench clip | author: {{author}}
+bench clip | published: {{published}}
+bench clip | tags: [clip]
+bench clip | ---
+bench clip | 
+bench clip | # {{title}}
+bench clip | 
+bench clip | {{description}}
+bench clip reference ["10.1234/qubits", "https://example.org/qubits.pdf"]
+bench clip toasts before ["Already clipped as Qubits a review.md"]
+bench clip second Qubits a review 1.md same=true
+bench clip toasts pdf ["127.0.0.1 sent a PDF, not a web page to clip"]
+bench clip toasts refused ["Cannot clip the link: 127.0.0.1 answered HTTP 403"]
+bench clip bare 127.0.0.1 PORT refused.md
+bench clip | ---
+bench clip | source: "SITE/refused"
+bench clip | author: 
+bench clip | published: 
+bench clip | tags: [clip]
+bench clip | ---
+bench clip | 
+bench clip | # 127.0.0.1:PORT/refused
+bench clip fetching "Fetching 127.0.0.1…"
+bench clip toasts stopped ["Clip stopped"]
+bench clip menu ["Copy", "Select All", "Clip Link…"]
+bench clip menu_dialog "SITE/paper?utm_source=feed#top"
+bench clip files "" ["127.0.0.1 PORT refused.md", "Qubits a review 1.md", "Qubits a review.md", "Templates", "links.md", "refs.bib"]
+bench clip files "Templates" ["Clip.md"]
