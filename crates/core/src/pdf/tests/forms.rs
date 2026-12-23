@@ -399,7 +399,9 @@ fn appearance_of(doc: &PdfDoc, num: u32) -> Option<String> {
     let ap = doc.cos.resolve(widget.get(b"AP")?).unwrap();
     let n = doc.cos.resolve(ap.as_dict()?.get(b"N")?).unwrap();
     match n {
-        Object::Stream(s) => Some(String::from_utf8_lossy(&s.raw).into_owned()),
+        Object::Stream(s) => {
+            Some(String::from_utf8_lossy(&doc.cos.pdf.decode(&s).unwrap()).into_owned())
+        }
         _ => None,
     }
 }

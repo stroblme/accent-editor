@@ -182,6 +182,45 @@ fn accent_pdf_reads_what_pdfium_saves_encrypted() {
     }
 }
 
+/// A stroke's appearance is deflated, then encrypted as the file is, and both accent-pdf and
+/// pdfium read it from an encrypted file as from a plain one.
+#[test]
+fn a_strokes_appearance_is_deflated_then_encrypted() {
+    if !available() {
+        return eprintln!("skipping: no libpdfium");
+    }
+    let red = InkStyle {
+        width: 2.0,
+        rgba: [255, 0, 0, 255],
+        multiply: false,
+    };
+    let wave: Vec<(f32, f32)> = (0..80)
+        .map(|i| (10.0 + i as f32 * 2.0, 50.0 + (i as f32 * 0.4).sin() * 20.0))
+        .collect();
+    for (i, base) in encrypted().into_iter().chain([tiny_pdf(false)]).enumerate() {
+        let mut doc = doc_of(base.clone()).unwrap();
+        let (_, at) = doc.add_ink(0, &wave, red, 1.0).unwrap();
+        let saved = doc.save().unwrap();
+        let pdf = accent_pdf::Pdf::open(std::sync::Arc::new(saved.clone())).unwrap();
+        let ink = pdf.get(at).unwrap();
+        let ap = ink
+            .as_dict()
+            .and_then(|d| d.get(b"AP")?.as_dict()?.get(b"N")?.reference());
+        let accent_pdf::Object::Stream(drawn) = pdf.get(ap.unwrap()).unwrap() else {
+            panic!("file {i}: no appearance stream");
+        };
+        let filter = drawn.dict.get(b"Filter");
+        let flate = accent_pdf::Object::Name(b"FlateDecode".to_vec());
+        assert_eq!(filter, Some(&flate), "file {i}");
+        let curves = pdf.decode(&drawn).unwrap();
+        assert!(memchr::memmem::find(&curves, b" c\n").is_some(), "file {i}");
+        assert!(
+            red_pixels(saved).unwrap() > red_pixels(base).unwrap() + 300,
+            "file {i}"
+        );
+    }
+}
+
 /// A save is the file as it was read with one section after it, however often the session saves:
 /// the second save's file still starts with the original bytes and holds one update, not two.
 #[test]

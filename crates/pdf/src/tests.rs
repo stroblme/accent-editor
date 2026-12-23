@@ -1119,3 +1119,19 @@ fn a_deleted_page_goes_though_links_still_name_it() {
     let next = Update::new(&after).add(Object::Null);
     assert!(next.num > 50, "{next:?} takes a deleted page's number");
 }
+
+/// An appearance is deflated where that comes out smaller, its `/Filter` counted, and a short
+/// one is left as it is.
+#[test]
+fn a_long_appearance_is_deflated_and_a_short_one_is_not() {
+    let long = "1 0 0 RG 2 w 10 10 m 20 20 l S\n".repeat(40).into_bytes();
+    let packed = content::form([0.0; 4], long.clone(), Dict::default());
+    let filter = packed.dict.get(b"Filter");
+    assert_eq!(filter, Some(&Object::Name(b"FlateDecode".to_vec())));
+    assert_eq!(filter::decode(&packed.raw, filter, None).unwrap(), long);
+    let short = content::form([0.0; 4], b"0 g".to_vec(), Dict::default());
+    assert_eq!(
+        (short.dict.get(b"Filter"), short.raw),
+        (None, b"0 g".to_vec())
+    );
+}

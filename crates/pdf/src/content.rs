@@ -163,16 +163,20 @@ impl Content {
     }
 }
 
-/// A form XObject of `content` drawn in `bbox`, as an annotation's `/AP /N` is.
+/// A form XObject of `content` drawn in `bbox`, as an annotation's `/AP /N` is, deflated where
+/// that saves more than the 20 bytes `/Filter /FlateDecode` adds.
 pub fn form(bbox: [f32; 4], content: Vec<u8>, resources: Dict) -> Stream {
     let bbox = bbox.iter().map(|v| Object::Real(f64::from(*v))).collect();
-    Stream {
-        dict: Dict(vec![
-            (b"Type".to_vec(), Object::Name(b"XObject".to_vec())),
-            (b"Subtype".to_vec(), Object::Name(b"Form".to_vec())),
-            (b"BBox".to_vec(), Object::Array(bbox)),
-            (b"Resources".to_vec(), Object::Dict(resources)),
-        ]),
-        raw: content,
+    let mut dict = Dict(vec![
+        (b"Type".to_vec(), Object::Name(b"XObject".to_vec())),
+        (b"Subtype".to_vec(), Object::Name(b"Form".to_vec())),
+        (b"BBox".to_vec(), Object::Array(bbox)),
+        (b"Resources".to_vec(), Object::Dict(resources)),
+    ]);
+    let packed = crate::compact::deflate(&content);
+    if packed.len() + 20 >= content.len() {
+        return Stream { dict, raw: content };
     }
+    dict.set(b"Filter", Object::Name(b"FlateDecode".to_vec()));
+    Stream { dict, raw: packed }
 }

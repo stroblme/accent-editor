@@ -125,7 +125,7 @@ fn an_exported_highlight_is_saved_with_its_appearance() {
         let accent_pdf::Object::Stream(drawn) = pdf.get(*normal).unwrap() else {
             return false;
         };
-        let drawn = String::from_utf8(drawn.raw).unwrap();
+        let drawn = String::from_utf8(pdf.decode(&drawn).unwrap()).unwrap();
         drawn.contains("1 1 0 rg") && drawn.contains("\nf\n")
     };
     assert!(ours(doc.save().unwrap()));
