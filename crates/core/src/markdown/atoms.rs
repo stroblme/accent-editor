@@ -14,8 +14,10 @@
 //! read, as TeX expands one: a definition sets nothing where it stands, and a use stands for
 //! its body with its arguments put in, so a class command in it is spaced where it lands.
 //! braket's simple forms, which MathJax loads by itself, and bm's `\bm` are defined for a
-//! formula that uses them.
+//! formula that uses them, and siunitx's and mhchem's commands are read after that
+//! ([`packages`]).
 
+use super::packages;
 use pulldown_latex::event::{Content, DelimiterType, Event, ScriptType, Visual};
 use pulldown_latex::{Parser, Storage};
 use std::borrow::Cow;
@@ -68,6 +70,13 @@ const SHIM_TEX: &str = concat!(
 /// pulldown-latex's own bounds, which stop a macro that uses itself, one doubling itself too.
 const DEPTH: usize = 64;
 const BYTES: usize = 1 << 20;
+
+/// How deep a formula's groups may nest: [`rewrite`] calls itself for each, and pulldown-latex
+/// reads the whole of one again at every level.
+const NESTING: usize = 256;
+
+/// Why a formula nesting deeper fails.
+const TOO_NESTED: &str = "groups nested too deep";
 
 /// Why a formula whose macros do not stop fails.
 const RECURSION: &str = "macro expansion limit exceeded (possible infinite recursion)";
@@ -227,6 +236,9 @@ pub(crate) fn may_define(text: &str) -> bool {
 /// `tex` with the macros it uses, `macros`' or its own, expanded and every class command
 /// pulldown-latex would misread rewritten, or why its macros cannot be expanded.
 pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &'static str> {
+    if nested(tex) > NESTING {
+        return Err(TOO_NESTED);
+    }
     let shim = ["\\bra", "\\ket", "\\bm"];
     let tex = match macros.0.is_empty() && !may_define(tex) && !shim.iter().any(|c| tex.contains(c))
     {
@@ -234,10 +246,41 @@ pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &
         false => expand(tex, macros)?,
     };
     let commands = ["\\math", "\\operatorname", "limits", "\\set"];
-    match commands.iter().any(|c| tex.contains(c)) {
-        true => Ok(Cow::Owned(rewrite(&tex))),
-        false => Ok(tex),
+    let packaged = packages::used(&tex);
+    if !packaged && !commands.iter().any(|c| tex.contains(c)) {
+        return Ok(tex);
     }
+    if nested(&tex) > NESTING {
+        return Err(TOO_NESTED);
+    }
+    if packaged && tex.len() > packages::BYTES {
+        return Err(packages::UNREAD);
+    }
+    let out = rewrite(&tex);
+    match packaged && packages::used(&out) {
+        true => Err(packages::UNREAD),
+        false => Ok(Cow::Owned(out)),
+    }
+}
+
+/// How deep `tex` nests its groups.
+fn nested(tex: &str) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0);
+    let mut chars = tex.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
 }
 
 /// A definition as accent reads it: the name it defines, without its backslash, whether it
@@ -505,12 +548,12 @@ fn name(s: &str) -> Option<(&str, &str)> {
 }
 
 /// An optional argument in brackets after any spaces, and what follows it.
-fn optional(s: &str) -> Option<(&str, &str)> {
+pub(super) fn optional(s: &str) -> Option<(&str, &str)> {
     delimited(s.trim_start().strip_prefix('[')?, "]")
 }
 
 /// `tex`, or an argument in it, with each class command rewritten.
-fn rewrite(tex: &str) -> String {
+pub(super) fn rewrite(tex: &str) -> String {
     let mut out = String::with_capacity(tex.len());
     let mut rest = tex;
     while let Some(i) = rest.find('\\') {
@@ -559,12 +602,19 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
             };
             Some((format!("{{\\{{\\,{}\\,\\}}}}", rewrite(&set)), rest))
         }
+        "text" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" => {
+            let (arg, rest) = argument(after)?;
+            Some((packages::text(name, arg)?, rest))
+        }
         _ if CLASSES.contains(&name) => {
             let (arg, rest) = argument(after)?;
             Some(class(name, arg, rest, first))
         }
         // `\sin\limits`: pulldown-latex takes `\limits` after `\mathop` alone of the functions.
         _ => {
+            if let Some(read) = packages::command(name, after) {
+                return Some(read);
+            }
             let next = after.trim_start();
             let modifier = next.starts_with('\\').then(|| control_sequence(next).0);
             if !matches!(modifier, Some("\\limits" | "\\nolimits")) {
@@ -911,7 +961,7 @@ fn content<T>(tex: &str, read: impl FnOnce(&Content) -> Option<T>) -> Option<T> 
 
 /// The control sequence `s` starts with, backslash included, and what follows it: the run of
 /// letters after the backslash, or the one character that is not a letter.
-fn control_sequence(s: &str) -> (&str, &str) {
+pub(super) fn control_sequence(s: &str) -> (&str, &str) {
     let name = &s[1..];
     let len = match name.find(|c: char| !c.is_ascii_alphabetic()) {
         Some(0) => name.chars().next().map_or(0, char::len_utf8),
@@ -923,7 +973,7 @@ fn control_sequence(s: &str) -> (&str, &str) {
 
 /// A command's argument, as TeX reads one after any spaces: a braced group's content, or a
 /// single token; and what follows it. `None` at the end of a group or for an unclosed one.
-fn argument(s: &str) -> Option<(&str, &str)> {
+pub(super) fn argument(s: &str) -> Option<(&str, &str)> {
     let s = s.trim_start();
     let Some(group) = s.strip_prefix('{') else {
         if s.starts_with('\\') {
@@ -950,7 +1000,7 @@ fn argument(s: &str) -> Option<(&str, &str)> {
 
 /// What `s` holds before `delimiter` outside any group, and what follows the delimiter, as TeX
 /// reads a delimited argument: a group that is the whole of it loses its braces.
-fn delimited<'a>(s: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
+pub(super) fn delimited<'a>(s: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
     let mut depth = 0;
     let mut chars = s.char_indices();
     while let Some((i, c)) = chars.next() {

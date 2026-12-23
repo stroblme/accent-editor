@@ -102,6 +102,10 @@ const FORMULAS: &[&str] = &[
     r"\sin\limits_x",
     r"\newcommand{\R}{\mathbb{R}} \R^n",
     r"\def\abs#1{\left|#1\right|} \abs{x}",
+    r"\qty{1.602(3)e-19}{\coulomb} \qtyrange{-10}{12345.6}{\degreeCelsius} \ang{1;2;3}",
+    r"\unit{\micro\ohm\per\metre\squared} \unit{J/(mol.K)} \qty{5}{\angstrom}",
+    r"\ce{^{227}_{90}Th+ + 1/2 SO4^2- <=>[$\Delta$][{by heat}] Fe^{III}2O3(s) + CO2 ^}",
+    r"\ce{CuSO4*5H2O <-> A-B=C#D v} \text{of \ce{H2O}}",
 ];
 
 #[test]

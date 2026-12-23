@@ -982,6 +982,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A remote vault's is its host's file, and a file outside a vault has none.
   Under LaTeX each formula is a group, so a definition made in one holds there alone, and in an org file one its LaTeX export should know too goes on a `#+LATEX_HEADER:` line (Org files).
   braket's `\bra`, `\ket`, `\braket` and `\set`, which MathJax loads by itself, and bm's `\bm` are known without a definition, `\set`'s first bar a `\mid` as MathJax's braket sets it, while `\usepackage` loads nothing, since no TeX stands behind the page.
+- **siunitx and mhchem's `\ce` are known without a definition** as well, and `markdown::packages` turns each into the plain LaTeX the formula engine takes, so every surface has them and a page's or the preamble's own definition of the name goes before them.
+  `\num`, `\ang`, `\unit`, `\qty`, their ranges and lists and the older `\si` and `\SI` family print as siunitx 3 does by default, with units as macros or written out, and options are read past, `per-mode` among them, except those that change what is meant, such as `sticky-per`.
+  `\ce` prints as MathJax's mhchem does, from the scripts, charges and states of a formula to its arrows, bonds and isotopes.
+  What they cannot read for certain shows the formula's source with a warning, since a wrong unit or formula is worse than none, and so does one that nests its groups past 256 levels, or has one of these commands and is longer than 16 KB.
 - Code blocks, fences and org src blocks alike, are coloured as the editor colours them.
   A block whose colours are not known yet is coloured once the page is in, the page's first block first and a slice of its colours a turn.
   A mermaid fence shows its source under a dim "Mermaid diagram" caption: drawing one is deferred (user decision 2026-10-22).

@@ -14,6 +14,7 @@ mod from_mathml;
 mod frontmatter;
 mod html;
 mod links;
+mod packages;
 mod page;
 mod spans;
 mod table;
