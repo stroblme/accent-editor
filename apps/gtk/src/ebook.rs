@@ -4,7 +4,6 @@
 
 use super::*;
 use accent_api::Pos;
-use accent_api::link::Stop;
 use accent_core::epub::Cached;
 use std::time::Instant;
 
@@ -78,11 +77,15 @@ impl App {
     pub(crate) fn read_book(self: &Rc<Self>, key: &str, how: Opened) {
         let (key, weak) = (key.to_string(), Rc::downgrade(self));
         glib::spawn_future_local(async move {
-            let Some(read) = weak.upgrade().map(|app| app.book_read(&key)) else {
+            let held = |app: Rc<App>| match app.doc_for(&key)? {
+                Doc::Loading(held) => Some(app.book_read(&key, &held.page)),
+                _ => None,
+            };
+            let Some(read) = weak.upgrade().and_then(held) else {
                 return;
             };
-            let read = read.await;
-            // Its tab closed meanwhile.
+            // Its tab closed meanwhile, or closed and was opened again, which reads for itself.
+            let Some(read) = read.await else { return };
             let Some(app) = weak.upgrade().filter(|app| app.holds(&key)) else {
                 return;
             };
@@ -93,33 +96,38 @@ impl App {
         });
     }
 
-    /// The book `key` read on a worker, its note and outline: a remote one's download counted in
-    /// the status bar, and a conversion that takes a moment said there as it runs.
+    /// The book `key` read on a worker for the tab `page`, its note and outline: a remote one's
+    /// download counted in the status bar, and a conversion that takes a moment said there as it
+    /// runs. Both end once that tab and every other one waiting on the book have closed, and the
+    /// answer is `None` (`open::Fetching`).
     fn book_read(
         self: &Rc<Self>,
         key: &str,
-    ) -> impl std::future::Future<Output = accent_api::Result<Read>> + use<> {
+        page: &adw::TabPage,
+    ) -> impl std::future::Future<Output = Option<accent_api::Result<Read>>> + use<> {
         let vault = self.vault().filter(|_| !doc::is_loose_key(key)).cloned();
+        let stop = self.fetch_for(key, page);
+        let (ended, page) = (Rc::downgrade(self), page.clone());
         let bytes = Arc::new(statusbar::Bytes::default());
         let name = doc::file_name(key).to_string();
         let key = key.to_string();
         let work = work::off_thread("book reader", {
-            let bytes = bytes.clone();
+            let (key, bytes, stop) = (key.clone(), bytes.clone(), stop.clone());
             move || {
                 let root = cache_root();
                 let cached = match vault {
-                    // ponytail: a download goes on after its tab closes, as no other read does;
-                    // join `App::fetching`, as `local_copy` does, if large remote books matter.
                     Some(vault) => {
                         let progress = |done, total| bytes.set(done, total);
-                        vault.read_ebook(&key, &root, &progress, &Stop::default())?
+                        vault.read_ebook(&key, &root, &progress, &stop)?
                     }
                     None => {
                         let path = PathBuf::from(&key);
                         let etag = Etag::of(&path)?;
                         let id = format!("{key}\0{}:{}:{}", etag.mtime_ns, etag.size, etag.ino);
                         let stem = accent_core::path::stem(&key);
-                        accent_core::epub::cache(&root, &id, &stem, || Ok(path), &|| false)?
+                        accent_core::epub::cache(&root, &id, &stem, || Ok(path), &|| {
+                            stop.stopped()
+                        })?
                     }
                 };
                 let rows = lang::outline_of(None, "book.md", &cached.text);
@@ -135,7 +143,7 @@ impl App {
                     (started.elapsed() > loading::OPENING).then(|| format!("{opening}…"))
                 })
             };
-            statusbar::counting(
+            let read = statusbar::counting(
                 move |text, running| {
                     if let Some(app) = say.upgrade() {
                         app.statusbar.set_transfer(text, running);
@@ -150,7 +158,11 @@ impl App {
                 work,
             )
             .await
-            .unwrap_or_else(|| Err(accent_core::Error::Io("the reader stopped".into()).into()))
+            .unwrap_or_else(|| Err(accent_core::Error::Io("the reader stopped".into()).into()));
+            if let Some(app) = ended.upgrade() {
+                app.fetch_ended(&key, &page);
+            }
+            (!stop.stopped()).then_some(read)
         }
     }
 
@@ -182,11 +194,16 @@ impl App {
         let Some(book) = rendered.book() else {
             return;
         };
-        let (rendered, read) = (Rc::downgrade(rendered), self.book_read(&book.key()));
+        let (rendered, read) = (
+            Rc::downgrade(rendered),
+            self.book_read(&book.key(), &rendered.page),
+        );
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let read = read.await;
-            let (Some(app), Some(rendered)) = (weak.upgrade(), rendered.upgrade()) else {
+            let (Some(read), Some(app), Some(rendered)) =
+                (read, weak.upgrade(), rendered.upgrade())
+            else {
                 return;
             };
             match (read, rendered.book()) {

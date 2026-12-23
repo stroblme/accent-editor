@@ -38,7 +38,8 @@ pub enum Opened {
 /// were asked for: one transfer, which the tabs waiting on it share and the last of them to close
 /// stops. A copy asked for meanwhile waits for that transfer rather than starting another, the
 /// file's stamp letting one through at a time (`Remote::fetch_with`), so a tab closing never
-/// throws away what another still waits on.
+/// throws away what another still waits on. A book being read is one as well
+/// (`App::book_read`), its conversion too.
 #[derive(Default)]
 pub(crate) struct Fetching {
     stop: Stop,
@@ -637,12 +638,7 @@ impl App {
         let remote = vault.as_ref().is_some_and(|v| v.is_remote());
         let (key, path, page) = (key.to_string(), path.to_path_buf(), page.clone());
         let stop = match remote {
-            true => self
-                .fetching
-                .borrow_mut()
-                .entry(key.clone())
-                .or_default()
-                .join(&page),
+            true => self.fetch_for(&key, &page),
             false => Stop::default(),
         };
         if remote {
@@ -683,11 +679,7 @@ impl App {
             .unwrap_or_else(|| Err(Core::Io("the fetch stopped".into()).into()));
             if let Some(app) = weak.upgrade() {
                 if remote {
-                    let mut fetching = app.fetching.borrow_mut();
-                    if fetching.get_mut(&key).is_some_and(|f| f.leave(&page)) {
-                        fetching.remove(&key);
-                    }
-                    drop(fetching);
+                    app.fetch_ended(&key, &page);
                     app.sync_opening();
                 }
                 // Stopped: no tab is left to show it.
@@ -696,6 +688,21 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The stop a copy or a read of `key` for the tab `page` runs under, until
+    /// [`App::fetch_ended`] (see [`Fetching`]).
+    pub(crate) fn fetch_for(&self, key: &str, page: &adw::TabPage) -> Stop {
+        let mut fetching = self.fetching.borrow_mut();
+        fetching.entry(key.to_string()).or_default().join(page)
+    }
+
+    /// What [`App::fetch_for`] began has ended, however it did.
+    pub(crate) fn fetch_ended(&self, key: &str, page: &adw::TabPage) {
+        let mut fetching = self.fetching.borrow_mut();
+        if fetching.get_mut(key).is_some_and(|f| f.leave(page)) {
+            fetching.remove(key);
+        }
     }
 
     /// End the downloads `page` was the last tab waiting on: it is closing.

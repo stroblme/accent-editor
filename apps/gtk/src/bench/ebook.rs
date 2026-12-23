@@ -235,11 +235,15 @@ async fn convert(app: &Rc<App>) {
     );
 }
 
-/// A book outside the vault, written over: it is read again.
+/// A book outside the vault: written over, it is read again; its tab closed while it converts, the
+/// conversion stops and leaves the cache as it was; and opened again right after, it reads.
 async fn outside(app: &Rc<App>) {
     use accent_core::epub::fixture;
-    let small = app.root().with_file_name("a.epub");
-    if let Err(e) = std::fs::write(&small, fixture::book()) {
+    let root = app.root();
+    let (small, long) = (root.with_file_name("a.epub"), root.with_file_name("b.epub"));
+    let written = std::fs::write(&small, fixture::book())
+        .and_then(|_| std::fs::write(&long, fixture::large(360)));
+    if let Err(e) = written {
         return println!("bench ebook outside wrote=false {e}");
     }
     let key = small.to_string_lossy().into_owned();
@@ -255,6 +259,28 @@ async fn outside(app: &Rc<App>) {
     .await;
     let rows: Vec<String> = book.rows().into_iter().map(|(_, text, _)| text).collect();
     println!("bench ebook outside changed {rows:?}");
+    let books = glib::user_cache_dir().join("accent/books");
+    let before = count(&books);
+    let key = long.to_string_lossy().into_owned();
+    let reading = || app.fetching.borrow().contains_key(&key);
+    for again in [false, true] {
+        app.open_path(&key);
+        until("ebook", "the conversion", 5000, reading).await;
+        if let Some(doc) = app.doc_for(&key) {
+            app.close_page(doc.page());
+        }
+        if again {
+            app.open_path(&key);
+            let shown = shown(app, &key, 60_000).await.is_some();
+            println!("bench ebook outside again shown={shown}");
+        } else {
+            until("ebook", "the conversion stopped", 60_000, || !reading()).await;
+            println!(
+                "bench ebook outside closed cache_unchanged={}",
+                count(&books) == before
+            );
+        }
+    }
 }
 
 /// `book`, a generated book of that many chapters of about 8 KB of markdown each or the path of
