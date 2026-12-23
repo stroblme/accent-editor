@@ -9,6 +9,7 @@
 
 mod annot;
 mod appearance;
+mod changed;
 mod clip;
 mod cos;
 mod doc;

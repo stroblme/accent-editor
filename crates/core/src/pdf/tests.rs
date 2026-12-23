@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+mod changed;
 mod doc;
 mod foreign_ink;
 mod forms;

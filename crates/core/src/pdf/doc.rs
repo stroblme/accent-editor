@@ -47,7 +47,7 @@ pub struct PdfDoc {
     repaired: bool,
     pub(super) cos: Objects,
     /// The update as pdfium was last opened over it, which a save writes after the base.
-    section: Arc<Vec<u8>>,
+    pub(super) section: Arc<Vec<u8>>,
 }
 
 impl Drop for PdfDoc {

@@ -78,9 +78,11 @@ pub enum Reply {
     },
     /// The search identified by `query` has looked at every page.
     Searched(u64),
-    /// The file was read: these are its page sizes. The first one arrives when the document is
-    /// opened, which is why a tab can be on screen before anything is known about it.
-    Reloaded(Vec<(f32, f32)>),
+    /// The file was read: these are its page sizes, and the pages that may show otherwise than
+    /// the document before showed them, `None` for every one (`PdfDoc::changed_pages`). The first
+    /// one arrives when the document is opened, which is why a tab can be on screen before
+    /// anything is known about it.
+    Reloaded(Vec<(f32, f32)>, Option<Vec<usize>>),
     /// Page sizes and remapping after an edit, including its inverse for Undo. Retain surviving
     /// renders instead of [`Reply::Reloaded`]'s full invalidation. `step` is stable across the
     /// edit, Undo and Redo.

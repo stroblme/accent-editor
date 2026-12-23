@@ -125,6 +125,51 @@ impl Pdf {
         self.xref.stream
     }
 
+    /// The objects this file holds otherwise than `before`, whose bytes are this file's up to
+    /// `parted`: added, freed or of another value, at the generation this file gives them (0 for
+    /// one freed). One both place at an offset before `parted` is the same and is not read, but
+    /// for the last of them, which may run on past it; every other is read from both and
+    /// compared, an object stream's members as themselves.
+    pub fn changed(&self, before: &Pdf, parted: u64) -> Result<Vec<Ref>> {
+        let early = |entry: Option<&Entry>| match entry {
+            Some(&Entry::InFile { offset, .. }) if offset < parted => Some(offset),
+            _ => None,
+        };
+        let last = (before.xref.entries.values())
+            .filter_map(|e| early(Some(e)))
+            .max();
+        let kept = |num: &u32| {
+            let (was, now) = (before.xref.entries.get(num), self.xref.entries.get(num));
+            was == now && early(now).is_some_and(|at| Some(at) != last)
+        };
+        let unread = |num: &u32| {
+            kept(num)
+                || matches!(self.xref.entries.get(num), Some(Entry::InStream { stream, .. })
+                    if kept(stream) && before.xref.entries.get(num) == self.xref.entries.get(num))
+        };
+        let nums: HashSet<u32> = (before.xref.entries.keys())
+            .chain(self.xref.entries.keys())
+            .copied()
+            .collect();
+        let mut out = Vec::new();
+        for num in nums.into_iter().filter(|num| !unread(num)) {
+            let (r, was) = (self.at(num), before.get(before.at(num))?);
+            if self.get(r)? != was {
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Object `num` at the generation the xref gives it.
+    fn at(&self, num: u32) -> Ref {
+        let generation = match self.xref.entries.get(&num) {
+            Some(&Entry::InFile { generation, .. }) => generation,
+            _ => 0,
+        };
+        Ref { num, generation }
+    }
+
     /// The object `r` names; null for a free or missing one, as the spec reads it. An object
     /// that is not where the xref puts it is [`Error::Broken`].
     pub fn get(&self, r: Ref) -> Result<Object> {

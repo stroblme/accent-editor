@@ -39,7 +39,7 @@ pub fn spawn(path: PathBuf, view: glib::SendWeakRef<PdfView>) -> Result<Sender<R
             loop {
                 match open(&path) {
                     Ok((doc, sizes)) => {
-                        send(&view, Reply::Reloaded(sizes));
+                        send(&view, Reply::Reloaded(sizes, None));
                         match render_loop(doc, path, &rx, &view, &mut erases) {
                             Some(left) => path = left,
                             None => return,
@@ -863,6 +863,7 @@ impl<'v> Session<'v> {
     fn read_again(&mut self) -> After {
         match open(&self.path) {
             Ok((fresh, sizes)) => {
+                let changed = fresh.changed_pages(&self.doc);
                 self.doc = fresh;
                 self.changed = false;
                 self.etag = accent_core::fs::Etag::of(&self.path).ok();
@@ -874,7 +875,7 @@ impl<'v> Session<'v> {
                 self.ink = Ink::default();
                 // The text moved with the document, so what was read of it goes.
                 self.glyphs.clear();
-                send(self.view, Reply::Reloaded(sizes));
+                send(self.view, Reply::Reloaded(sizes, changed));
                 After::Next
             }
             Err(why) => {

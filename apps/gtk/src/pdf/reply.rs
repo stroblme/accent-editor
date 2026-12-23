@@ -139,7 +139,7 @@ impl PdfTab {
                     f(self, &name, pages);
                 }
             }
-            Reply::Reloaded(sizes) => self.reloaded(sizes),
+            Reply::Reloaded(sizes, changed) => self.reloaded(sizes, changed),
             Reply::Failed(message) => {
                 #[cfg(feature = "bench")]
                 self.opens.set(self.opens.get() + 1);
@@ -301,8 +301,9 @@ impl PdfTab {
         });
     }
 
-    /// The file was read, on opening or again: its pages are these.
-    fn reloaded(self: &Rc<Self>, sizes: Vec<(f32, f32)>) {
+    /// The file was read, on opening or again: its pages are these, and `changed` those that may
+    /// show otherwise, `None` for every one.
+    fn reloaded(self: &Rc<Self>, sizes: Vec<(f32, f32)>, changed: Option<Vec<usize>>) {
         #[cfg(feature = "bench")]
         self.opens.set(self.opens.get() + 1);
         // Whatever the far end had that we did not is in hand now, so a refusal after
@@ -318,10 +319,21 @@ impl PdfTab {
         let anchor = anchor.clamped(sizes.len());
         self.drop_field();
         // The same pages, as another tab's ink or a LaTeX build leaves them: what is painted
-        // stays until its new render lands, so only what changed changes. Pages added, taken
-        // out or of another size are drawn afresh, every one of them.
+        // stays until its new render lands, so only what changed changes, and only the pages
+        // that changed are rendered again where the two files say which. Pages added, taken out
+        // or of another size are drawn afresh, every one of them.
         if self.view.has_sizes(&sizes) {
-            self.view.reread();
+            match changed {
+                Some(pages) => {
+                    for page in pages {
+                        let (w, h) = sizes[page];
+                        self.view
+                            .refresh_page(page, pdf::Rect::from_corners((0.0, 0.0), (w, h)));
+                    }
+                    self.thumbs.queue_draw();
+                }
+                None => self.view.reread(),
+            }
         } else {
             self.view.forget_textures();
             self.thumbs.forget_textures();
