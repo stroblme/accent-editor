@@ -4,7 +4,7 @@
 
 use pulldown_cmark::{Event, Parser};
 
-use super::atoms::uncommented;
+use super::atoms::{may_define, uncommented};
 use super::from_html::{Element, Node, attr, collapse};
 use super::{Macros, mathml, options};
 
@@ -38,8 +38,16 @@ fn bare(tex: &str) -> String {
     inner.trim().to_string()
 }
 
-/// Whether a note renders `tex` and reads it back as the one formula it is.
+/// The longest formula taken, in bytes: braces in each other cost pulldown-latex the square of
+/// their number, each time the note is shown.
+const LONGEST: usize = 8 << 10;
+
+/// Whether a note renders `tex` and reads it back as the one formula it is. One that defines a
+/// macro would define it for the whole note, and a few letters of it could write a megabyte.
 fn reads(tex: &str, display: bool) -> bool {
+    if tex.len() > LONGEST || may_define(tex) {
+        return false;
+    }
     let md = dollars(tex, display);
     let mut inside = Parser::new_ext(&md, options()).skip(1);
     let formula = match inside.next() {
@@ -129,7 +137,9 @@ fn joined(pieces: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let letter = |c: char| c.is_ascii_alphabetic();
     let mut out = String::new();
     for piece in pieces {
-        let command = out.ends_with(letter) && out.trim_end_matches(letter).ends_with('\\');
+        // No command is as long as forty letters, which a formula of letters alone may be.
+        let end = &out[out.floor_char_boundary(out.len().saturating_sub(40))..];
+        let command = end.ends_with(letter) && end.trim_end_matches(letter).ends_with('\\');
         if command && piece.as_ref().starts_with(letter) {
             out.push(' ');
         }

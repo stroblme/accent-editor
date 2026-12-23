@@ -70,10 +70,12 @@ The `accent-target` line is only an instruction to Accent, so it does not appear
 
 ## Clip a web page
 
-Run **Clip Link…** from the command palette to save a web page's address, title, author, date and description as a note.
+Run **Clip Link…** from the command palette to save a web page's address, title, author, date, description and article as a note.
 It takes the link at the caret or on the clipboard, and you can also right-click a link in the preview.
 The first clip writes the template `Clip.md` into your Templates Folder, where you can change what a clip looks like and where it goes.
 A clip template has an `accent-target:` line and a `{{url}}`, and it can use `{{title}}`, `{{site}}`, `{{description}}`, `{{author}}` and `{{published}}` as well.
+Put `{{content}}` on a line of its own, with an empty line before and after it, for the page's article.
+Some pages do not mark their article, and their clip has only the rest.
 If you clip an address again, Accent opens the note you already have and offers **Clip Again**.
 
 ## Preview and export

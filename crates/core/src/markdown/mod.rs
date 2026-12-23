@@ -28,8 +28,6 @@ pub use blocks::{BlockId, block_ids};
 pub(crate) use from_html::shown;
 /// What an org note's formatted paste is written with (`crate::org::from_html`).
 pub(crate) use from_html::{Anchors, Book, Page, Syntax, convert, heading};
-/// What a clipped page is read and its values written with (`crate::clip`).
-pub(crate) use from_html::{after_markup, escape, escape_pipes, find_ignoring_case};
 pub use from_html::{formatted, from_html, link_destination};
 pub use frontmatter::is_tag_char;
 /// What an org page is built and written with (`crate::org`).
@@ -193,7 +191,7 @@ pub fn code_blocks(text: &str) -> Vec<CodeBlock> {
 /// `ENABLE_HEADING_ATTRIBUTES` is deliberately absent: pulldown-cmark 0.13.4 panics on some
 /// setext headings while parsing an attribute block, and `{#custom-id}` after a heading is a
 /// pulldown-cmark extension nothing here uses. It renders as literal text instead.
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH

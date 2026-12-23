@@ -2721,7 +2721,7 @@ The `Ctrl` chords for application and document commands use GTK's `<Primary>` mo
   Anything else is the formatted paste below in a markdown note, and the ordinary paste in a column of carets and every code file.
 - **Formatted text pasted or dropped into a note becomes its Markdown or org** (user decisions 2026-11-13, 2026-11-17).
   Where another application copied HTML beside its text, as a browser, an office suite or Google Docs does, `Ctrl+V` writes what the HTML marks as Markdown, in one undo step, and a drop of it writes the same where it is let go.
-  Headings, paragraphs, lists, quotes, code blocks, GFM tables and rules come over, and so do bold, italic, strikethrough, inline code, links and pictures on the web, while underline, sub- and superscript stay the HTML a note keeps (`<u>`, `<sub>`, `<sup>`) and colours, fonts and sizes are left out.
+  Headings, paragraphs, lists, quotes, code blocks, GFM tables and rules come over, and so do bold, italic, strikethrough, inline code, links to the web and to mail addresses, and pictures on the web, while underline, sub- and superscript stay the HTML a note keeps (`<u>`, `<sub>`, `<sup>`) and colours, fonts and sizes are left out.
   The core reads the HTML (`markdown::from_html`) with the tag reader a diagram's labels use, so a style counts as its tag does and Google Docs' `font-weight` on a span is bold.
   Text is escaped only where a note would read it as markup, so `$x$`, `[[x]]` and `<script>` stay text.
   An org note gets org from the same reading (`org::from_html`), with headings as stars, `*bold*`, `/italic/`, `+struck+`, `_underlined_`, `^{sup}` and `_{sub}`, `=code=`, `[[url][text]]`, a picture as `[[url]]`, `#+begin_quote` and `#+begin_src` blocks and org's tables, while a heading inside a list item or a quote is its bold text and a pipe in a cell is `\vert{}`.
@@ -2934,9 +2934,13 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Every `{{cursor}}` is a stop: the first takes the caret, Tab moves to the next and past the last to the template's end, Shift+Tab back, Escape leaves the rest.
   So a template asks for its fields in the editor, with `#` and `[[` completion, rather than in a dialog, and Templater's prompts and pickers are left out.
   Stops and a completion's placeholders are all Tab walks: GtkSourceView gets no snippet files, so Tab after a word expands nothing.
-- Clip Link… writes a web page's address and what the page says of itself into a new note, through a template that names `{{url}}` and an `accent-target:`.
+- Clip Link… writes a web page's address, what the page says of itself and its article into a new note, through a template that names `{{url}}` and an `accent-target:`.
   Its dialog takes the web link at the caret or else the one on the clipboard, and asks for a template only where there are several.
   Such a template also has `{{site}}`, `{{description}}`, `{{author}}` and `{{published}}`, and it is left out of New from Template and has no command of its own, since only a clip can fill it.
+- `{{content}}` is the page's article as the Markdown a paste of it would be, where it stands as a paragraph of its own in the template, and nothing anywhere else.
+  The article is the page's only `<article>` or else its `<main>` without that one's header, and a page that marks neither leaves no gap (user decision 2026-12-23, no readability crate).
+  Navigation, asides, footers, forms, buttons and what the page hides stay out, a formula comes as TeX, and a picture stays a link to the web.
+  It ends with an `…` after 2 MB, so no page fills a vault.
 - The first clip of a vault without such a template writes `Clip.md` into the Templates folder as a file like any other, and its toast offers Open Template (user decision 2026-12-23, no hidden built-in).
   It makes the folder where there is none, takes `Clip 1.md` where the name is another file's, and writes the note first, so a clip that fails leaves no template behind.
 - The address is kept as it was given, without its fragment and its tracking parameters, and one clipped before opens its note with Clip Again on the toast (user decisions 2026-12-23).
@@ -2944,7 +2948,9 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - A PDF, a picture or another file at the address is said and nothing is written, and a page that does not come offers Clip Address Only.
   This machine fetches the page, on a remote vault too, with no cookies and no script run, on a status bar line with a Stop.
 - Everything a page says is hostile until it is text.
-  A value stands on one line, quoted in front matter and escaped in the body, and is one file name in the target, so a page can write no heading, link, tag, placeholder, folder or directive of its own.
+  A value stands on one line, quoted in front matter and escaped in the body, and is one file name in the target, so a page can write no heading, link, placeholder, folder or directive of its own there.
+  The article's links lead to the web or to a mail address and nowhere else, since an `accent://` one would act in the vault, and no block of it is a saved search.
+  Pastes and ebooks go through the same reader and keep to the same rules.
 - A page that names a DOI offers Add Reference… for the bibliography in front or in the pane, with the DOI and the page's PDF address filled in.
 - The placeholders are strftime's — `{{date}}`, `{{time}}`, `{{date:%Y-%m-%d}}`, a signed day offset `{{date-1}}` / `{{date+3:%A}}`, `{{title}}`, `{{cursor}}`: one small mapping instead of a moment.js subset.
 - **Rename and New File are one rule**: both take the name as typed, read `/` as a path from the folder they were opened on, create the folders it names as New Folder would, and show the vault-relative destination in a dim line under the entry, the only place `../Archive/note.md` says where it lands.

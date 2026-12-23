@@ -205,9 +205,18 @@ async fn fetch(url: &str, cancel: &gio::Cancellable) -> Result<Page, Refused> {
     }
     let bytes =
         (web::read(&message, &stream, LIMIT, cancel, None).await).map_err(Refused::Failed)?;
-    let read = move || Page::read(&decode(&bytes, header.as_deref()));
+    // Where a redirect led, to which the page's own addresses are relative.
+    let at = message.uri().and_then(|at| clip::address(&at.to_str()));
+    let at = at.unwrap_or_else(|| url.to_string());
+    let read = move || Page::read(&decode(&bytes, header.as_deref()), &at, &resolved);
     (crate::work::off_thread("clipped page", read).await)
         .ok_or_else(|| Refused::Failed("the page could not be read".into()))
+}
+
+/// The whole address of `address` on a page at `base`, its percent-encoding as the page has it.
+fn resolved(base: &str, address: &str) -> Option<String> {
+    let whole = glib::Uri::resolve_relative(Some(base), address, glib::UriFlags::ENCODED);
+    whole.ok().map(|whole| whole.to_string())
 }
 
 /// A page's bytes as text, in the encoding it says it is in, else UTF-8 where it reads as that,
@@ -293,7 +302,13 @@ mod tests {
                 "Set-Cookie: a=b\r\nLocation: /to\r\n",
                 Vec::new(),
             ),
-            ("200 OK", "", "<title>Straße</title>".into()),
+            (
+                "200 OK",
+                "",
+                "<title>Straße</title><main><a href='../b?x=%26&y=ä#c'>b</a> \
+                 <a href='//e.org/d e'>d</a> <a href='accent://task/1'>t</a></main>"
+                    .into(),
+            ),
             (
                 "200 OK",
                 "Content-Type: application/pdf\r\n",
@@ -322,8 +337,11 @@ mod tests {
                 !asked.contains("cookie:") && !asked.contains("referer:"),
                 "{asked}"
             );
-            // A redirect is followed, no cookie of it kept.
-            assert_eq!(fetch(&at("/from"), &cancel).await.unwrap().title, "Straße");
+            // A redirect is followed, no cookie of it kept, and the page's links are its own.
+            let page = fetch(&at("/from/here/"), &cancel).await.unwrap();
+            assert_eq!(page.title, "Straße");
+            let links = format!("[b]({url}/b?x=%26&y=%C3%A4#c) [d](http://e.org/d%20e) t");
+            assert_eq!(page.content, links);
             let asked: Vec<String> = requests.iter().take(2).collect();
             assert!(asked[1].starts_with("GET /to "), "{asked:?}");
             assert!(

@@ -270,8 +270,8 @@ pub fn formatted(html: &str) -> Option<&str> {
 }
 
 /// A link's destination as written: literally where it reads back whole, otherwise between `<`
-/// and `>` with those escaped, for an address with a space or a parenthesis left open or shut
-/// once too often.
+/// and `>` with those escaped, for an address with a space, a backslash or a parenthesis left
+/// open or shut once too often.
 pub fn link_destination(url: &str) -> String {
     let mut depth = 0i32;
     let balanced = url.chars().all(|c| {
@@ -282,9 +282,12 @@ pub fn link_destination(url: &str) -> String {
         };
         depth >= 0
     }) && depth == 0;
-    match balanced && !url.contains([' ', '<', '>']) {
+    match balanced && !url.contains([' ', '<', '>', '\\']) {
         true => url.to_string(),
-        false => format!("<{}>", url.replace('<', "\\<").replace('>', "\\>")),
+        false => {
+            let escaped = url.replace('\\', "\\\\");
+            format!("<{}>", escaped.replace('<', "\\<").replace('>', "\\>"))
+        }
     }
 }
 
@@ -463,6 +466,17 @@ pub(crate) enum Node {
 /// were not there, its text kept.
 const MAX_DEPTH: usize = 200;
 
+/// How deep lists and quotes are written in each other, each making every line in it longer: one
+/// deeper is its content alone.
+const MAX_NESTED: usize = 32;
+
+/// The empty cells a table is given to keep its columns in line, at most.
+const MAX_CELLS: usize = 1 << 20;
+
+/// The tags without an end that are looked for, each to the end of the page: past them a `<` is
+/// text.
+const UNFINISHED: usize = 32;
+
 /// The elements whose content is never text: skipped whole.
 const SKIPPED: [&str; 9] = [
     "head", "title", "style", "script", "template", "noscript", "svg", "math", "iframe",
@@ -552,6 +566,19 @@ pub(crate) fn find_ignoring_case(s: &str, needle: &str) -> Option<usize> {
     (s.as_bytes().windows(needle.len())).position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
+/// The tag `s` starts with and the text after it, `tries` counting those without an end down
+/// ([`UNFINISHED`]).
+fn read_tag<'a>(s: &'a str, tries: &mut usize) -> Option<(Tag<'a>, &'a str)> {
+    let opens =
+        |s: &str| (s.trim_start_matches(['<', '/'])).starts_with(|c: char| c.is_ascii_alphabetic());
+    if *tries == 0 || !s.starts_with('<') || !opens(&s[..s.floor_char_boundary(3)]) {
+        return None;
+    }
+    let tag = Tag::read(s);
+    *tries -= usize::from(tag.is_none());
+    tag
+}
+
 /// Read `tag` by its local name, as XHTML may write one with a prefix (`<svg:svg>`).
 fn unprefixed(tag: &mut Tag) {
     if let Some(name) = tag.attrs.strip_prefix(':') {
@@ -563,11 +590,10 @@ fn unprefixed(tag: &mut Tag) {
 
 /// Where the drawing ends that `rest` starts with, past its own end tag.
 fn drawing_end(rest: &str) -> Option<usize> {
-    let mut depth = 0;
-    let mut at = 0;
+    let (mut depth, mut at, mut tries) = (0, 0, UNFINISHED);
     loop {
         at += rest[at..].find('<')?;
-        let Some((mut tag, after)) = Tag::read(&rest[at..]) else {
+        let Some((mut tag, after)) = read_tag(&rest[at..], &mut tries) else {
             at += 1;
             continue;
         };
@@ -597,12 +623,13 @@ fn parse(html: &str, styles: Option<Styles>) -> Element {
     stack[0].look.size = 1.0;
     let mut rest = html;
     let mut drawings = ebook;
+    let mut tries = UNFINISHED;
     while let Some((c, len)) = html_char(rest) {
         if let Some(comment) = rest.strip_prefix("<!--") {
             rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
         } else if rest.starts_with("<!") || rest.starts_with("<?") {
             rest = rest.find('>').map_or("", |end| &rest[end + 1..]);
-        } else if let Some((mut tag, after)) = Tag::read(rest) {
+        } else if let Some((mut tag, after)) = read_tag(rest, &mut tries) {
             if ebook {
                 unprefixed(&mut tag);
             }
@@ -649,7 +676,8 @@ fn parse(html: &str, styles: Option<Styles>) -> Element {
                 {
                     close(&mut stack, at);
                 }
-                let attrs = attributes(tag.attrs);
+                let mut attrs = attributes(tag.attrs);
+                attrs.iter_mut().for_each(|(_, value)| value.retain(kept));
                 let parent = stack.last().map_or(Look::default(), |e| e.look);
                 let mut look = Look::of(&tag, &attrs, parent);
                 if let Some(styles) = styles {
@@ -672,6 +700,7 @@ fn parse(html: &str, styles: Option<Styles>) -> Element {
         } else {
             let children = &mut stack.last_mut().expect("the root stays").children;
             match children.last_mut() {
+                _ if !kept(c) => {}
                 Some(Node::Text(text)) => text.push(c),
                 _ => children.push(Node::Text(c.to_string())),
             }
@@ -739,7 +768,8 @@ fn carries_formatting(root: &Element) -> bool {
                                 | "blockquote"
                                 | "hr"
                         )
-                        || (child.name == "a" && attr(&child.attrs, "href").is_some_and(linkable));
+                        || (child.name == "a"
+                            && address(child, "href").is_some_and(|href| linkable(&href)));
                     scan(child, found);
                 }
                 // Only an ebook's page has any other.
@@ -752,27 +782,36 @@ fn carries_formatting(root: &Element) -> bool {
     found.free && found.formatted
 }
 
-/// Whether a link to `href` is worth keeping: an address with a scheme, not a script's.
-fn linkable(href: &str) -> bool {
-    let Some((scheme, _)) = href.trim().split_once(':') else {
-        return false;
-    };
-    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-        && !["javascript", "vbscript", "data"].contains(&scheme.to_ascii_lowercase().as_str())
+/// Whether a note keeps `c`: no control character, of which GTK takes a NUL for the text's end.
+fn kept(c: char) -> bool {
+    !c.is_control() || c.is_ascii_whitespace()
+}
+
+/// The address attribute `name` holds, without the line breaks a browser drops too.
+fn address(e: &Element, name: &str) -> Option<String> {
+    let address = attr(&e.attrs, name)?.trim();
+    Some(address.chars().filter(|c| !c.is_control()).collect())
+}
+
+/// Whether a link to `href` is kept: one to the web or a mail address. Any other leads into a
+/// program, accent itself among them (`accent://task/1` ticks a box).
+pub(crate) fn linkable(href: &str) -> bool {
+    on_web(href) || starts_as(href, "mailto:")
+}
+
+/// Whether `address` is on the web.
+pub(crate) fn on_web(address: &str) -> bool {
+    starts_as(address, "https://") || starts_as(address, "http://")
+}
+
+fn starts_as(address: &str, scheme: &str) -> bool {
+    (address.get(..scheme.len())).is_some_and(|head| head.eq_ignore_ascii_case(scheme))
 }
 
 /// A picture's address, where it is on the web; one held in the HTML (`data:`) or in a file the
 /// copying application made has none a note could keep.
-fn web_src(img: &Element) -> Option<&str> {
-    let src = attr(&img.attrs, "src")?.trim();
-    let web = ["http://", "https://"].iter().any(|scheme| {
-        src.get(..scheme.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
-    });
-    web.then_some(src)
+fn web_src(img: &Element) -> Option<String> {
+    address(img, "src").filter(|src| on_web(src))
 }
 
 /// Whitespace as HTML shows it outside `<pre>`: each stretch of it one space.
@@ -830,8 +869,9 @@ struct Writer<'a, S> {
     cell: bool,
     /// In a link's text, where another link can only be text.
     link: bool,
-    /// In a list item or a quote, where a syntax may hold no heading ([`Syntax::NESTED_HEADINGS`]).
-    nested: bool,
+    /// How many list items and quotes this is in, where a syntax may hold no heading
+    /// ([`Syntax::NESTED_HEADINGS`]).
+    nested: usize,
     /// The last link written that shows its own address, as it is written.
     address: Option<String>,
     /// The book this is a page of ([`Page::write`]).
@@ -946,12 +986,12 @@ impl<S: Syntax> Writer<'_, S> {
                     self.note(*n, e);
                 }
             }
-            if line.is_empty() && !self.nested && !self.cell {
+            if line.is_empty() && self.nested == 0 && !self.cell {
                 out.append(&mut self.notes);
             }
         }
         self.paragraphs(&mut line, parent.look.align, &mut out);
-        if !self.nested && !self.cell {
+        if self.nested == 0 && !self.cell {
             out.append(&mut self.notes);
         }
         out
@@ -959,9 +999,11 @@ impl<S: Syntax> Writer<'_, S> {
 
     /// [`Writer::blocks`] in a list item or a quote.
     fn nested_blocks(&mut self, nodes: &[Node], parent: &Element) -> Vec<Block> {
-        let outer = (std::mem::replace(&mut self.nested, true), self.room);
+        let room = self.room;
+        self.nested += 1;
         let blocks = self.blocks(nodes, parent);
-        (self.nested, self.room) = outer;
+        self.nested -= 1;
+        self.room = room;
         blocks
     }
 
@@ -971,7 +1013,7 @@ impl<S: Syntax> Writer<'_, S> {
         let paragraph = |md: String| Block { md, list: false };
         match e.name.as_str() {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                if !self.cell && (S::NESTED_HEADINGS || !self.nested) =>
+                if !self.cell && (S::NESTED_HEADINGS || self.nested == 0) =>
             {
                 let mut line = Vec::new();
                 self.contents(e, &mut line);
@@ -990,7 +1032,7 @@ impl<S: Syntax> Writer<'_, S> {
                     self.place();
                 }
             }
-            "ul" | "ol" | "li" if !self.cell => {
+            "ul" | "ol" | "li" if !self.cell && self.nested < MAX_NESTED => {
                 let list = match e.name.as_str() {
                     // An item outside any list.
                     "li" => items(vec![self.nested_blocks(&e.children, e)], None),
@@ -1003,7 +1045,7 @@ impl<S: Syntax> Writer<'_, S> {
                     });
                 }
             }
-            "blockquote" if !self.cell => {
+            "blockquote" if !self.cell && self.nested < MAX_NESTED => {
                 let inner = join(&self.nested_blocks(&e.children, e), false);
                 if !inner.is_empty() {
                     out.push(paragraph(S::quote(&inner)));
@@ -1047,11 +1089,13 @@ impl<S: Syntax> Writer<'_, S> {
                     }
                 }
                 Node::Note(n, e) => self.note(*n, e),
-                Node::Element(nested) if matches!(nested.name.as_str(), "ul" | "ol") => {
-                    let block = Block {
-                        md: self.list(nested),
-                        list: true,
-                    };
+                Node::Element(nested)
+                    if matches!(nested.name.as_str(), "ul" | "ol") && self.nested < MAX_NESTED =>
+                {
+                    self.nested += 1;
+                    let md = self.list(nested);
+                    self.nested -= 1;
+                    let block = Block { md, list: true };
                     match found.last_mut() {
                         Some(item) => item.push(block),
                         None => found.push(vec![block]),
@@ -1061,8 +1105,10 @@ impl<S: Syntax> Writer<'_, S> {
                 other => found.push(self.nested_blocks(std::slice::from_ref(other), list)),
             }
         }
+        // A number longer than nine digits starts no list.
         let start = attr(&list.attrs, "start").and_then(|s| s.trim().parse().ok());
-        items(found, (list.name == "ol").then_some(start.unwrap_or(1)))
+        let start = start.filter(|&n| n < 100_000_000).unwrap_or(1);
+        items(found, (list.name == "ol").then_some(start))
     }
 
     /// `<pre>` as a block of code, named for its language where a class says it (`language-rust`,
@@ -1098,6 +1144,11 @@ impl<S: Syntax> Writer<'_, S> {
                     .find_map(|prefix| class.strip_prefix(prefix))
             })
         });
+        // One word, which ends no fence, and no saved search, whose block runs its text.
+        let lang = lang.filter(|lang| {
+            let word = |c: char| c.is_ascii_alphanumeric() || "_+#.-".contains(c);
+            lang.chars().all(word) && !lang.eq_ignore_ascii_case("search")
+        });
         S::code_block(lang.unwrap_or_default(), code)
     }
 
@@ -1118,6 +1169,7 @@ impl<S: Syntax> Writer<'_, S> {
             out.extend(self.blocks(&caption.children, caption));
         }
         let mut written: Vec<Vec<String>> = Vec::new();
+        let mut room = MAX_CELLS;
         for row in rows {
             let mut cells = Vec::new();
             for cell in row {
@@ -1130,7 +1182,9 @@ impl<S: Syntax> Writer<'_, S> {
                 let span: usize = attr(&cell.attrs, "colspan")
                     .and_then(|s| s.trim().parse().ok())
                     .unwrap_or(1);
-                cells.extend(std::iter::repeat_n(String::new(), span.clamp(1, 100) - 1));
+                let empty = (span.clamp(1, 100) - 1).min(room);
+                room -= empty;
+                cells.extend(std::iter::repeat_n(String::new(), empty));
             }
             written.push(cells);
         }
@@ -1138,13 +1192,16 @@ impl<S: Syntax> Writer<'_, S> {
         if width == 0 {
             return out;
         }
-        let line = |cells: &[String]| {
-            let mut padded = cells.to_vec();
-            padded.resize(width, String::new());
-            format!("| {} |", padded.join(" | "))
-        };
+        // The header as wide as the rule under it, which makes them a table.
+        let whole = width * written.len() <= MAX_CELLS;
+        for (i, cells) in written.iter_mut().enumerate() {
+            if i == 0 || whole {
+                cells.resize(width, String::new());
+            }
+        }
+        let line = |cells: &Vec<String>| format!("| {} |", cells.join(" | "));
         let mut md = vec![line(&written[0]), S::table_rule(width)];
-        md.extend(written[1..].iter().map(|row| line(row)));
+        md.extend(written[1..].iter().map(line));
         out.push(Block {
             md: md.join("\n"),
             list: false,
@@ -1161,9 +1218,7 @@ impl<S: Syntax> Writer<'_, S> {
             "annotation" => {}
             "img" => {
                 let alt = attr(&e.attrs, "alt").unwrap_or_default();
-                let src = web_src(e)
-                    .map(str::to_string)
-                    .or_else(|| attr(&e.attrs, "src").and_then(|src| self.resolved(src)));
+                let src = web_src(e).or_else(|| self.resolved(&address(e, "src")?));
                 match src {
                     Some(src) => {
                         let mut md = S::image(&src, &collapse(alt), self.link);
@@ -1190,10 +1245,9 @@ impl<S: Syntax> Writer<'_, S> {
                 line.push(Piece::Markdown(tick.into(), Look::default()));
             }
             "a" => {
-                let href = attr(&e.attrs, "href").map(str::trim);
-                let href = match href {
-                    Some(h) if linkable(h) => Some(h.to_string()),
-                    Some(h) => self.resolved(h),
+                let href = match address(e, "href") {
+                    Some(h) if linkable(&h) => Some(h),
+                    Some(h) => self.resolved(&h),
                     None => None,
                 };
                 let Some(href) = href.filter(|_| !self.link) else {
@@ -1259,7 +1313,7 @@ impl<S: Syntax> Writer<'_, S> {
             };
             let mut md = self.render(&rest[..end], base, breaks);
             if !md.is_empty() {
-                let page = !self.nested && !self.cell;
+                let page = self.nested == 0 && !self.cell;
                 if let Some(usual) = self.usual().filter(|_| page) {
                     let picture = md.trim_start_matches('[').starts_with("![") && md.ends_with(')');
                     if !picture && self.room.is_some_and(|room| room > usual.room + 0.95) {
@@ -1442,7 +1496,7 @@ fn push_text(line: &mut Vec<Piece>, text: &str, look: Look) {
 }
 
 /// Whether a formula is in `e`.
-fn holds_math(e: &Element) -> bool {
+pub(crate) fn holds_math(e: &Element) -> bool {
     e.children.iter().any(|node| match node {
         Node::Element(e) => holds_math(e),
         Node::Formula(..) => true,
@@ -1634,6 +1688,69 @@ mod tests {
         for tag in ["div", "b", "blockquote", "li"] {
             let html = format!("<h1>top</h1>{}<i>deep", format!("<{tag}>").repeat(50_000));
             assert!(from_html(&html).unwrap().contains("deep"), "{tag}");
+        }
+    }
+
+    /// Nothing of a page acts: no address but the web's and mail's, which none can end early or
+    /// break off, no saved search, and no character a note cannot hold.
+    #[test]
+    fn a_page_brings_nothing_that_acts() {
+        for (html, md) in [
+            ("<b>b</b> <a href='accent://task/1'>t</a>", "**b** t"),
+            ("<b>b</b> <a href='zotero://x'>t</a>", "**b** t"),
+            ("<b>b</b> <a href='java\nscript:x'>t</a>", "**b** t"),
+            (
+                "<a href='ht\ntp://a.org/&#10;b'>t</a>",
+                "[t](http://a.org/b)",
+            ),
+            ("<a href='http://a.org/&#0;b'>t</a>", "[t](http://a.org/b)"),
+            (
+                r"<a href='http://a.org/(\)'>t</a>",
+                r"[t](<http://a.org/(\\)>)",
+            ),
+            ("<a href='MAILTO:a@b.org'>t</a>", "[t](MAILTO:a@b.org)"),
+            ("<b>a&#0;&#27;b</b>", "**ab**"),
+            (
+                "<img src='http://a.org/&#0;' alt='a&#0;'>",
+                "![a](http://a.org/)",
+            ),
+            (
+                "<p>a</p><pre class='language-Search'>path:x</pre>",
+                "a\n\n```\npath:x\n```",
+            ),
+            (
+                "<p>a</p><pre lang='c\n```\n[x](y)'>path:x</pre>",
+                "a\n\n```\npath:x\n```",
+            ),
+            (
+                "<ol start=18446744073709551615><li>a<li>b</ol>",
+                "1. a\n2. b",
+            ),
+        ] {
+            assert_eq!(from_html(html).as_deref(), Some(md), "{html}");
+        }
+    }
+
+    /// A page made to cost more than it is long: tags without an end, each looked for to the end
+    /// of the page, columns without number, and a quote or list in each other, every line of the
+    /// innermost one longer for each.
+    #[test]
+    fn a_page_costs_what_it_is_long() {
+        let lines = "a<br>".repeat(20_000);
+        for html in [
+            format!("<b>b</b>{}", "<a ".repeat(100_000)),
+            format!("<b>b</b>{}", "<a \"".repeat(100_001)),
+            format!("<table>{}</table>", "<tr><td colspan=100>a".repeat(20_000)),
+            format!(
+                "<table><tr>{}</tr>{}</table>",
+                "<td>a".repeat(5_000),
+                "<tr><td>a".repeat(5_000)
+            ),
+            format!("{}{lines}", "<blockquote>".repeat(190)),
+            format!("{}{lines}", "<ol start=99999999><li>".repeat(95)),
+        ] {
+            let md = from_html(&html).unwrap();
+            assert!(md.len() < 10 << 20, "{} of {}", md.len(), &html[..40]);
         }
     }
 

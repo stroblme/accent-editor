@@ -12,6 +12,12 @@ bench clip |
 bench clip | # Qubits: a \[\[review\]\]
 bench clip | 
 bench clip | What is known, and \*what is not\*.
+bench clip | 
+bench clip | See [Figure 1](SITE/fig/1), not this.
+bench clip | 
+bench clip | ```
+bench clip | path:refs
+bench clip | ```
 bench clip template Templates/Clip.md
 bench clip | ---
 bench clip | accent-target: {{title}}.md
@@ -24,6 +30,8 @@ bench clip |
 bench clip | # {{title}}
 bench clip | 
 bench clip | {{description}}
+bench clip | 
+bench clip | {{content}}
 bench clip reference ["10.1234/qubits", "https://example.org/qubits.pdf"]
 bench clip toasts before ["Already clipped as Qubits a review.md"]
 bench clip second Qubits a review 1.md same=true

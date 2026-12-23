@@ -14,7 +14,9 @@ const PAPER: &str = r#"<!doctype html><html><head><title>Journal | Paper</title>
 <meta property="article:published_time" content="2024-05-06T07:08:09Z">
 <meta name="citation_doi" content="10.1234/qubits">
 <meta name="citation_pdf_url" content="https://example.org/qubits.pdf">
-</head><body><p>The paper.</p></body></html>"#;
+</head><body><nav>Journal</nav><article><h1>Qubits: a [[review]]</h1>
+<p>See <a href="fig/1">Figure 1</a>, not <a href="accent://task/1">this</a>.</p>
+<pre class="language-search">path:refs</pre></article></body></html>"#;
 
 /// See `ACCENT_BENCH_CLIP` in `mod.rs`.
 pub(super) fn bench_clip(app: &Rc<App>) {
