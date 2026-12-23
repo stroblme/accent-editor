@@ -1,11 +1,11 @@
 //! `ACCENT_BENCH_CONFIG`: `config.toml` as a hand leaves it. `=reread`: a file that stops parsing
 //! is told once in a toast, and told again once it went back to what accent wrote and broke a
-//! second time. `=aside`: a `config.toml.broken` naming `agent_dirs` raises the window's banner,
-//! whose button opens it beside `config.toml`, while the vault has no limit of its own, and the
-//! banner goes once the file is deleted and stays down for one that names none. `=remote`, on a
-//! vault at an `ssh://` address whose host never answers: the window, its Preferences and Select
-//! Python Environment read and write the address's entry, never the one of a vault on this machine
-//! at the host's path.
+//! second time. `=start`: so is one that did not parse as accent started and stayed where it is.
+//! `=aside`: a `config.toml.broken` naming `agent_dirs` raises the window's banner, whose button
+//! opens it beside `config.toml`, while the vault has no limit of its own, and the banner goes once
+//! the file is deleted and stays down for one that names none. `=remote`, on a vault at an `ssh://`
+//! address whose host never answers: the window, its Preferences and Select Python Environment read
+//! and write the address's entry, never the one of a vault on this machine at the host's path.
 
 use super::*;
 
@@ -14,9 +14,10 @@ pub(super) fn bench_config(app: &Rc<App>, step: &str) {
     glib::spawn_future_local(async move {
         match step.as_str() {
             "reread" => reread(&app).await,
+            "start" => start(&app).await,
             "aside" => aside(&app).await,
             "remote" => remote(&app).await,
-            _ => eprintln!("ACCENT_BENCH_CONFIG=reread|aside|remote"),
+            _ => eprintln!("ACCENT_BENCH_CONFIG=reread|start|aside|remote"),
         }
         bench_quit(&app);
     });
@@ -58,6 +59,15 @@ async fn reread(app: &Rc<App>) {
         toasts()
     );
     let _ = std::fs::write(&file, &written);
+}
+
+async fn start(app: &Rc<App>) {
+    let told = || {
+        let shown = app.toasts.shown();
+        shown.iter().filter(|t| t.contains("config.toml")).count()
+    };
+    until("config", "start", 5000, || told() == 1).await;
+    println!("bench config start told={}", told());
 }
 
 async fn aside(app: &Rc<App>) {

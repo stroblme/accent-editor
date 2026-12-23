@@ -289,7 +289,8 @@ impl Shell {
     }
 
     /// Merge valid external config with pending local edits and apply only changes.
-    /// Report invalid input once, retain current settings and suspend writes until it parses.
+    /// Report invalid input once, in the first window there is to say it, retain current settings
+    /// and suspend writes until it parses.
     fn config_file_changed(self: &Rc<Self>) {
         // Whatever the file holds now, accent's own write included.
         self.show_broken_limits();
@@ -317,19 +318,22 @@ impl Shell {
                 }
             }
             Err(e) => {
-                if self.config_broken.replace(true) {
+                if self.config_broken.get() {
                     return;
                 }
-                tracing::warn!("{e:#}; keeping the running settings, and not writing the file");
+                // The window opened last where the one in front is the start screen, which shows
+                // no toast; `add_window` asks again where there is none yet.
                 let app = gio::Application::default()
                     .and_downcast::<gtk::Application>()
                     .and_then(|gtk_app| gtk_app.active_window())
-                    .and_then(|window| self.app_at(&window));
-                if let Some(app) = app {
-                    app.toast(
-                        "Cannot read config.toml. Fix the file to save your preference changes",
-                    );
-                }
+                    .and_then(|window| self.app_at(&window))
+                    .or_else(|| self.windows.borrow().last().cloned());
+                let Some(app) = app else {
+                    return;
+                };
+                self.config_broken.set(true);
+                tracing::warn!("{e:#}; keeping the running settings, and not writing the file");
+                app.toast("Cannot read config.toml. Fix the file to save your preference changes");
             }
         }
     }
@@ -656,6 +660,9 @@ impl Shell {
             }
         });
         self.windows.borrow_mut().push(app.clone());
+        // A file that did not parse as accent started and stayed in its place (`Config::load`) is
+        // told here, as one broken since is.
+        self.config_file_changed();
         Some(app)
     }
 

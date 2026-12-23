@@ -468,13 +468,18 @@ drill_commands() {
 }
 
 # A config.toml that stops parsing is told once, and again after it went back to what accent wrote
-# and broke once more (DESIGN.md, Preferences).
+# and broke once more, and so is one a start could not read and leaves in its place (DESIGN.md,
+# Preferences).
 drill_config() {
 	launch 60 ACCENT_BENCH_CONFIG=reread >"$dir/reread"
 	has "$dir/reread" \
 		'bench config broken broken=true toasts=1' \
 		'bench config restored broken=false toasts=1' \
 		'bench config broken_again broken=true toasts=2'
+	echo 'recent_vaults = [ oops' >"$XDG_CONFIG_HOME/accent/config.toml"
+	echo 'agent_dirs = [' >"$XDG_CONFIG_HOME/accent/config.toml.broken"
+	launch 60 ACCENT_BENCH_CONFIG=start >"$dir/start"
+	has "$dir/start" 'bench config start told=1'
 }
 
 # A config.toml.broken naming agent_dirs raises a banner on a vault with no limit of its own, which

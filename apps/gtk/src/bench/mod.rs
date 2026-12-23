@@ -313,7 +313,8 @@ use user_commands::bench_commands;
 ///   XTEST; `open` then `back`: on one scratch state, only a command still running comes back;
 ///   `prefs`: Preferences → Commands. Its shells are real: a scratch `HOME`, as for `HOLD`.
 /// - `ACCENT_BENCH_CONFIG=reread`: a `config.toml` that stops parsing is told once, and again
-///   after it went back to what accent wrote and broke once more; `aside`: the banner a
+///   after it went back to what accent wrote and broke once more; `start`: one that did not parse
+///   as accent started is told too; `aside`: the banner a
 ///   `config.toml.broken` naming `agent_dirs` raises; `remote`: a remote vault's settings keyed by
 ///   its address (`config_file::bench_config`).
 /// - `ACCENT_BENCH_EDITOR=prefs`: Preferences → Text Editor lists the editors the login shell

@@ -1466,6 +1466,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   An open Preferences dialog has its rows set to what was taken in, as Restore Defaults does, and a row set so writes nothing back.
 - A file that does not parse is neither taken in nor written over: a toast and a log line say so once for each break, a file put back as accent last wrote it being mended, accent keeps its running settings, and what changes meanwhile is written once the file parses again, or lost if accent quits first.
   Only a file that fails to parse at startup is moved aside to `config.toml.broken`, and never over one there that names `agent_dirs`, which is the one trace of a limit, so the new file then stays where it is and is never written over (user decision 2026-12-23).
+  The first window to open says so in the same toast.
   While such a file is there, a window of a vault on this machine with no limit of its own says so in a banner, "Agents are refused here, as config.toml.broken limits them but does not parse", whose Open shows the file in a tab after `config.toml`'s to carry the limit over, and the banner goes once the file is restored or deleted.
 
 ### Tooltips
