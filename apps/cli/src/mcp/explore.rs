@@ -105,6 +105,8 @@ pub(super) struct ExploreArgs {
 /// Parsed question terms and explicit file references.
 #[derive(Default)]
 struct Query {
+    /// The question as it is written, in lower case.
+    whole: String,
     /// Files a path or a link names, in the question's order.
     pins: Vec<String>,
     tags: Vec<String>,
@@ -334,8 +336,11 @@ fn sections(s: &Shared, rel: &str, lines: &[usize]) -> Vec<String> {
 /// A path with spaces may be the whole question or enclosed in backticks. Several words in double
 /// quotes are one phrase and no names, unless no file shown holds it.
 fn parse(s: &Shared, query: &str) -> Result<Query, String> {
-    let mut q = Query::default();
     let whole = query.trim().trim_matches(['`', '"', '\'']);
+    let mut q = Query {
+        whole: whole.trim_end_matches(['?', '.']).to_lowercase(),
+        ..Query::default()
+    };
     if is_file(s, whole) {
         q.pins.push(whole.to_string());
         return Ok(q);
@@ -708,6 +713,20 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
                 e.score += 1.0 / (1.0 + candidates.len() as f64 / 4.0);
                 e.title = title;
                 candidates.push(rel);
+            }
+        }
+        // The note whose title is the question comes before those, which words that many files hold
+        // may rank it behind or leave it out of.
+        let whole = std::slice::from_ref(&q.whole);
+        for (rel, title) in s.vault.rank_files(whole, CANDIDATES).map_err(fail)? {
+            let is = title.as_ref().is_some_and(|t| t.to_lowercase() == q.whole);
+            if is && outlined(&rel) && shown(&rel) {
+                let e = found.entry(rel.clone()).or_default();
+                e.score += 10.0;
+                e.title = title;
+                if !candidates.contains(&rel) {
+                    candidates.push(rel);
+                }
             }
         }
         // One holding a phrase quoted comes after a declaration named, ahead of the others.

@@ -1263,6 +1263,35 @@ fn explore_says_where_a_name_nothing_declares_is_written() {
     c.close();
 }
 
+/// A note whose title is the question comes before one whose title holds a word of it.
+#[test]
+fn explore_shows_the_note_of_the_title_first() {
+    let scratch = Scratch::new("title");
+    let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
+    let body = "slides on a cryostat and its capacity\n\n";
+    write(
+        "b.md",
+        &format!("# Slides Cryostat Capacity\n{}", "other text\n".repeat(400)),
+    )
+    .unwrap();
+    for i in 0..60 {
+        write(
+            &format!("n{i}.md"),
+            &format!("# Cryostat {i}\n{}", body.repeat(9)),
+        )
+        .unwrap();
+    }
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let said = c
+        .call("explore", json!({"query": "slides cryostat capacity"}))
+        .0
+        .remove(0);
+    let first = said.lines().find(|l| l.starts_with("### "));
+    assert!(first.is_some_and(|l| l.starts_with("### `b.md`")), "{said}");
+    c.close();
+}
+
 /// Of several declarations of a name, a use is the one's that its path, its receiver's type or
 /// the imports of its file say, and one that nothing says is counted apart; a test reached by the
 /// name alone is not claimed.

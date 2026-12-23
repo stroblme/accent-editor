@@ -328,6 +328,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A file's name or the tail of its path finds the file as its whole path does, and of several files so named those holding the most of the question's other words are shown and the rest named.
   Of a name's declarations the three nearest the question's other names, files and words are followed and the rest named with their lines, and a keyword before a name keeps those of its kind (`fn form`).
   A capitalised word of a sentence may be a word as well as a name (`Open`), so it says little of where the answer is and is followed only where the rest of the question leads to its file.
+  A note whose title is the question comes before everything its words find, as it does in a search.
   A path beside words asks them of that file first, so its declarations of those names stand whole on a card of up to three quarters of the answer, and other files take what is left.
   A card too small for every passage keeps the best ones and shows them in the file's order.
   By name, a function's callers are the places that call its name, or name it by its path, in its own language, so a variable or a parameter of that name is none. A type, a const or a trait counts every reference instead and lists what implements or extends it, which the scanner keeps as rows of their own (`SymbolKind::Impl`).
