@@ -9,15 +9,19 @@ pub enum Identifier {
         id: String,
         version: Option<String>,
     },
+    /// A PubMed ID.
+    Pubmed(String),
+    /// A PubMed Central ID, without its `PMC`.
+    Pmc(String),
 }
 
 impl Identifier {
     /// The identifier `input` is, bare, after its name or as the address of its page.
     pub fn parse(input: &str) -> Option<Self> {
-        match arxiv(input) {
-            Some((id, version)) => Some(Self::Arxiv { id, version }),
-            None => doi(input).map(Self::Doi),
+        if let Some((id, version)) = arxiv(input) {
+            return Some(Self::Arxiv { id, version });
         }
+        doi(input).map(Self::Doi).or_else(|| ncbi(input))
     }
 }
 
@@ -55,6 +59,38 @@ pub(super) fn arxiv(input: &str) -> Option<(String, Option<String>)> {
             .map(|_| base.to_string()),
     };
     Some((id?, version))
+}
+
+/// A PubMed ID, a number of at most eight digits, or a PubMed Central ID, `PMC` and its number.
+fn ncbi(input: &str) -> Option<Identifier> {
+    let number = |s: &str| {
+        let known = (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+        (known && !s.starts_with('0')).then(|| s.to_string())
+    };
+    let input = input.trim().to_ascii_lowercase();
+    let id = match address(&input) {
+        Some(page) => [
+            "pubmed.ncbi.nlm.nih.gov/",
+            "ncbi.nlm.nih.gov/pubmed/",
+            "pmc.ncbi.nlm.nih.gov/articles/",
+            "ncbi.nlm.nih.gov/pmc/articles/",
+        ]
+        .iter()
+        .find_map(|site| page.strip_prefix(site))?
+        .split('/')
+        .next()?,
+        None => {
+            let named = |by: &str| Some(input.strip_prefix(by)?.trim_start_matches([':', ' ']));
+            if let Some(id) = named("pmcid") {
+                return number(id.trim_start_matches("pmc")).map(Identifier::Pmc);
+            }
+            named("pmid").unwrap_or(&input)
+        }
+    };
+    match id.strip_prefix("pmc") {
+        Some(id) => number(id).map(Identifier::Pmc),
+        None => number(id).map(Identifier::Pubmed),
+    }
 }
 
 /// The host and path of a web address, without its `www.`, query and fragment.

@@ -112,12 +112,79 @@ fn an_identifier_is_known_by_its_shape() {
         ("1706.03762v7", arxiv("1706.03762", Some("7"))),
         ("arXiv: math.DG/0309136", arxiv("math/0309136", None)),
         ("10.48550/arXiv.1706.03762", arxiv("1706.03762", None)),
+        ("8668867", Identifier::Pubmed("8668867".into())),
+        ("PMID: 8668867", Identifier::Pubmed("8668867".into())),
+        (
+            "https://pubmed.ncbi.nlm.nih.gov/8668867/?from=x",
+            Identifier::Pubmed("8668867".into()),
+        ),
+        ("PMC3531190", Identifier::Pmc("3531190".into())),
+        ("pmcid: PMC3531190", Identifier::Pmc("3531190".into())),
+        ("PMCID 3531190", Identifier::Pmc("3531190".into())),
+        (
+            "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC3531190/",
+            Identifier::Pmc("3531190".into()),
+        ),
     ] {
         assert_eq!(Identifier::parse(input), Some(id), "{input}");
     }
-    for input in ["", "Attention Is All You Need", "https://example.org/a"] {
+    for input in [
+        "",
+        "Attention Is All You Need",
+        "https://example.org/a",
+        "0123",
+        "123456789",
+        "https://pubmed.ncbi.nlm.nih.gov/",
+    ] {
         assert_eq!(Identifier::parse(input), None, "{input}");
     }
+}
+
+#[test]
+fn a_pubmed_record_gives_its_doi_or_an_entry() {
+    let doi =
+        r#"{"title":"A","DOI":"10.1002/(SICI)1097-0258(19960229)15:4<361::AID-SIM168>3.0.CO;2-4"}"#;
+    assert_eq!(
+        pubmed(doi).unwrap(),
+        Pubmed::Doi("10.1002/(sici)1097-0258(19960229)15:4<361::aid-sim168>3.0.co;2-4".into())
+    );
+    let Pubmed::Entry(text) = pubmed(
+        r#"{"title":"R&D of <i>E. coli</i> \\input{x}\n}, note={y","type":"article-journal",
+        "author":[{"family":"Harrell","given":"F E","suffix":"Jr"},{"family":"Lee","given":"K L"},
+        {"literal":"Trials and Errors Group"}],"container-title":"Statistics in medicine",
+        "publisher-place":"England","issued":{"date-parts":[[1996,2,28]]},"page":"361-87",
+        "volume":"15","issue":"4","PMID":"8668867"}"#,
+    )
+    .unwrap() else {
+        panic!("no DOI is named");
+    };
+    let bib = Library::parse(&text).unwrap();
+    let [entry] = &bib.entries[..] else {
+        panic!("{text}");
+    };
+    assert_eq!(entry.kind, "article");
+    let fields: Vec<_> = (entry.fields.iter())
+        .map(|f| (f.name.as_str(), bib.value(entry, &f.name)))
+        .collect();
+    let expected = [
+        ("title", r"R\&D of E. coli inputx , note=y"),
+        (
+            "author",
+            "Harrell, Jr, F E and Lee, K L and {Trials and Errors Group}",
+        ),
+        ("journal", "Statistics in medicine"),
+        ("year", "1996"),
+        ("volume", "15"),
+        ("number", "4"),
+        ("pages", "361--87"),
+        ("eprint", "8668867"),
+        ("eprinttype", "pubmed"),
+    ];
+    assert_eq!(
+        fields,
+        expected.map(|(name, value)| (name, value.to_string()))
+    );
+    assert!(pubmed("[]").is_err());
 }
 
 #[test]

@@ -421,7 +421,7 @@ fn settle(e: &mut Element, resolve: &dyn Fn(&str) -> Option<String>, room: &mut 
 /// `text` on one line, each stretch of whitespace and control characters one space, `most`
 /// characters at most. The marks that turn the text after them round go: a name could read as
 /// another with one.
-fn line(text: &str, most: usize) -> String {
+pub(crate) fn line(text: &str, most: usize) -> String {
     let mut out = String::new();
     let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let words = text.split(|c: char| c.is_whitespace() || c.is_control());

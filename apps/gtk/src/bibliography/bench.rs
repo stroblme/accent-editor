@@ -336,14 +336,18 @@ pub fn run(app: &Rc<App>) {
         };
         // The field says what it holds and who will be asked, and what it cannot read is refused.
         let said = |text: &str| descendant::<gtk::Label>(&page(), |l| l.label() == text).is_some();
-        let input = entry("DOI or arXiv number");
+        let input = entry("DOI, arXiv number or PubMed ID");
         for (typed, hint) in [
             (
                 "https://arxiv.org/abs/1706.03762v7",
                 "arXiv number, version 7. Review Reference asks doi.org.",
             ),
             ("10.1234/paper", "DOI. Review Reference asks doi.org."),
-            ("a paper", "Not a DOI or arXiv number"),
+            (
+                "PMID 8668867",
+                "PubMed ID. Review Reference asks pmc.ncbi.nlm.nih.gov, then doi.org for its DOI.",
+            ),
+            ("a paper", "Not a DOI, arXiv number or PubMed ID"),
         ] {
             input.set_text(typed);
             assert!(said(hint), "{typed}");

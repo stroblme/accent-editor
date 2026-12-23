@@ -102,24 +102,30 @@ pub(super) fn encoded(text: &str) -> String {
 
 /// The DOI resolver, which hands a request for metadata on to the DOI's registry.
 const DOI: &str = "doi.org";
+/// NCBI's citation exporter, for PubMed and PubMed Central.
+const NCBI: &str = "pmc.ncbi.nlm.nih.gov";
 
 /// What `id` is, and whom [`metadata`] asks about it.
-pub(super) fn asked(id: &Identifier) -> (String, &'static str) {
-    match id {
-        Identifier::Doi(_) => ("DOI".into(), DOI),
-        Identifier::Arxiv { version: None, .. } => ("arXiv number".into(), DOI),
+pub(super) fn asked(id: &Identifier) -> (String, String) {
+    let what = match id {
+        Identifier::Doi(_) => "DOI",
+        Identifier::Arxiv { version: None, .. } => "arXiv number",
         Identifier::Arxiv {
             version: Some(version),
             ..
-        } => (format!("arXiv number, version {version}"), DOI),
-    }
+        } => return (format!("arXiv number, version {version}"), DOI.into()),
+        Identifier::Pubmed(_) => "PubMed ID",
+        Identifier::Pmc(_) => "PubMed Central ID",
+    };
+    let whom = match id {
+        Identifier::Pubmed(_) | Identifier::Pmc(_) => format!("{NCBI}, then {DOI} for its DOI"),
+        _ => DOI.into(),
+    };
+    (what.into(), whom)
 }
 
 /// The BibTeX entry of `id`.
-pub(super) async fn metadata(
-    id: &Identifier,
-    cancel: &gio::Cancellable,
-) -> Result<String, String> {
+pub(super) async fn metadata(id: &Identifier, cancel: &gio::Cancellable) -> Result<String, String> {
     match id {
         Identifier::Doi(doi) => by_doi(doi, cancel).await,
         // The DOI is every version's, so the entry says which one was asked for.
@@ -130,6 +136,19 @@ pub(super) async fn metadata(
                 None => Ok(text),
             }
         }
+        Identifier::Pubmed(id) => by_pubmed("pubmed", id, cancel).await,
+        Identifier::Pmc(id) => by_pubmed("pmc", id, cancel).await,
+    }
+}
+
+/// The BibTeX entry of record `id` in NCBI's database `db`, its DOI's where it has one.
+async fn by_pubmed(db: &str, id: &str, cancel: &gio::Cancellable) -> Result<String, String> {
+    let url = format!("https://{NCBI}/api/ctxp/v1/{db}/?format=csl&id={id}");
+    // It answers a request for JSON by that name with a 406.
+    let bytes = get(&session(), &url, "*/*", 2 << 20, cancel, None).await?;
+    match bib::pubmed(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())? {
+        bib::Pubmed::Doi(doi) => by_doi(&doi, cancel).await,
+        bib::Pubmed::Entry(text) => Ok(text),
     }
 }
 
