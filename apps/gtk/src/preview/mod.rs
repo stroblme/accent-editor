@@ -30,14 +30,13 @@ pub(crate) use view::{Boxed, Decor, Line, Room, boxes};
 
 use crate::editor::{self, Flavour};
 use accent_core::config::Config;
-use accent_core::markdown::{self, Block, Click, Macros, Node};
+use accent_core::markdown::{self, Block, Click, Footnote, Macros, footnotes};
 use accent_core::note::Syntax;
 use accent_core::notebook::Notebook;
 use accent_core::search::Options;
 use find::Find;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use pulldown_cmark::{Event, Tag as Cm};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -95,10 +94,10 @@ fn font_px(font: &str, zoom: f64) -> f64 {
     pt * 96.0 / 72.0 * zoom
 }
 
-/// A block of the page with the footnote numbers it shows, in order: equal ones show the same.
+/// A block of the page with the footnotes it shows, in order: equal ones show the same.
 struct Laid {
     pub block: Block<'static>,
-    pub notes: Vec<usize>,
+    pub notes: Vec<Footnote>,
 }
 
 impl PartialEq for Laid {
@@ -111,9 +110,7 @@ impl PartialEq for Laid {
 #[cfg(feature = "bench")]
 pub static PANIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `text`'s page, in the syntax `rel` is written in, its formulas read after `macros`. Footnotes
-/// are numbered as pulldown-cmark's HTML writer numbers them: in the order a reference or a
-/// definition first names each.
+/// `text`'s page, in the syntax `rel` is written in, its formulas read after `macros`.
 fn lay(rel: &str, text: &str, macros: &Macros) -> Vec<Laid> {
     #[cfg(feature = "bench")]
     if PANIC.load(std::sync::atomic::Ordering::Relaxed) {
@@ -122,26 +119,13 @@ fn lay(rel: &str, text: &str, macros: &Macros) -> Vec<Laid> {
     numbered(Syntax::of(rel).page(text, macros))
 }
 
-/// `blocks` with the footnote numbers each shows.
+/// `blocks` with the footnotes each shows.
 fn numbered(blocks: Vec<Block<'_>>) -> Vec<Laid> {
-    let mut numbers: HashMap<String, usize> = HashMap::new();
-    blocks
-        .into_iter()
-        .map(|block| {
-            let mut notes = Vec::new();
-            for node in &block.nodes {
-                if let Node::Event(
-                    Event::FootnoteReference(label) | Event::Start(Cm::FootnoteDefinition(label)),
-                ) = node
-                {
-                    let next = numbers.len() + 1;
-                    notes.push(*numbers.entry(label.to_string()).or_insert(next));
-                }
-            }
-            Laid {
-                block: block.into_static(),
-                notes,
-            }
+    let notes = footnotes(&blocks);
+    (blocks.into_iter().zip(notes))
+        .map(|(block, notes)| Laid {
+            block: block.into_static(),
+            notes,
         })
         .collect()
 }

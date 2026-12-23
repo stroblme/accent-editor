@@ -56,8 +56,8 @@ fn count(dir: &Path) -> usize {
         .sum()
 }
 
-/// The book written and opened: its tab, Outline, pictures and links, a link followed, the vault
-/// left as it was, a second opening found in the cache, and a place deep in it kept.
+/// The book written and opened: its tab, Outline, pictures and links, a link followed, its
+/// footnote followed both ways, the vault left as it was, a second opening found in the cache, and a place deep in it kept.
 async fn open(app: &Rc<App>) {
     let root = app.root();
     if let Err(e) = std::fs::write(root.join(BOOK), accent_core::epub::fixture::book()) {
@@ -116,6 +116,20 @@ async fn open(app: &Rc<App>) {
         .as_ref()
         .map(|p| (p.top_line(), p.line_at_top()));
     println!("bench ebook followed {top:?} place={}", book.place());
+    // The footnote's mark, then its number, which leads back to the mark.
+    for (link, there) in [("#fn:1", "The end note."), ("#fnref:1", "Plain words only")] {
+        let followed = rendered
+            .preview()
+            .as_ref()
+            .is_some_and(|p| p.follow_url(link));
+        glib::timeout_future(Duration::from_millis(500)).await;
+        let y = (rendered.preview().as_ref()).and_then(|p| Some(p.point_of(there)?.1));
+        let height = f64::from(app.window.height());
+        println!(
+            "bench ebook footnote {link} followed={followed} in_view={}",
+            y.is_some_and(|y| (0.0..height).contains(&y))
+        );
+    }
     // Closed and opened again: the same note, not converted again.
     let inode =
         |path: String| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).ok()?).into();

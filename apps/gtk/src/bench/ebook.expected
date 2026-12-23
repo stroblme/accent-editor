@@ -1,8 +1,10 @@
 bench ebook open title=book.epub icon=filetype-ebook-symbolic,filetype-ebook key=book.epub vault_unchanged=true
 bench ebook outline ["1:CHAPTER I", "2:CHAPTER I", "1:Interlude"]
 bench ebook pictures 4/4
-bench ebook links ["there=scroll #chapter-i-1", "the web=leave https://example.org/", "the start=scroll #chapter-i", "the interlude=scroll #interlude"]
+bench ebook links ["there=scroll #chapter-i-1", "the web=leave https://example.org/", "the start=scroll #chapter-i", "the interlude=scroll #interlude", "[1]=scroll #fn:1", "1.=scroll #fnref:1"]
 bench ebook followed Some(("CHAPTER I", Some(9))) place=9
+bench ebook footnote #fn:1 followed=true in_view=true
+bench ebook footnote #fnref:1 followed=true in_view=true
 bench ebook reopen hit=true
 bench ebook export pdf=true html_pictures=3 interlude=true
 bench ebook place line=15

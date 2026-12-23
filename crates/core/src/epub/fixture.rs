@@ -137,7 +137,8 @@ pub fn package(metadata: &str, manifest: &str, spine: &str) -> String {
 /// The drills' and tests' book, "A Tale &amp; Two": a cover page that is an SVG wrapper, two
 /// chapters both called CHAPTER I, a chapter of bare paragraphs that only the table of contents
 /// names and that ends on a drawing holding one of the pictures, two pictures of one name in two
-/// folders, a footnote, and links between them all.
+/// folders, a footnote whose text is in a document out of the reading order, a link that only
+/// looks like one's mark, and links between them all.
 pub fn book() -> Vec<u8> {
     let metadata = r#"<dc:title>A Tale &amp; Two</dc:title><dc:creator>Ann Author</dc:creator>
 <dc:creator>Bo Writer</dc:creator><meta name="cover" content="cover-img"/>"#;
@@ -147,11 +148,12 @@ pub fn book() -> Vec<u8> {
 <item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/>
 <item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
 <item id="three" href="text/three%20b.xhtml" media-type="application/xhtml+xml"/>
+<item id="notes" href="text/notes.xhtml" media-type="application/xhtml+xml"/>
 <item id="cover-img" href="images/cover.png" media-type="image/png" properties="cover-image"/>
 <item id="a" href="images/a/img.png" media-type="image/png"/>
 <item id="b" href="images/b/img.png" media-type="image/png"/>"#;
     let spine = r#" toc="ncx"><itemref idref="cover"/><itemref idref="one"/>
-<itemref idref="two"/><itemref idref="three"/>"#;
+<itemref idref="two"/><itemref idref="three"/><itemref idref="notes" linear="no"/>"#;
     let nav = xhtml(
         r#"<nav epub:type="toc"><ol>
 <li><a href="text/one.xhtml">Book One &amp; All</a><ol>
@@ -176,11 +178,16 @@ interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
     // Longer than a window, so a place in it can be scrolled to and put back.
     let more = "<p>The interlude goes on.</p>".repeat(40);
     let three = xhtml(&format!(
-        r#"<p>Plain words only.</p><p id="fn1">1. A note.</p>{more}
+        r#"<p>Plain words only<a id="r1" href="notes.xhtml#n1" epub:type="noteref">1</a>.</p>
+<p id="fn1">1. A note.</p>{more}
 <div><svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 40 20">
 <title>Two squares</title><script>run()</script><rect width="20" height="20" fill="teal"/>
 <image xlink:href="../images/a/img.png" x="20" width="20" height="20"/></svg></div>"#
     ));
+    let notes = xhtml(
+        r#"<section epub:type="endnotes"><h2>Notes</h2><ol><li id="n1"><p>The end note.
+<a href="three%20b.xhtml#r1" epub:type="backlink">↩</a></p></li></ol></section>"#,
+    );
     epub(
         &package(metadata, manifest, spine),
         &[
@@ -189,6 +196,7 @@ interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
             ("text/one.xhtml", one.as_bytes()),
             ("text/two.xhtml", two.as_bytes()),
             ("text/three b.xhtml", three.as_bytes()),
+            ("text/notes.xhtml", notes.as_bytes()),
             ("images/cover.png", &PNG),
             ("images/a/img.png", &PNG),
             ("images/b/img.png", &PNG),

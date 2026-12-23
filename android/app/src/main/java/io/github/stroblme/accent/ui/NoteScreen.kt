@@ -554,6 +554,8 @@ ${if (diagrams(body)) mermaid(if (bg.dark()) "dark" else "neutral") else ""}
     border: 2px solid ${accent.css()}; border-radius: 3px; opacity: 0.5;
     background: linear-gradient(to right, ${accent.css()} 50%, transparent 50%);
   }
+  /* A footnote's number leads its first line. */
+  .footnote-definition-label { float: left; margin-right: 0.4em; }
   /* An org heading's done keyword, faded as the desktop fades it. */
   span.done { opacity: 0.6; }
   .conflict { margin: 1em 0; border-radius: 6px; overflow: auto; }

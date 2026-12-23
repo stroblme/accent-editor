@@ -35,7 +35,7 @@ pub(crate) fn convert<S: Syntax>(html: &str) -> Option<String> {
 }
 
 /// An ebook's page, read once and written once a pass (`epub::note`).
-pub(crate) struct Page(Element);
+pub(crate) struct Page(pub(crate) Element);
 
 /// What a page asks the book it is in.
 pub(crate) struct Book<'a> {
@@ -223,13 +223,13 @@ pub fn link_destination(url: &str) -> String {
 
 /// How text looks, as far as Markdown can say it, and whether its whitespace is kept.
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Look {
+pub(crate) struct Look {
     bold: bool,
     italic: bool,
     strike: bool,
     underline: bool,
     sub: bool,
-    sup: bool,
+    pub(crate) sup: bool,
     pre: bool,
 }
 
@@ -292,17 +292,18 @@ impl Look {
 }
 
 /// An element read off the HTML, with the look of the text inside it.
-pub(super) struct Element {
+#[derive(Default)]
+pub(crate) struct Element {
     /// Lowercased; empty for the root.
-    pub(super) name: String,
-    pub(super) attrs: Vec<(String, String)>,
-    look: Look,
+    pub(crate) name: String,
+    pub(crate) attrs: Vec<(String, String)>,
+    pub(crate) look: Look,
     /// Whether a block element is among its descendants.
-    holds_block: bool,
-    pub(super) children: Vec<Node>,
+    pub(crate) holds_block: bool,
+    pub(crate) children: Vec<Node>,
 }
 
-pub(super) enum Node {
+pub(crate) enum Node {
     /// Text with its character references decoded and its whitespace as written.
     Text(String),
     Element(Element),
@@ -310,6 +311,9 @@ pub(super) enum Node {
     Formula(String, bool),
     /// A drawing in an ebook's page, its `<svg>` as written.
     Drawing(String),
+    /// The mark of an ebook's footnote, and a footnote, by its number (`epub::footnotes`).
+    Mark(usize),
+    Note(usize, Element),
 }
 
 /// How deep elements may nest, which the walks over them recurse to: one deeper is read as if it
@@ -328,7 +332,7 @@ const VOID: [&str; 14] = [
 ];
 
 /// The elements that start a block of their own.
-fn is_block(name: &str) -> bool {
+pub(crate) fn is_block(name: &str) -> bool {
     matches!(
         name,
         "p" | "div"
@@ -376,7 +380,7 @@ fn is_block(name: &str) -> bool {
 }
 
 /// The value of attribute `name`.
-pub(super) fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     accent_drawio::model::attr(attrs, name)
 }
 
@@ -445,13 +449,7 @@ fn drawing_end(rest: &str) -> Option<usize> {
 /// An `ebook`'s names may have prefixes, its formulas are read, and its drawings are kept as they
 /// are written.
 fn parse(html: &str, ebook: bool) -> Element {
-    let mut stack = vec![Element {
-        name: String::new(),
-        attrs: Vec::new(),
-        look: Look::default(),
-        holds_block: false,
-        children: Vec::new(),
-    }];
+    let mut stack = vec![Element::default()];
     let mut rest = html;
     let mut drawings = ebook;
     while let Some((c, len)) = html_char(rest) {
@@ -569,7 +567,7 @@ fn carries_formatting(root: &Element) -> bool {
                     found.free |= !look.pre;
                     found.formatted |= look.marks(Look::default()).contains(&true);
                 }
-                Node::Text(_) | Node::Formula(..) | Node::Drawing(_) => {}
+                Node::Text(_) => {}
                 Node::Element(child) => {
                     let picture = child.name == "img" && web_src(child).is_some();
                     found.free |= picture && !child.look.pre;
@@ -595,6 +593,8 @@ fn carries_formatting(root: &Element) -> bool {
                         || (child.name == "a" && attr(&child.attrs, "href").is_some_and(linkable));
                     scan(child, found);
                 }
+                // Only an ebook's page has any other.
+                _ => {}
             }
         }
     }
@@ -639,7 +639,7 @@ fn raw_text(element: &Element, out: &mut String) {
             Node::Element(br) if br.name == "br" => out.push('\n'),
             Node::Element(child) => raw_text(child, out),
             Node::Formula(tex, _) => out.push_str(tex),
-            Node::Drawing(_) => {}
+            Node::Drawing(_) | Node::Mark(_) | Node::Note(..) => {}
         }
     }
 }
@@ -648,7 +648,7 @@ fn raw_text(element: &Element, out: &mut String) {
 enum Piece {
     /// Text, its whitespace collapsed, to be escaped.
     Text(String, Look),
-    /// Finished Markdown: a link, a picture, inline code.
+    /// Finished Markdown: a link, a picture, inline code, a footnote's mark.
     Markdown(String, Look),
     Break,
 }
@@ -691,6 +691,8 @@ struct Writer<'a, S> {
     ids: Vec<Vec<String>>,
     /// The ids met since the last block was written.
     pending: Vec<String>,
+    /// The footnotes met since the outermost block began, which are written after it.
+    notes: Vec<Block>,
     /// The page holds a formula, so every dollar of its text is escaped.
     math: bool,
     syntax: PhantomData<S>,
@@ -723,6 +725,33 @@ impl<S: Syntax> Writer<'_, S> {
         Piece::Markdown(md, look)
     }
 
+    /// A footnote's mark, whose place Markdown gives it.
+    fn mark(n: usize, look: Look) -> Piece {
+        let look = Look {
+            sub: false,
+            sup: false,
+            ..look
+        };
+        Piece::Markdown(format!("[^{n}]"), look)
+    }
+
+    /// The footnote `n`, what `e` holds: a list, a quote or a cell cannot hold one, so it waits
+    /// for the end of the outermost block.
+    fn note(&mut self, n: usize, e: &Element) {
+        let cell = std::mem::take(&mut self.cell);
+        let before = std::mem::take(&mut self.notes);
+        let blocks = self.nested_blocks(&e.children, e);
+        (self.cell, self.notes) = (cell, before);
+        let mut md = format!("[^{n}]: ");
+        for (i, line) in join(&blocks, false).lines().enumerate() {
+            if i > 0 {
+                md.push_str(if line.is_empty() { "\n" } else { "\n    " });
+            }
+            md.push_str(line);
+        }
+        self.notes.push(Block { md, list: false });
+    }
+
     /// The picture a drawing of an ebook's page is kept as, or nothing.
     fn drawing(&self, svg: &str, look: Look) -> Option<Piece> {
         let (src, alt) = self.book.and_then(|book| (book.drawing)(svg))?;
@@ -747,9 +776,22 @@ impl<S: Syntax> Writer<'_, S> {
                     line.push(self.formula(tex, *display, parent.look));
                 }
                 Node::Drawing(svg) => line.extend(self.drawing(svg, parent.look)),
+                Node::Mark(n) => line.push(Self::mark(*n, parent.look)),
+                Node::Note(n, e) => {
+                    if is_block(&e.name) {
+                        self.paragraphs(&mut line, &mut out);
+                    }
+                    self.note(*n, e);
+                }
+            }
+            if line.is_empty() && !self.nested && !self.cell {
+                out.append(&mut self.notes);
             }
         }
         self.paragraphs(&mut line, &mut out);
+        if !self.nested && !self.cell {
+            out.append(&mut self.notes);
+        }
         out
     }
 
@@ -819,8 +861,14 @@ impl<S: Syntax> Writer<'_, S> {
         for node in &list.children {
             match node {
                 Node::Element(li) if li.name == "li" => {
-                    found.push(self.nested_blocks(&li.children, li));
+                    let notes = self.notes.len();
+                    let item = self.nested_blocks(&li.children, li);
+                    // An item that was a footnote leaves none.
+                    if !item.is_empty() || self.notes.len() == notes {
+                        found.push(item);
+                    }
                 }
+                Node::Note(n, e) => self.note(*n, e),
                 Node::Element(nested) if matches!(nested.name.as_str(), "ul" | "ol") => {
                     let block = Block {
                         md: self.list(nested),
@@ -1006,6 +1054,8 @@ impl<S: Syntax> Writer<'_, S> {
                 Node::Element(child) => self.inline(child, line),
                 Node::Formula(tex, display) => line.push(self.formula(tex, *display, e.look)),
                 Node::Drawing(svg) => line.extend(self.drawing(svg, e.look)),
+                Node::Mark(n) => line.push(Self::mark(*n, e.look)),
+                Node::Note(n, e) => self.note(*n, e),
             }
         }
     }
@@ -1077,6 +1127,15 @@ impl<S: Syntax> Writer<'_, S> {
                     if self.math && matches!(piece, Piece::Text(..)) {
                         let text = out.split_off(written);
                         out.push_str(&escape_dollars(&text));
+                    }
+                    // A mark is no link's text and no footnote's start.
+                    let marked = self.book.is_some()
+                        && out[written..].starts_with(['(', ':'])
+                        && (out[..written].strip_suffix(']')).is_some_and(|out| {
+                            (out.trim_end_matches(|c: char| c.is_ascii_digit())).ends_with("[^")
+                        });
+                    if marked {
+                        out.insert(written, '\\');
                     }
                 }
             }
@@ -1330,7 +1389,7 @@ pub(crate) fn shown(html: &str) -> String {
                     );
                 }
                 Node::Element(child) => walk(child, out),
-                Node::Formula(..) | Node::Drawing(_) => {}
+                _ => {}
             }
         }
     }

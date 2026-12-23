@@ -5,11 +5,11 @@
 //! note into the blocks its preview shows, which `html` writes out. `table` handles pipe-table
 //! layout and cell navigation for Tab and Enter; `uri` reads the preview's own addresses back
 //! for a click. `from_html` writes a formatted paste's HTML as Markdown, and as org for
-//! `crate::org`.
+//! `crate::org`, and an ebook's pages, their formulas through `from_mathml`.
 
 mod atoms;
 mod blocks;
-mod from_html;
+pub(crate) mod from_html;
 mod from_mathml;
 mod frontmatter;
 mod html;
@@ -40,7 +40,7 @@ pub use links::{
     path_keys, path_link_keys, pdf_anchor, percent_decode, percent_encode, repage_links,
     rewrite_moved, section, section_end, section_in, slugs, strip_ext,
 };
-pub use page::{Block, Node, Side, page};
+pub use page::{Block, Footnote, Node, Side, footnotes, page};
 pub(crate) use page::{Part, cut, declare, formulas, parts};
 /// What an org table shares with a pipe table's layout (`crate::org`).
 pub(crate) use table::{Align, Cell, Rules, Table, split};

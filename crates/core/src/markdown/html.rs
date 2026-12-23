@@ -5,7 +5,7 @@
 use super::atoms::{Macros, atoms};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
-use super::page::{Block, Node, Side, page};
+use super::page::{Block, Footnote, Node, Side, footnotes, page};
 use crate::path::{parent_dir, resolve};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
 use pulldown_latex::{Event as LatexEvent, ParserError, Storage};
@@ -194,19 +194,23 @@ pub(crate) enum Mode<'a> {
 }
 
 /// `blocks` as HTML for `mode`: each node as the event or HTML it stands for, all written by
-/// pulldown-cmark in one go, so footnote numbers and table state run on across blocks.
+/// pulldown-cmark in one go, so table state runs on across blocks.
 pub(crate) fn write(blocks: &[Block], mode: Mode) -> String {
     let mut events = Vec::new();
     // Whether an exported file keeps each open markdown link, or only its look.
     let mut kept = Vec::new();
     // The line of the element last started, a task's box being on its item's.
     let mut line = 0;
-    for block in blocks {
+    for (block, notes) in blocks.iter().zip(footnotes(blocks)) {
+        let mut notes = notes.into_iter();
         for node in &block.nodes {
             if let Node::Line { at, .. } = node {
                 line = block.lines.start + at;
             }
-            node_events(node, block.lines.start, line, mode, &mut kept, &mut events);
+            match footnote(node, &mut notes) {
+                Some(html) => events.push(Event::Html(html.into())),
+                None => node_events(node, block.lines.start, line, mode, &mut kept, &mut events),
+            }
         }
     }
     let mut html = String::new();
@@ -214,6 +218,39 @@ pub(crate) fn write(blocks: &[Block], mode: Mode) -> String {
     match mode {
         Mode::Preview => html,
         Mode::File { .. } => without_scripts(&html),
+    }
+}
+
+/// A footnote's reference, or the start of its definition, as a link to the other: the next of
+/// its block's `notes`.
+fn footnote(node: &Node, notes: &mut impl Iterator<Item = Footnote>) -> Option<String> {
+    let link =
+        |to: &str, label: &str, n: usize| format!("<a href=\"#{to}:{}\">{n}</a>", esc_attr(label));
+    match node {
+        Node::Event(Event::FootnoteReference(label)) => {
+            let Footnote { number, paired } = notes.next()?;
+            let id = match paired {
+                true => format!(" id=\"fnref:{}\"", esc_attr(label)),
+                false => String::new(),
+            };
+            let link = link("fn", label, number);
+            Some(format!(
+                "<sup class=\"footnote-reference\"{id}>{link}</sup>"
+            ))
+        }
+        Node::Event(Event::Start(Cm::FootnoteDefinition(label))) => {
+            let Footnote { number, paired } = notes.next()?;
+            let number = match paired {
+                true => link("fnref", label, number),
+                false => number.to_string(),
+            };
+            Some(format!(
+                "<div class=\"footnote-definition\" id=\"fn:{}\">\
+                 <sup class=\"footnote-definition-label\">{number}</sup>",
+                esc_attr(label)
+            ))
+        }
+        _ => None,
     }
 }
 
@@ -1100,7 +1137,7 @@ mod tests {
         let h = bare(src);
         assert_eq!(h.matches("<a href=\"docs.md\">").count(), 2, "{h}");
         assert!(
-            h.contains("<sup class=\"footnote-reference\"><a href=\"#n\">1</a>"),
+            h.contains("<sup class=\"footnote-reference\" id=\"fnref:n\"><a href=\"#fn:n\">1</a>"),
             "{h}"
         );
         assert_eq!(h.matches("class=\"footnote-definition\"").count(), 1, "{h}");

@@ -2,16 +2,17 @@
 //! linked from a folder beside the note, and its links between chapters pointed at the headings
 //! they land on, by the slugs the preview scrolls to (`markdown::slugs`).
 //!
-//! Each document is written twice. The first pass finds the ids landing on each heading, so the
-//! second can tell a link to a heading, written as a placeholder, from one to a footnote or a
-//! paragraph, which stays text. Once the whole note is written its headings have their slugs,
-//! and each placeholder becomes the slug of its heading.
+//! Its footnotes are found first, over all its documents ([`footnotes`]). Each document is then
+//! written twice. The first pass finds the ids landing on each heading, so the second can tell a
+//! link to a heading, written as a placeholder, from one to a paragraph, which stays text. Once
+//! the whole note is written its headings have their slugs, and each placeholder becomes the slug
+//! of its heading.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::svg::{self, Drawing};
-use super::{Epub, MAX_XHTML, href_path};
+use super::{Epub, MAX_XHTML, footnotes, fragment, href_path};
 use crate::markdown::{self, Page, link_destination, slugs};
 use crate::path::{basename, parent_dir};
 use crate::{Error, Result};
@@ -147,9 +148,28 @@ impl Epub {
             }
             pages.push(Page::read(&String::from_utf8_lossy(&bytes)));
         }
-        let docs: HashMap<&str, usize> = (self.spine.iter().enumerate())
-            .map(|(i, at)| (at.as_str(), i))
-            .collect();
+        let mut docs: Vec<&str> = self.spine.iter().map(String::as_str).collect();
+        // A document of notes that cannot be read is notes missing, not a book that cannot be.
+        for at in &self.asides {
+            if let Ok(bytes) = self.read(at)
+                && total + bytes.len() as u64 <= MAX_XHTML
+            {
+                total += bytes.len() as u64;
+                pages.push(Page::read(&String::from_utf8_lossy(&bytes)));
+                docs.push(at);
+            }
+        }
+        let places: HashMap<&str, usize> =
+            docs.iter().enumerate().map(|(i, at)| (*at, i)).collect();
+        // The path in the zip an address in the document `i` leads to.
+        let path = |i: usize, address: &str| match address.starts_with('#') {
+            true => docs[i].to_string(),
+            false => href_path(parent_dir(docs[i]), address),
+        };
+        let notes = footnotes::number(&mut pages, self.spine.len(), &|i, address| {
+            Some((*places.get(path(i, address).as_str())?, fragment(address)?))
+        });
+        pages.truncate(self.spine.len());
         let pictures = Pictures {
             book: self,
             folder: &options.pictures,
@@ -179,37 +199,41 @@ impl Epub {
         }
         // Second pass, links to a heading written as placeholders.
         let targets: RefCell<Vec<(usize, usize)>> = RefCell::default();
+        let link = |i: usize, address: &str| -> Option<String> {
+            let at = path(i, address);
+            if let Some(path) = pictures.entry(&at) {
+                return Some(path);
+            }
+            let ids = ids.get(*places.get(at.as_str())?)?;
+            let heading = match fragment(address) {
+                None => (!ids.is_empty()).then_some(0)?,
+                Some(fragment) => ids.iter().position(|on| on.contains(&fragment))?,
+            };
+            let mut targets = targets.borrow_mut();
+            targets.push((places[at.as_str()], heading));
+            Some(format!("{PLACEHOLDER}{}", targets.len() - 1))
+        };
+        let write = |i: usize, page: &Page| {
+            let (text, _) = page.write(&markdown::Book {
+                resolve: &|address| link(i, address),
+                drawing: &|xml| pictures.drawing(parent_dir(docs[i]), xml),
+            });
+            text
+        };
         let mut body = String::new();
         let mut starts = Vec::with_capacity(pages.len());
         for (i, page) in pages.iter().enumerate() {
             if stop() {
                 return Err(Error::Cancelled);
             }
-            let dir = parent_dir(&self.spine[i]);
-            let link = |address: &str| -> Option<String> {
-                let at = match address.starts_with('#') {
-                    true => self.spine[i].clone(),
-                    false => href_path(dir, address),
-                };
-                if let Some(path) = pictures.entry(&at) {
-                    return Some(path);
+            let mut text = write(i, page);
+            // The notes of a document that is no chapter, after the chapter that marks them.
+            for aside in notes.iter().filter(|aside| aside.chapter == i) {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
                 }
-                let doc = *docs.get(at.as_str())?;
-                let heading = match address.split_once('#').map(|(_, f)| f) {
-                    None | Some("") => (!ids[doc].is_empty()).then_some(0)?,
-                    Some(fragment) => {
-                        let fragment = markdown::percent_decode(fragment);
-                        ids[doc].iter().position(|on| on.contains(&fragment))?
-                    }
-                };
-                let mut targets = targets.borrow_mut();
-                targets.push((doc, heading));
-                Some(format!("{PLACEHOLDER}{}", targets.len() - 1))
-            };
-            let (text, _) = page.write(&markdown::Book {
-                resolve: &link,
-                drawing: &|xml| pictures.drawing(dir, xml),
-            });
+                text.push_str(&write(aside.page, &aside.note));
+            }
             let text = match &titled[i] {
                 Some(heading) if text.is_empty() => heading.clone(),
                 Some(heading) => format!("{heading}\n\n{text}"),
@@ -358,7 +382,8 @@ mod tests {
             "{text}"
         );
         assert_eq!(text.matches("cover.png").count(), 1, "{text}");
-        // The second CHAPTER I by its slug, a web link as it is, a footnote's mark as text.
+        // The second CHAPTER I by its slug, a web link as it is, and as text a link that only
+        // looks like a footnote's mark.
         assert!(
             text.contains(
                 "It begins [there](#chapter-i-1), as [the web](https://example.org/) says1."
@@ -373,14 +398,15 @@ mod tests {
         );
         assert!(text.contains("## CHAPTER I\n\n"), "{text}");
         assert!(
-            text.contains("\n\n# Interlude\n\nPlain words only.\n\n1\\. A note.\n"),
+            text.contains("\n\n# Interlude\n\nPlain words only[^1].\n\n1\\. A note.\n"),
             "{text}"
         );
         assert!(text.contains("![first](book/img.png)"), "{text}");
         assert!(text.contains("![second](<book/img 1.png>)"), "{text}");
-        // The drawing is a picture of its own, the book's picture it shows inside it.
+        // The drawing is a picture of its own, the book's picture it shows inside it, and the
+        // footnote stands after the chapter that marks it, its document being no chapter.
         assert!(
-            text.ends_with("\n\n![Two squares](book/figure.svg)\n"),
+            text.ends_with("\n\n![Two squares](book/figure.svg)\n\n[^1]: The end note.\n"),
             "{text}"
         );
         let pictures: Vec<_> = (note.pictures.iter())

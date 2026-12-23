@@ -4,7 +4,7 @@
 
 use super::{Laid, Page};
 use super::{figure, formula, saved, table};
-use accent_core::markdown::{Node, Side};
+use accent_core::markdown::{Footnote, Node, Side};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
@@ -930,7 +930,7 @@ pub(super) struct Writer<'a> {
     pub at: &'a mut gtk::TextIter,
     /// The note's markdown of the block, which Copy writes for a table.
     pub source: &'a str,
-    notes: std::slice::Iter<'a, usize>,
+    notes: std::slice::Iter<'a, Footnote>,
     pub tags: Vec<gtk::TextTag>,
     lists: Vec<Option<u64>>,
     items: Vec<OpenItem>,
@@ -1382,8 +1382,16 @@ impl Writer<'_> {
                 self.newline();
                 self.facts.ids.push((format!("fn:{label}"), self.offset()));
                 self.push(&tags.fndef);
-                let n = self.notes.next().copied().unwrap_or(0);
-                self.text(&format!("{n}. "));
+                if let Some(note) = self.notes.next() {
+                    if note.paired {
+                        self.open_link(Href::Url(format!("#fnref:{label}")));
+                    }
+                    self.text(&format!("{}.", note.number));
+                    if note.paired {
+                        self.close_link();
+                    }
+                    self.text(" ");
+                }
             }
             Event::Start(Cm::MetadataBlock(_)) => self.meta = true,
             Event::Start(Cm::DefinitionListTitle) => self.push(&tags.dt),
@@ -1489,12 +1497,18 @@ impl Writer<'_> {
             },
             Event::InlineHtml(t) => self.html(t),
             Event::FootnoteReference(label) => {
-                let n = self.notes.next().copied().unwrap_or(0);
-                self.open_link(Href::Url(format!("#fn:{label}")));
-                self.push(&tags.fnref);
-                self.text(&format!("[{n}]"));
-                self.pop();
-                self.close_link();
+                if let Some(note) = self.notes.next() {
+                    if note.paired {
+                        self.facts
+                            .ids
+                            .push((format!("fnref:{label}"), self.offset()));
+                    }
+                    self.open_link(Href::Url(format!("#fn:{label}")));
+                    self.push(&tags.fnref);
+                    self.text(&format!("[{}]", note.number));
+                    self.pop();
+                    self.close_link();
+                }
             }
             Event::SoftBreak => self.text(" "),
             Event::HardBreak => self.text("\u{2028}"),

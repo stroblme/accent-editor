@@ -16,7 +16,7 @@ use crate::{Error, Result};
 
 /// Changes whenever a conversion would write another note, so a book converted by an older
 /// accent is converted again.
-pub const CONVERTER_VERSION: u32 = 3;
+pub const CONVERTER_VERSION: u32 = 4;
 /// What the cache keeps at most.
 pub const CAP: u64 = 1 << 30;
 /// How old a `.part` folder is before it counts as one a conversion left behind.

@@ -23,7 +23,7 @@ bench preview block=21 lines=67-68 tags=["prose", "void"] text="\n"
 bench preview block=22 lines=69-70 tags=["gap", "prose"] text="[image preview-drill.png] [diagram preview-drill.drawio] [image Attachments/stripes.png]\n"
 bench preview block=23 lines=71-72 tags=["gap", "prose"] text="Back to the top, lists and the paragraph.\n"
 bench preview block=24 lines=73-78 tags=["conflict-current", "conflict-current-label", "prose"] text="ours\nOur side\ntheirs\nTheir side\n"
-bench preview block=25 lines=79-81 tags=["fndef", "gap", "para", "prose"] text="1. The footnote.\n"
+bench preview block=25 lines=79-81 tags=["fndef", "gap", "link", "para", "prose"] text="1. The footnote.\n"
 bench preview figure accent://file/preview-drill.png key=Some("preview-drill.png") loaded=true size=96x48 fits=true reads=3
 bench preview figure accent://file/preview-drill.drawio key=Some("preview-drill.drawio") loaded=true size=fonts fits=true reads=3
 bench preview figure accent://file/Attachments/stripes.png key=Some("Attachments/stripes.png") loaded=true size=96x48 fits=true reads=3
@@ -38,6 +38,7 @@ bench preview link "￼" open preview-drill.drawio
 bench preview link "the top" scroll accent://file/#preview-drill
 bench preview link "lists" scroll accent://file/#lists
 bench preview link "the paragraph" scroll accent://file/#^para
+bench preview link "1." scroll accent://file/#fnref:one
 bench preview saved "kind:diagram" rows=["preview-drill.drawio"]
 bench preview copy ""
 bench preview copy "Preview drill"

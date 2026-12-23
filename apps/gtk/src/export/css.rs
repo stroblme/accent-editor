@@ -222,6 +222,8 @@ fn theme_css(fg: gdk::RGBA, bg: &str, accent: gdk::RGBA, font: &str, share: Opti
          a.tag {{ text-decoration: none; }}\n\
          /* An org heading's done keyword, faded as the editor fades a done task. */\n\
          span.done {{ color: {quote}; }}\n\
+         /* A footnote's number leads its first line. */\n\
+         .footnote-definition-label {{ float: left; margin-right: 0.4em; }}\n\
          img {{ max-width: 100%; height: auto; }}\n\
          /* A display formula's box is its ink: unlike a line of prose it carries none of the\n\
             half-leading `line-height: 1.6` gives, so two of them would sit closer together than\n\

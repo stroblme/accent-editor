@@ -17,7 +17,7 @@ use super::spans::list_marker;
 use super::task::in_progress;
 use crate::conflict;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag as Cm, TagEnd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// A top-level element of a page: a paragraph, heading, list, quote, table, code block, rule,
@@ -405,6 +405,42 @@ fn math<'a>(tex: CowStr<'a>, display: bool, macros: &Macros) -> Node<'a> {
         None if display => Node::Event(Event::DisplayMath(tex)),
         None => Node::Event(Event::InlineMath(tex)),
     }
+}
+
+/// What a footnote's reference or definition shows.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Footnote {
+    pub number: usize,
+    /// Whether the two lead to each other here: a reference that is its footnote's first, where
+    /// the definition's way back lands, or a definition with a reference.
+    pub paired: bool,
+}
+
+/// The footnotes each of `blocks` shows, in order, numbered in the order a reference or a
+/// definition first names each.
+pub fn footnotes(blocks: &[Block<'_>]) -> Vec<Vec<Footnote>> {
+    let marks: HashSet<&str> = (blocks.iter().flat_map(|block| &block.nodes))
+        .filter_map(|node| match node {
+            Node::Event(Event::FootnoteReference(label)) => Some(&**label),
+            _ => None,
+        })
+        .collect();
+    let (mut numbers, mut met) = (HashMap::new(), HashSet::new());
+    let mut footnote = |node| {
+        let (label, paired) = match node {
+            &Node::Event(Event::FootnoteReference(ref label)) => (&**label, met.insert(&**label)),
+            Node::Event(Event::Start(Cm::FootnoteDefinition(label))) => {
+                (&**label, marks.contains(&**label))
+            }
+            _ => return None,
+        };
+        let next = numbers.len() + 1;
+        let number = *numbers.entry(label).or_insert(next);
+        Some(Footnote { number, paired })
+    };
+    (blocks.iter())
+        .map(|block| block.nodes.iter().filter_map(&mut footnote).collect())
+        .collect()
 }
 
 /// The TeX of every formula on `blocks`, for [`Macros::with`].

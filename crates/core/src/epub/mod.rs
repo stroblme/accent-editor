@@ -6,6 +6,7 @@
 //! is ignored, as is a picture that is encrypted (OCF 3.3 §4.2.6.3.2).
 
 mod cache;
+mod footnotes;
 mod note;
 mod svg;
 mod zip;
@@ -49,6 +50,9 @@ pub struct Epub {
     pub authors: Vec<String>,
     /// The XHTML documents read in order, by their paths in the zip.
     pub spine: Vec<String>,
+    /// The spine's documents that are out of that order (`linear="no"`), encrypted ones left out:
+    /// only their footnotes are read.
+    asides: Vec<String>,
     pub toc: Vec<TocEntry>,
     /// The cover picture's path in the zip.
     pub cover: Option<String>,
@@ -87,18 +91,22 @@ impl Epub {
         }
         let encrypted = encrypted(&zip)?;
         let spine_element = opf.find("spine");
-        let mut spine = Vec::new();
+        let (mut spine, mut asides) = (Vec::new(), Vec::new());
         for itemref in (spine_element.into_iter()).flat_map(Node::elements) {
             let Some((at, media, _)) = itemref.attr("idref").and_then(|id| manifest.get(id)) else {
                 continue;
             };
-            if itemref.attr("linear") == Some("no") || !is_xhtml(media) {
+            if !is_xhtml(media) {
                 continue;
             }
-            if encrypted.contains(at) {
-                return Err(Error::Invalid("the book is protected by DRM".into()));
+            match (itemref.attr("linear") == Some("no"), encrypted.contains(at)) {
+                (true, true) => {}
+                (true, false) => asides.push(at.clone()),
+                (false, true) => {
+                    return Err(Error::Invalid("the book is protected by DRM".into()));
+                }
+                (false, false) => spine.push(at.clone()),
             }
-            spine.push(at.clone());
         }
         let images: HashSet<String> = (manifest.values())
             .filter(|(at, media, _)| media.starts_with("image/") && !encrypted.contains(at))
@@ -136,6 +144,7 @@ impl Epub {
             title,
             authors,
             spine,
+            asides,
             toc,
             cover,
             images,

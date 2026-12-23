@@ -158,10 +158,15 @@ mod tests {
             let outline = started.elapsed();
             let headings = accent_core::markdown::analyze(&note.text).headings.len();
             let links = note.text.matches("](#").count();
+            // Each footnote has a mark, and leads back to its first.
+            let page = accent_core::markdown::page(&note.text, &Default::default());
+            let notes = accent_core::markdown::footnotes(&page).concat();
+            let footnotes = notes.iter().map(|n| n.number).max().unwrap_or(0);
+            assert_eq!(notes.iter().filter(|n| n.paired).count(), 2 * footnotes);
             println!(
                 "{path}: open {opened:.1?} convert {converted:.1?} outline {outline:.1?} \
                  note {} KB spine {} toc {} headings {headings} top-level symbols {} \
-                 pictures {} heading links {links} placeholders {}",
+                 pictures {} heading links {links} footnotes {footnotes} placeholders {}",
                 note.text.len() / 1024,
                 book.spine.len(),
                 book.toc.len(),

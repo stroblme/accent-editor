@@ -1426,8 +1426,9 @@ Left out.
             "<input disabled=\"\" type=\"checkbox\"/>\nopen\n<ul>\n<li>nested</li>",
             "<ol>\n<li>first</li>\n<li>second</li>\n</ol>",
             "<dl>\n<dt>term</dt>\n<dd>meaning</dd>\n</dl>",
-            "<p>Note.<sup class=\"footnote-reference\"><a href=\"#1\">1</a></sup></p>",
-            "<div class=\"footnote-definition\" id=\"1\"><sup class=\"footnote-definition-label\">1</sup>\n\
+            "<p>Note.<sup class=\"footnote-reference\" id=\"fnref:1\"><a href=\"#fn:1\">1</a></sup></p>",
+            "<div class=\"footnote-definition\" id=\"fn:1\">\
+             <sup class=\"footnote-definition-label\"><a href=\"#fnref:1\">1</a></sup>\n\
              <p>The footnote.</p>",
             "<h1 id=\"shipped\"><span class=\"done\">DONE</span> Shipped</h1>",
         ] {
@@ -1479,26 +1480,27 @@ Left out.
     #[test]
     fn an_inline_footnote_is_defined_after_the_page() {
         let h = bare("A[fn::one /it/] B[fn:n:two [x]] C[fn:n].\n\nLast.\n");
-        let note = |label: &str, n: u32| {
-            format!("<sup class=\"footnote-reference\"><a href=\"#{label}\">{n}</a></sup>")
+        let note = |id: &str, label: &str, n: u32| {
+            format!("<sup class=\"footnote-reference\"{id}><a href=\"#fn:{label}\">{n}</a></sup>")
         };
         assert!(
             h.starts_with(&format!(
                 "<p>A{} B{} C{}.</p>\n<p>Last.</p>\n",
-                note(":1", 1),
-                note("n", 2),
-                note("n", 2)
+                note(" id=\"fnref::1\"", ":1", 1),
+                note(" id=\"fnref:n\"", "n", 2),
+                note("", "n", 2)
             )),
             "{h}"
         );
         assert!(
             h.contains(
-                "<div class=\"footnote-definition\" id=\":1\">\
-                 <sup class=\"footnote-definition-label\">1</sup>\n<p>one <em>it</em></p>\n</div>"
+                "<div class=\"footnote-definition\" id=\"fn::1\">\
+                 <sup class=\"footnote-definition-label\"><a href=\"#fnref::1\">1</a></sup>\n\
+                 <p>one <em>it</em></p>\n</div>"
             ),
             "{h}"
         );
-        assert!(h.ends_with("2</sup>\n<p>two [x]</p>\n</div>\n"), "{h}");
+        assert!(h.ends_with("2</a></sup>\n<p>two [x]</p>\n</div>\n"), "{h}");
         let last = page("x[fn::y]\n", &Macros::default()).pop().unwrap();
         assert_eq!(last.bytes, 9..9);
     }
