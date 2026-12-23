@@ -20,7 +20,7 @@ mod link;
 pub(crate) mod paint;
 mod props;
 pub(crate) mod render;
-mod sharp;
+pub(crate) mod sharp;
 mod strip;
 mod style;
 mod tools;

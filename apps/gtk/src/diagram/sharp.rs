@@ -366,13 +366,21 @@ pub fn want(
 
 /// `text` drawn as `want` asks, on any thread: its part of the box at device pixels.
 pub fn render(text: &glib::Bytes, own: (f64, f64), want: Want) -> Option<gdk::Texture> {
-    let handle = librsvg_rebind::Handle::from_data(text).ok()?;
+    draw(&librsvg_rebind::Handle::from_data(text).ok()?, own, want)
+}
+
+/// [`render`] of an SVG `handle` has read.
+pub(crate) fn draw(
+    handle: &librsvg_rebind::Handle,
+    own: (f64, f64),
+    want: Want,
+) -> Option<gdk::Texture> {
     let (w, h) = (want.part.w as i32, want.part.h as i32);
     let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
     {
         let cr = cairo::Context::new(&surface).ok()?;
         cr.translate(want.origin.0 - want.part.x, want.origin.1 - want.part.y);
-        stretched(&cr, &handle, own, want.size);
+        stretched(&cr, handle, own, want.size);
     }
     surface.flush();
     let stride = surface.stride() as usize;

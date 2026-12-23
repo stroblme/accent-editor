@@ -338,6 +338,45 @@ pub(crate) fn rasterise(
     Ok((texture(&pixbuf, &pixbuf.read_pixel_bytes()), size.get()))
 }
 
+/// [`rasterise`] of an SVG accent wrote itself, a diagram's drawing (`diagram::embed`), read by
+/// librsvg here with its limits off (`RSVG_HANDLE_FLAG_UNLIMITED`): a picture of more than about
+/// 7 MB in it is an attribute past libxml2's 10 MB, which gdk-pixbuf's loader refuses. Those
+/// limits guard against a hostile file, and every element and attribute of this one is cairo's,
+/// or the recolouring's [`filtered`] puts round it.
+fn rasterise_own(
+    svg: &[u8],
+    scale: i32,
+    zoom: f64,
+) -> Result<(gdk::Texture, (i32, i32)), glib::Error> {
+    use crate::diagram::sharp::{self, Want};
+    use librsvg_rebind::prelude::*;
+    let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from(svg));
+    let unlimited = librsvg_rebind::HandleFlags::FLAG_UNLIMITED;
+    let handle = librsvg_rebind::Handle::from_stream_sync(
+        &stream,
+        None::<&gio::File>,
+        unlimited,
+        None::<&gio::Cancellable>,
+    )?;
+    let failed = |why| glib::Error::new(gdk_pixbuf::PixbufError::Failed, why);
+    let own = handle.intrinsic_size_in_pixels().ok_or(failed("no size"))?;
+    // In whole pixels, as gdk-pixbuf's loader takes it, and drawn at the zoom `capped` allows.
+    let size = (own.0.round() as i32, own.1.round() as i32);
+    if size.0 < 1 || size.1 < 1 {
+        return Err(failed("no image"));
+    }
+    let times = f64::from(scale) * capped(zoom, size, scale);
+    let (w, h) = (f64::from(size.0) * times, f64::from(size.1) * times);
+    let part = accent_drawio::Rect::new(0.0, 0.0, w.round(), h.round());
+    let want = Want {
+        size: (part.w, part.h),
+        origin: (0.0, 0.0),
+        part,
+    };
+    let texture = sharp::draw(&handle, own, want).ok_or(failed("not drawn"))?;
+    Ok((texture, size))
+}
+
 /// `pixbuf` as a texture of its pixels, `bytes`.
 fn texture(pixbuf: &gdk_pixbuf::Pixbuf, bytes: &glib::Bytes) -> gdk::Texture {
     let format = match pixbuf.has_alpha() {
@@ -632,7 +671,8 @@ pub fn show_diagram(
     let filtered = look
         .diagram(inverted)
         .and_then(|page| filtered(svg, page, look.fills(page)));
-    let (texture, size) = rasterise(filtered.as_deref().unwrap_or(svg).as_bytes(), scale, zoom)?;
+    let svg = filtered.as_deref().unwrap_or(svg);
+    let (texture, size) = rasterise_own(svg.as_bytes(), scale, zoom)?;
     Ok(Shown {
         original: None,
         texture,
@@ -1133,6 +1173,79 @@ pub(crate) mod tests {
         );
         let picture = picture(&glib::Bytes::from_static(svg), "image/svg+xml").unwrap();
         assert_eq!((picture.width(), picture.height()), (4000, 4000));
+    }
+
+    /// A diagram's SVG holding a picture past libxml2's 10 MB text limit draws all the same, as
+    /// librsvg reads accent's own SVG without its limits, while gdk-pixbuf's loader, which reads
+    /// an SVG from elsewhere, keeps them.
+    #[test]
+    fn a_diagram_s_svg_draws_a_picture_past_the_xml_text_limit() {
+        // Noise, which PNG cannot squeeze: 8 MB of pixels, 11 MB of base64.
+        let (w, h) = (2000, 1400);
+        let mut seed = 1u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        let pixels: Vec<u8> = (0..w * h * 3).map(|_| noise()).collect();
+        let rgb = gdk_pixbuf::Colorspace::Rgb;
+        let pixbuf = gdk_pixbuf::Pixbuf::from_bytes(
+            &glib::Bytes::from_owned(pixels),
+            rgb,
+            false,
+            8,
+            w,
+            h,
+            w * 3,
+        );
+        let png = pixbuf.save_to_bufferv("png", &[]).unwrap();
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="140"><image width="200" height="140" xlink:href="data:image/png;base64,{}"/></svg>"#,
+            glib::base64_encode(&png)
+        );
+        assert!(svg.len() > 10_000_000);
+        assert!(rasterise(svg.as_bytes(), 1, 1.0).is_err());
+        let shown = show_diagram(&svg, Look::paper(), false, 1, 1.0).unwrap();
+        assert_eq!((shown.texture.width(), shown.texture.height()), (200, 140));
+        assert_eq!(shown.size, Some((200, 140)));
+        let pixels = |t: &gdk::Texture| {
+            let mut downloader = gdk::TextureDownloader::new(t);
+            downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+            downloader.download_bytes().0.to_vec()
+        };
+        let drawn = pixels(&shown.texture);
+        assert!(
+            drawn.chunks(4).all(|pixel| pixel[3] == 255),
+            "the picture fills its box"
+        );
+        // Recoloured under a theme, the filter accent puts in the SVG drawn as gdk-pixbuf draws it.
+        let cream = Look {
+            theme: Some(CREAM),
+            opposite: Some(NIGHT),
+            images: true,
+            diagrams: true,
+        };
+        let dark = show_diagram(&svg, cream, true, 1, 1.0).unwrap();
+        assert_ne!(pixels(&dark.texture), drawn);
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="10" height="10" fill="white"/><rect x="10" width="10" height="10" fill="black"/></svg>"#;
+        for inverted in [false, true] {
+            let page = cream.diagram(inverted).unwrap();
+            let text = filtered(svg, page, cream.fills(page)).unwrap();
+            let (a, _) = rasterise(text.as_bytes(), 1, 1.0).unwrap();
+            let (b, _) = rasterise_own(text.as_bytes(), 1, 1.0).unwrap();
+            let near = (pixels(&a).iter().zip(pixels(&b))).all(|(a, b)| a.abs_diff(b) <= 1);
+            assert!(near, "inverted: {inverted}");
+        }
+        // Sized in whole pixels at a scale and a zoom as gdk-pixbuf's loader sizes it.
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="526.5" height="346.4"><rect width="9" height="9"/></svg>"#;
+        for (scale, zoom) in [(1, 1.0), (2, 1.0), (1, 1.7)] {
+            let ((a, own_a), (b, own_b)) = (
+                rasterise(svg.as_bytes(), scale, zoom).unwrap(),
+                rasterise_own(svg.as_bytes(), scale, zoom).unwrap(),
+            );
+            let sizes = |t: &gdk::Texture, own| (t.width(), t.height(), own);
+            assert_eq!(sizes(&a, own_a), sizes(&b, own_b), "{scale} at {zoom}");
+        }
     }
 
     /// A preview's column gets a raster reduced to it and a quarter, upright, its size the file's
