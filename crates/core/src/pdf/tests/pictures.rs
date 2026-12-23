@@ -201,3 +201,54 @@ fn a_copied_picture_pastes_sharing_its_image() {
     assert_eq!(pictures.len(), 3);
     assert!(pictures.iter().all(|p| image_of(&back, p.at) == shared));
 }
+
+/// A copied picture offers its own JPEG where an application showing it shows what the page does:
+/// standing as its EXIF says, at any size, and not turned, mirrored, stretched or translucent.
+#[test]
+fn a_picture_shown_as_its_jpeg_stands_offers_the_file() {
+    // Twice as wide as high, its EXIF saying it stands turned a quarter clockwise (tag 6).
+    let wide = |jpeg: &[u8]| Picture {
+        width: 16,
+        height: 8,
+        ..Picture::jpeg(jpeg.to_vec()).unwrap()
+    };
+    let offered = |picture: &Picture, place: Matrix| {
+        let clip = Clip::Image {
+            place,
+            picture: picture.clone(),
+        };
+        clip.jpeg().is_some()
+    };
+    let plain = wide(RED_JPEG);
+    assert!(offered(&plain, [32.0, 0.0, 0.0, 16.0, 5.0, 5.0]));
+    assert!(offered(&plain, [8.0, 0.0, 0.0, 4.0, 5.0, 5.0]), "smaller");
+    assert!(
+        !offered(&plain, [32.0, 0.0, 0.0, 32.0, 5.0, 5.0]),
+        "stretched"
+    );
+    assert!(
+        !offered(&plain, [-32.0, 0.0, 0.0, 16.0, 37.0, 5.0]),
+        "mirrored"
+    );
+    assert!(
+        !offered(&plain, [0.0, 32.0, -16.0, 0.0, 21.0, 5.0]),
+        "turned"
+    );
+    let translucent = Picture {
+        alpha: Some(vec![0]),
+        ..plain.clone()
+    };
+    assert!(!offered(&translucent, [32.0, 0.0, 0.0, 16.0, 5.0, 5.0]));
+
+    let exif = b"\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\
+                 \x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00";
+    let tagged = [&RED_JPEG[..2], exif, &RED_JPEG[2..]].concat();
+    let turned = wide(&tagged);
+    // Pasted as the tag asks, a quarter turn, its 16 pixels across standing 32 points high.
+    let landed = then(upright(6), [16.0, 0.0, 0.0, 32.0, 5.0, 5.0]);
+    assert!(offered(&turned, landed), "{landed:?}");
+    assert!(
+        !offered(&turned, [32.0, 0.0, 0.0, 16.0, 5.0, 5.0]),
+        "turned back"
+    );
+}

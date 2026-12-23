@@ -9,7 +9,7 @@ use accent_core::pdf::{Clip, InkStyle, Matrix, Typed, pasted, then};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use super::copied::{Copied, PNG, SVG};
+use super::copied::{Copied, JPEG, PNG, SVG};
 use super::pictures::Incoming;
 use super::protocol::{Clipping, Request, fresh_id};
 use super::tab::PdfTab;
@@ -18,9 +18,6 @@ use crate::clipboard::read;
 
 /// What the clipboard calls strokes and texts copied off a PDF: a JSON list of [`Clip`]s.
 pub const MIME: &str = "application/x-accent-pdf-ink";
-
-/// What another application's JPEG is on the clipboard, which goes into the file as it is.
-const JPEG: &str = "image/jpeg";
 
 /// How far a paste in place, or a duplicate, lands down and right of what it copies, in page
 /// points: and each picture of a drop of several from the one before.

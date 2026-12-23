@@ -5,7 +5,7 @@ use accent_pdf::Ref;
 use serde::{Deserialize, Serialize};
 
 use super::ink::{Matrix, apply, polyline, then};
-use super::picture::{Picture, picture_bounds};
+use super::picture::{Picture, picture_bounds, upright};
 use super::typed::Typed;
 use super::{InkStyle, PdfDoc, Rect};
 use crate::{Error, Result};
@@ -25,6 +25,36 @@ pub enum Clip {
 }
 
 impl Clip {
+    /// The picture's JPEG file as it is, where that is what the clip shows: a JPEG of ours with no
+    /// transparency, standing as its EXIF Orientation says and neither turned, mirrored nor
+    /// stretched since, so that an application showing the file shows what the page does.
+    pub fn jpeg(&self) -> Option<&[u8]> {
+        let Clip::Image { place, picture } = self else {
+            return None;
+        };
+        if !picture.jpeg || picture.alpha.is_some() {
+            return None;
+        }
+        let tag = crate::orientation::read(&mut std::io::Cursor::new(&picture.data));
+        let [a, b, c, d, ..] = *place;
+        // Each entry signed as the turn its EXIF asks for, at whatever size: one far smaller than
+        // the largest is the trace a turned page's arithmetic leaves of a zero.
+        let most = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
+        let sign = |v: f32| {
+            if v.abs() <= most * 1e-3 {
+                0.0
+            } else {
+                v.signum()
+            }
+        };
+        let turned = ([a, b, c, d].into_iter().zip(upright(tag))).any(|(v, t)| sign(v) != t);
+        // Its pixels' width and height scaled alike, to within a hundredth.
+        let across = a.hypot(b) * picture.height as f32;
+        let down = c.hypot(d) * picture.width as f32;
+        let stretched = (across - down).abs() > across.max(down) * 0.01;
+        (!turned && !stretched).then_some(picture.data.as_slice())
+    }
+
     /// The box it covers on the page.
     pub fn bounds(&self) -> Rect {
         match self {
