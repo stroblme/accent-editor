@@ -21,7 +21,7 @@ pub fn from_html(html: &str) -> Option<String> {
 /// What `html` reads as in the syntax `S`, or `None` where it carries no formatting worth keeping
 /// (see [`formatted`]).
 pub(crate) fn convert<S: Syntax>(html: &str) -> Option<String> {
-    let root = parse(copied(html));
+    let root = parse(copied(html), false);
     if !carries_formatting(&root) {
         return None;
     }
@@ -32,18 +32,33 @@ pub(crate) fn convert<S: Syntax>(html: &str) -> Option<String> {
     (!out.is_empty() && writer.address.as_ref() != Some(&out)).then_some(out)
 }
 
-/// An ebook's page as Markdown, and the ids landing on each heading written, in order (see
-/// [`Writer::anchor`]). Unlike a paste it is written whatever formatting it carries, and
-/// `resolve` gives each relative address of a link or a picture its destination, `None`
-/// keeping the link's text or the picture's description.
-pub(crate) fn ebook_page(html: &str, resolve: &Resolve<'_>) -> (String, Vec<Vec<String>>) {
-    let root = parse(copied(html));
-    let mut writer = Writer::<Markdown> {
-        resolve: Some(resolve),
-        ..Writer::default()
-    };
-    let out = join(&writer.blocks(&root.children, &root), false);
-    (out, writer.ids)
+/// An ebook's page, read once and written once a pass (`epub::note`).
+pub(crate) struct Page(Element);
+
+/// What a page asks the book it is in.
+pub(crate) struct Book<'a> {
+    /// The destination of a link or a picture at a relative address; `None` keeps the link's
+    /// text or the picture's description.
+    pub resolve: &'a dyn Fn(&str) -> Option<String>,
+    /// The picture a drawing (`<svg>`) is kept as and what describes it.
+    pub drawing: &'a dyn Fn(&str) -> Option<(String, String)>,
+}
+
+impl Page {
+    pub(crate) fn read(html: &str) -> Page {
+        Page(parse(copied(html), true))
+    }
+
+    /// The page as Markdown, and the ids landing on each heading written, in order (see
+    /// [`Writer::anchor`]). Unlike a paste it is written whatever formatting it carries.
+    pub(crate) fn write(&self, book: &Book) -> (String, Vec<Vec<String>>) {
+        let mut writer = Writer::<Markdown> {
+            book: Some(book),
+            ..Writer::default()
+        };
+        let out = join(&writer.blocks(&self.0.children, &self.0), false);
+        (out, writer.ids)
+    }
 }
 
 /// A Markdown heading of `level` over `text`, escaped where it would read as markup.
@@ -181,7 +196,7 @@ impl Syntax for Markdown {
 /// whitespace (`<pre>`, `white-space: pre`): its plain text is the better paste.
 pub fn formatted(html: &str) -> Option<&str> {
     let body = copied(html);
-    carries_formatting(&parse(body)).then_some(body)
+    carries_formatting(&parse(body, false)).then_some(body)
 }
 
 /// A link's destination as written: literally where it reads back whole, otherwise between `<`
@@ -288,7 +303,13 @@ enum Node {
     /// Text with its character references decoded and its whitespace as written.
     Text(String),
     Element(Element),
+    /// A drawing in an ebook's page, its `<svg>` as written.
+    Drawing(String),
 }
+
+/// How deep elements may nest, which the walks over them recurse to: one deeper is read as if it
+/// were not there, its text kept.
+const MAX_DEPTH: usize = 200;
 
 /// The elements whose content is never text: skipped whole.
 const SKIPPED: [&str; 9] = [
@@ -379,10 +400,45 @@ fn find_ignoring_case(s: &str, needle: &str) -> Option<usize> {
     (s.as_bytes().windows(needle.len())).position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
+/// Read `tag` by its local name, as XHTML may write one with a prefix (`<svg:svg>`).
+fn unprefixed(tag: &mut Tag) {
+    if let Some(name) = tag.attrs.strip_prefix(':') {
+        let end = name.find(|c: char| !c.is_ascii_alphanumeric());
+        let (name, attrs) = name.split_at(end.unwrap_or(name.len()));
+        (tag.name, tag.attrs) = (name.to_ascii_lowercase(), attrs);
+    }
+}
+
+/// Where the drawing ends that `rest` starts with, past its own end tag.
+fn drawing_end(rest: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut at = 0;
+    loop {
+        at += rest[at..].find('<')?;
+        let Some((mut tag, after)) = Tag::read(&rest[at..]) else {
+            at += 1;
+            continue;
+        };
+        at = rest.len() - after.len();
+        unprefixed(&mut tag);
+        if tag.name == "svg" {
+            match (tag.close, tag.attrs.trim_end().ends_with('/')) {
+                (true, _) => depth -= 1,
+                (false, false) => depth += 1,
+                (false, true) => {}
+            }
+            if depth <= 0 {
+                return Some(at);
+            }
+        }
+    }
+}
+
 /// The HTML as a tree under a nameless root. Comments, declarations and the skipped elements go;
 /// an end tag closes the nearest element of its name and all inside it, and one matching none is
 /// ignored, as a browser does; a list item, a cell or a row closes the one still open before it.
-fn parse(html: &str) -> Element {
+/// An `ebook`'s names may have prefixes, and its drawings are kept as they are written.
+fn parse(html: &str, ebook: bool) -> Element {
     let mut stack = vec![Element {
         name: String::new(),
         attrs: Vec::new(),
@@ -391,25 +447,43 @@ fn parse(html: &str) -> Element {
         children: Vec::new(),
     }];
     let mut rest = html;
+    let mut drawings = ebook;
     while let Some((c, len)) = html_char(rest) {
         if let Some(comment) = rest.strip_prefix("<!--") {
             rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
         } else if rest.starts_with("<!") || rest.starts_with("<?") {
             rest = rest.find('>').map_or("", |end| &rest[end + 1..]);
-        } else if let Some((tag, after)) = Tag::read(rest) {
-            rest = after;
+        } else if let Some((mut tag, after)) = Tag::read(rest) {
+            if ebook {
+                unprefixed(&mut tag);
+            }
             let name = tag.name.as_str();
+            if drawings && name == "svg" && !tag.close {
+                if let Some(end) = drawing_end(rest) {
+                    let drawing = Node::Drawing(rest[..end].to_string());
+                    let open = stack.last_mut().expect("the root stays");
+                    open.children.push(drawing);
+                    rest = &rest[end..];
+                    continue;
+                }
+                // One without an end leaves none after it with one.
+                drawings = false;
+            }
+            rest = after;
             if tag.close {
                 if let Some(at) = stack.iter().rposition(|e| e.name == name)
                     && at > 0
                 {
                     close(&mut stack, at);
                 }
-            } else if SKIPPED.contains(&name) && !tag.attrs.trim_end().ends_with('/') {
+            } else if SKIPPED.contains(&name)
+                && !(ebook && name == "svg")
+                && !tag.attrs.trim_end().ends_with('/')
+            {
                 // Left to be read as an end tag that matches nothing.
                 let end = find_ignoring_case(rest, &format!("</{name}"));
                 rest = &rest[end.unwrap_or(rest.len())..];
-            } else {
+            } else if stack.len() <= MAX_DEPTH {
                 let (item, scope): (&[&str], &[&str]) = match name {
                     "li" => (&["li"], &["ul", "ol"]),
                     "dt" | "dd" => (&["dt", "dd"], &["dl"]),
@@ -481,7 +555,7 @@ fn carries_formatting(root: &Element) -> bool {
                     found.free |= !look.pre;
                     found.formatted |= look.marks(Look::default()).contains(&true);
                 }
-                Node::Text(_) => {}
+                Node::Text(_) | Node::Drawing(_) => {}
                 Node::Element(child) => {
                     let picture = child.name == "img" && web_src(child).is_some();
                     found.free |= picture && !child.look.pre;
@@ -550,6 +624,7 @@ fn raw_text(element: &Element, out: &mut String) {
             Node::Text(text) => out.push_str(text),
             Node::Element(br) if br.name == "br" => out.push('\n'),
             Node::Element(child) => raw_text(child, out),
+            Node::Drawing(_) => {}
         }
     }
 }
@@ -583,9 +658,6 @@ fn join(blocks: &[Block], tight: bool) -> String {
     out
 }
 
-/// Where a relative address in an ebook's page leads ([`ebook_page`]).
-type Resolve<'a> = dyn Fn(&str) -> Option<String> + 'a;
-
 /// Writes the tree in the syntax `S`.
 #[derive(Default)]
 struct Writer<'a, S> {
@@ -598,8 +670,8 @@ struct Writer<'a, S> {
     nested: bool,
     /// The last link written that shows its own address, as it is written.
     address: Option<String>,
-    /// Where a relative address leads, for an ebook's page ([`ebook_page`]).
-    resolve: Option<&'a Resolve<'a>>,
+    /// The book this is a page of ([`Page::write`]).
+    book: Option<&'a Book<'a>>,
     /// The ids landing on each heading written so far, in order ([`Writer::anchor`]).
     ids: Vec<Vec<String>>,
     /// The ids met since the last block was written.
@@ -622,7 +694,13 @@ impl<S: Syntax> Writer<'_, S> {
     /// The destination of a link or a picture at `address`, which is not on the web: `None`
     /// outside an ebook's page.
     fn resolved(&self, address: &str) -> Option<String> {
-        self.resolve.and_then(|resolve| resolve(address.trim()))
+        self.book.and_then(|book| (book.resolve)(address.trim()))
+    }
+
+    /// The picture a drawing of an ebook's page is kept as, or nothing.
+    fn drawing(&self, svg: &str, look: Look) -> Option<Piece> {
+        let (src, alt) = self.book.and_then(|book| (book.drawing)(svg))?;
+        Some(Piece::Markdown(S::image(&src, &alt, self.link), look))
     }
 
     /// `nodes`, children of `parent`, as blocks: runs of inline content as paragraphs, each block
@@ -639,6 +717,7 @@ impl<S: Syntax> Writer<'_, S> {
                     self.block(e, parent, &mut out);
                 }
                 Node::Element(e) => self.inline(e, &mut line),
+                Node::Drawing(svg) => line.extend(self.drawing(svg, parent.look)),
             }
         }
         self.paragraphs(&mut line, &mut out);
@@ -891,6 +970,7 @@ impl<S: Syntax> Writer<'_, S> {
             match node {
                 Node::Text(text) => push_text(line, text, e.look),
                 Node::Element(child) => self.inline(child, line),
+                Node::Drawing(svg) => line.extend(self.drawing(svg, e.look)),
             }
         }
     }
@@ -1180,11 +1260,12 @@ pub(crate) fn shown(html: &str) -> String {
                     );
                 }
                 Node::Element(child) => walk(child, out),
+                Node::Drawing(_) => {}
             }
         }
     }
     let mut out = String::new();
-    walk(&parse(html), &mut out);
+    walk(&parse(html, false), &mut out);
     out
 }
 
@@ -1201,6 +1282,31 @@ mod tests {
             shown(&to_html(&got, &Macros::default())),
             shown(html),
             "{got}"
+        );
+    }
+
+    /// A page nested past what the walks over it recurse to keeps its text.
+    #[test]
+    fn a_deeply_nested_page_is_read() {
+        for tag in ["div", "b", "blockquote", "li"] {
+            let html = format!("<h1>top</h1>{}<i>deep", format!("<{tag}>").repeat(50_000));
+            assert!(from_html(&html).unwrap().contains("deep"), "{tag}");
+        }
+    }
+
+    /// An ebook's drawing is one to its own end, whatever its prefix, and one without an end is
+    /// no drawing; a paste has none.
+    #[test]
+    fn an_ebook_s_drawings_are_kept_as_written() {
+        let html = "<p>a<svg:svg id='x'><svg:svg/><svg:svg></svg:svg></svg:svg>b<svg/>c<svg>d</p>";
+        let book = Book {
+            resolve: &|_| None,
+            drawing: &|svg| Some((svg.len().to_string(), String::new())),
+        };
+        assert_eq!(Page::read(html).write(&book).0, "a![](55)b![](6)cd");
+        assert_eq!(
+            from_html("<b>a</b><svg><text>t</text></svg>b").unwrap(),
+            "**a**b"
         );
     }
 

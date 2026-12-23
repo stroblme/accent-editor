@@ -54,10 +54,11 @@ impl Vault {
             self.create_dir(&folder, false)?;
         }
         // One picture in memory at a time.
-        for (at, name) in &converted.pictures {
-            match book.read(at) {
+        for picture in &converted.pictures {
+            let name = &picture.name;
+            match book.picture(picture) {
                 Ok(bytes) => self.write_file(&format!("{folder}/{name}"), &bytes)?,
-                Err(e) => tracing::debug!("cannot read {at} from {rel}: {e}"),
+                Err(e) => tracing::debug!("cannot read {name} from {rel}: {e}"),
             }
         }
         self.save_new(&note, &converted.text)?;

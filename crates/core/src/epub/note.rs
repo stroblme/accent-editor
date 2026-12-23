@@ -8,10 +8,11 @@
 //! and each placeholder becomes the slug of its heading.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::svg::{self, Drawing};
 use super::{Epub, MAX_XHTML, href_path};
-use crate::markdown::{self, ebook_page, link_destination, slugs};
+use crate::markdown::{self, Page, link_destination, slugs};
 use crate::path::{basename, parent_dir};
 use crate::{Error, Result};
 
@@ -23,10 +24,25 @@ pub struct Options {
     pub source: Option<String>,
 }
 
-/// The note, and each picture it links to by its path in the zip and its name in the folder.
+/// The note, and each picture it links to, in the order they are first met.
 pub struct Converted {
     pub text: String,
-    pub pictures: Vec<(String, String)>,
+    pub pictures: Vec<Picture>,
+}
+
+/// A picture a note links to by its name in the note's folder. [`Epub::picture`] gives its bytes.
+#[derive(Debug)]
+pub struct Picture {
+    pub name: String,
+    source: Source,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Source {
+    /// A picture of the book, by its path in the zip.
+    Entry(String),
+    /// A drawing of a page, as `svg::read` gives it.
+    Drawing(String),
 }
 
 /// What a link's placeholder is written as before the slugs are known: `epub:<n>` in a link's
@@ -47,7 +63,73 @@ fn picture_name(at: &str) -> Option<&str> {
     (!name.is_empty() && !name.starts_with('.') && markdown::is_image(name)).then_some(name)
 }
 
+/// The pictures a note links to, each named once.
+struct Pictures<'a> {
+    book: &'a Epub,
+    /// The folder they go in, as their links start.
+    folder: &'a str,
+    /// Each one's name, and how many were met before it.
+    names: RefCell<HashMap<Source, (usize, String)>>,
+    taken: RefCell<HashSet<String>>,
+}
+
+impl Pictures<'_> {
+    /// The link to the picture at `at` in the zip, where it is one.
+    fn entry(&self, at: &str) -> Option<String> {
+        let name = picture_name(at).filter(|_| self.book.is_image(at))?;
+        Some(self.link(Source::Entry(at.to_string()), name))
+    }
+
+    /// The link to the drawing `xml` of a page in the folder `dir`, and what describes it.
+    fn drawing(&self, dir: &str, xml: &str) -> Option<(String, String)> {
+        let picture = |address: &str| {
+            Some(href_path(dir, address))
+                .filter(|at| self.book.is_image(at) && picture_name(at).is_some())
+        };
+        let (drawing, mut alt) = svg::read(xml, &picture)?;
+        let link = match drawing {
+            Drawing::Picture(at) => {
+                if alt.is_empty() && self.book.cover.as_ref() == Some(&at) {
+                    alt = "Cover".into();
+                }
+                self.entry(&at)?
+            }
+            Drawing::Svg(svg) => self.link(Source::Drawing(svg), "figure.svg"),
+        };
+        Some((link, alt))
+    }
+
+    /// The link to `source`, called `name` or the first free name after it.
+    fn link(&self, source: Source, name: &str) -> String {
+        let mut names = self.names.borrow_mut();
+        let met = names.len();
+        let (_, name) = names.entry(source).or_insert_with(|| {
+            let mut taken = self.taken.borrow_mut();
+            let name = crate::attachment::free_path("", name, |name| taken.contains(name));
+            taken.insert(name.clone());
+            (met, name)
+        });
+        link_path(&format!("{}/{name}", self.folder))
+    }
+
+    fn list(self) -> Vec<Picture> {
+        let mut list: Vec<_> = self.names.into_inner().into_iter().collect();
+        list.sort_by_key(|(_, (met, _))| *met);
+        (list.into_iter())
+            .map(|(source, (_, name))| Picture { name, source })
+            .collect()
+    }
+}
+
 impl Epub {
+    /// The bytes of a picture a note of this book links to.
+    pub fn picture(&self, picture: &Picture) -> Result<Vec<u8>> {
+        match &picture.source {
+            Source::Entry(at) => self.read(at),
+            Source::Drawing(svg) => Ok(svg::embedded(svg, &|at| self.read(at)).into_bytes()),
+        }
+    }
+
     /// The book as one note, as [`Options`] says, `stop` asked between documents.
     pub fn to_note(&self, options: &Options, stop: &dyn Fn() -> bool) -> Result<Converted> {
         let mut pages = Vec::with_capacity(self.spine.len());
@@ -63,23 +145,16 @@ impl Epub {
                     "the book's text is larger than 64 MiB".into(),
                 ));
             }
-            pages.push(String::from_utf8_lossy(&bytes).into_owned());
+            pages.push(Page::read(&String::from_utf8_lossy(&bytes)));
         }
         let docs: HashMap<&str, usize> = (self.spine.iter().enumerate())
             .map(|(i, at)| (at.as_str(), i))
             .collect();
-        // Pictures by their paths in the zip, each named once, in the order they are first met.
-        let names: RefCell<Vec<(String, String)>> = RefCell::default();
-        let picture = |at: &str| -> Option<String> {
-            let mut names = names.borrow_mut();
-            if let Some((_, name)) = names.iter().find(|(zip, _)| zip == at) {
-                return Some(link_path(&format!("{}/{name}", options.pictures)));
-            }
-            let name = picture_name(at).filter(|_| self.is_image(at))?;
-            let taken = |n: &str| names.iter().any(|(_, used)| used == n);
-            let name = crate::attachment::free_path("", name, taken);
-            names.push((at.to_string(), name.clone()));
-            Some(link_path(&format!("{}/{name}", options.pictures)))
+        let pictures = Pictures {
+            book: self,
+            folder: &options.pictures,
+            names: RefCell::default(),
+            taken: RefCell::default(),
         };
         // First pass: the ids on each document's headings, a table of contents' label giving
         // a heading to a document it names that has none.
@@ -90,7 +165,10 @@ impl Epub {
                 return Err(Error::Cancelled);
             }
             let dir = parent_dir(&self.spine[i]);
-            let (_, mut found) = ebook_page(page, &|a| picture(&href_path(dir, a)));
+            let (_, mut found) = page.write(&markdown::Book {
+                resolve: &|address| pictures.entry(&href_path(dir, address)),
+                drawing: &|xml| pictures.drawing(dir, xml),
+            });
             if found.is_empty()
                 && let Some(entry) = self.toc.iter().find(|t| t.path == self.spine[i])
             {
@@ -113,7 +191,7 @@ impl Epub {
                     true => self.spine[i].clone(),
                     false => href_path(dir, address),
                 };
-                if let Some(path) = picture(&at) {
+                if let Some(path) = pictures.entry(&at) {
                     return Some(path);
                 }
                 let doc = *docs.get(at.as_str())?;
@@ -128,7 +206,10 @@ impl Epub {
                 targets.push((doc, heading));
                 Some(format!("{PLACEHOLDER}{}", targets.len() - 1))
             };
-            let (text, _) = ebook_page(page, &link);
+            let (text, _) = page.write(&markdown::Book {
+                resolve: &link,
+                drawing: &|xml| pictures.drawing(dir, xml),
+            });
             let text = match &titled[i] {
                 Some(heading) if text.is_empty() => heading.clone(),
                 Some(heading) => format!("{heading}\n\n{text}"),
@@ -147,16 +228,17 @@ impl Epub {
         if let Some(source) = &options.source {
             head.push_str(&self.front_matter(source));
         }
-        // A cover no page shows, as one behind an SVG wrapper, leads the note.
-        let shown = |cover: &String| names.borrow().iter().any(|(zip, _)| zip == cover);
+        // A cover no page shows leads the note.
+        let shown =
+            |cover: &String| (pictures.names.borrow()).contains_key(&Source::Entry(cover.clone()));
         if let Some(cover) = self.cover.as_ref().filter(|c| !shown(c))
-            && let Some(path) = picture(cover)
+            && let Some(path) = pictures.entry(cover)
         {
             head.push_str(&format!("![Cover]({})\n\n", link_destination(&path)));
         }
         Ok(Converted {
             text: format!("{head}{body}\n"),
-            pictures: names.into_inner(),
+            pictures: pictures.list(),
         })
     }
 
@@ -270,7 +352,7 @@ mod tests {
         let note = converted(None);
         let text = &note.text;
         assert!(!text.contains(PLACEHOLDER), "{text}");
-        // The SVG wrapper page writes nothing; its cover leads the note, once.
+        // The SVG wrapper page is the picture it wraps.
         assert!(
             text.starts_with("![Cover](book/cover.png)\n\n# CHAPTER I\n\n"),
             "{text}"
@@ -296,18 +378,22 @@ mod tests {
         );
         assert!(text.contains("![first](book/img.png)"), "{text}");
         assert!(text.contains("![second](<book/img 1.png>)"), "{text}");
+        // The drawing is a picture of its own, the book's picture it shows inside it.
+        assert!(
+            text.ends_with("\n\n![Two squares](book/figure.svg)\n"),
+            "{text}"
+        );
+        let pictures: Vec<_> = (note.pictures.iter())
+            .map(|p| (p.name.as_str(), &p.source))
+            .collect();
+        let entry = |at: &str| Source::Entry(at.to_string());
         assert_eq!(
-            note.pictures,
+            pictures,
             [
-                ("OEBPS/images/a/img.png".to_string(), "img.png".to_string()),
-                (
-                    "OEBPS/images/b/img.png".to_string(),
-                    "img 1.png".to_string()
-                ),
-                (
-                    "OEBPS/images/cover.png".to_string(),
-                    "cover.png".to_string()
-                ),
+                ("cover.png", &entry("OEBPS/images/cover.png")),
+                ("img.png", &entry("OEBPS/images/a/img.png")),
+                ("img 1.png", &entry("OEBPS/images/b/img.png")),
+                ("figure.svg", &note.pictures[3].source),
             ]
         );
     }

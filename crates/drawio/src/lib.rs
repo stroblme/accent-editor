@@ -5,7 +5,7 @@
 //!
 //! Parts are ported from mxGraph and draw.io (Apache-2.0); see file headers and `NOTICE`.
 
-mod base64;
+pub mod base64;
 pub mod clipboard;
 mod comic;
 pub mod diff;

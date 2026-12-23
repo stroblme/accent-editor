@@ -7,6 +7,7 @@
 
 mod cache;
 mod note;
+mod svg;
 mod zip;
 
 use std::collections::{HashMap, HashSet};
@@ -20,7 +21,7 @@ use crate::path::{parent_dir, resolve};
 use crate::{Error, Result};
 
 pub use cache::{Cached, Held, cache};
-pub use note::{Converted, Options};
+pub use note::{Converted, Options, Picture};
 pub use zip::{MAX_BOOK, MAX_ENTRY};
 
 /// What every spine document of one book may come to together.

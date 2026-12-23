@@ -136,7 +136,8 @@ pub fn package(metadata: &str, manifest: &str, spine: &str) -> String {
 
 /// The drills' and tests' book, "A Tale &amp; Two": a cover page that is an SVG wrapper, two
 /// chapters both called CHAPTER I, a chapter of bare paragraphs that only the table of contents
-/// names, two pictures of one name in two folders, a footnote, and links between them all.
+/// names and that ends on a drawing holding one of the pictures, two pictures of one name in two
+/// folders, a footnote, and links between them all.
 pub fn book() -> Vec<u8> {
     let metadata = r#"<dc:title>A Tale &amp; Two</dc:title><dc:creator>Ann Author</dc:creator>
 <dc:creator>Bo Writer</dc:creator><meta name="cover" content="cover-img"/>"#;
@@ -175,7 +176,10 @@ interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
     // Longer than a window, so a place in it can be scrolled to and put back.
     let more = "<p>The interlude goes on.</p>".repeat(40);
     let three = xhtml(&format!(
-        r#"<p>Plain words only.</p><p id="fn1">1. A note.</p>{more}"#
+        r#"<p>Plain words only.</p><p id="fn1">1. A note.</p>{more}
+<div><svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 40 20">
+<title>Two squares</title><script>run()</script><rect width="20" height="20" fill="teal"/>
+<image xlink:href="../images/a/img.png" x="20" width="20" height="20"/></svg></div>"#
     ));
     epub(
         &package(metadata, manifest, spine),

@@ -298,6 +298,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **Ebooks** (user decisions 2026-12-19). `accent_core::epub` reads an EPUB 2 or 3 with a zip reader of its own over the `miniz_oxide` SyncTeX already inflates with and the `quick-xml` the diagrams already parse with, since the format allows only stored and Deflate entries and the `zip` crate would bring a dozen crates for them.
   Its spine documents become one note, written one after another by the writer a formatted paste uses (`markdown::from_html`), each link to a chapter or a heading pointed at that heading's slug and every picture linked from a folder beside the note.
   An entry's name is only ever looked up and never becomes a path, and a picture is written under its own file name alone, and only where that name is a picture's, so a book writes nothing but pictures into its folder.
+  A drawing is written out again element by element (`epub::svg`) without its scripts, its animations and any reference out of the book, and the book's pictures it shows are put inside it, since a picture loads no other file.
   An entry inflates to 64 MiB at most, a book's chapters to 64 MiB together and everything read from one book to 512 MiB.
   ZIP64 is read as well, its 64-bit sizes and offsets held to the file's length as the plain ones are.
   A book whose chapters `encryption.xml` names is refused as DRM, while an obfuscated font is passed over.
@@ -1760,11 +1761,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A conversion that takes a moment says "Opening book.epub…" in the status bar, a remote book's download counting its megabytes there, while the tab shows its spinner (Loading).
   A book changed on disk is converted again into a new folder and shown at the same line, a deleted one closes its tab and a renamed one keeps it under the new name.
 - A link between chapters scrolls the page to the heading it lands on, a link to a chapter landing on its first heading, and a link out of the book goes to the system.
-  A chapter with no heading of its own takes its table of contents entry as one, so every chapter the contents name is in the Outline, and a cover behind an SVG page, as Project Gutenberg wraps one, leads the note as a picture.
+  A chapter with no heading of its own takes its table of contents entry as one, so every chapter the contents name is in the Outline.
+- A drawing in a page (inline SVG) becomes a picture of its own, `figure.svg` in the book's folder, and one that only wraps a picture, as Project Gutenberg's cover page does, is that picture.
 - Convert to Note writes `book.md` beside the book, with its `title`, `author` and `source: "[[book.epub]]"` in front matter, and its pictures in `book/`, each under the first free name (`book 1.md`, `book 1/`), and then opens it (user decision 2026-12-19).
   It is in the palette and on the book's tab and file menus after the exports, and greyed for a book outside the vault.
   On a remote vault the book crosses once to be converted here, and each picture goes back over the master as a pasted one does.
-- What a note cannot hold is left out, which is MathML, inline SVG but a cover, the styling a book's CSS classes give and its footnotes, whose marks stay text.
+- What a note cannot hold is left out, which is MathML, the styling a book's CSS classes give and its footnotes, whose marks stay text.
   A book's text is not indexed until it is converted (user decision 2026-12-19).
 - War and Peace converts in 0.6–0.8 s to a 3.2 MB note of 387 headings, whose Outline takes 17–24 ms (AMCOMP's 20-core Xeon E5-2683 v4 under a load of 40–50, 2026-12-19).
   A book is one page, as a note is (user decision 2026-12-19), and War and Peace's page goes in over 6–7 s of the main thread, in batches the window draws between.

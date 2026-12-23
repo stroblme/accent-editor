@@ -16,7 +16,7 @@ use crate::{Error, Result};
 
 /// Changes whenever a conversion would write another note, so a book converted by an older
 /// accent is converted again.
-pub const CONVERTER_VERSION: u32 = 1;
+pub const CONVERTER_VERSION: u32 = 2;
 /// What the cache keeps at most.
 pub const CAP: u64 = 1 << 30;
 /// How old a `.part` folder is before it counts as one a conversion left behind.
@@ -114,14 +114,15 @@ fn cache_within(
     if !converted.pictures.is_empty() {
         let pictures = part.path().join(stem);
         fs::create_dir(&pictures).map_err(io(&pictures))?;
-        for (at, name) in &converted.pictures {
+        for picture in &converted.pictures {
             if stop() {
                 return Err(Error::Cancelled);
             }
             // A damaged picture is one picture missing, not a book that cannot be read.
-            match epub.read(at) {
+            let name = &picture.name;
+            match epub.picture(picture) {
                 Ok(bytes) => fs::write(pictures.join(name), bytes).map_err(io(&pictures))?,
-                Err(e) => tracing::debug!("cannot read {at} from the book: {e}"),
+                Err(e) => tracing::debug!("cannot read {name} from the book: {e}"),
             }
         }
     }
