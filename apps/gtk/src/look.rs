@@ -1176,8 +1176,8 @@ pub(crate) mod tests {
     }
 
     /// A diagram's SVG holding a picture past libxml2's 10 MB text limit draws all the same, as
-    /// librsvg reads accent's own SVG without its limits, while gdk-pixbuf's loader, which reads
-    /// an SVG from elsewhere, keeps them.
+    /// librsvg reads accent's own SVG without its limits. Whether gdk-pixbuf's loader, which reads
+    /// an SVG from elsewhere, keeps them is up to the loader installed.
     #[test]
     fn a_diagram_s_svg_draws_a_picture_past_the_xml_text_limit() {
         // Noise, which PNG cannot squeeze: 8 MB of pixels, 11 MB of base64.
@@ -1204,7 +1204,6 @@ pub(crate) mod tests {
             glib::base64_encode(&png)
         );
         assert!(svg.len() > 10_000_000);
-        assert!(rasterise(svg.as_bytes(), 1, 1.0).is_err());
         let shown = show_diagram(&svg, Look::paper(), false, 1, 1.0).unwrap();
         assert_eq!((shown.texture.width(), shown.texture.height()), (200, 140));
         assert_eq!(shown.size, Some((200, 140)));
