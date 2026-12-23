@@ -584,7 +584,10 @@ fn calls_are_names_before_a_parenthesis() {
         Lang::Rust,
         "{ let x = foo(1); bar::<u8>(x); vec![]; println!(\"baz(\"); foo(2) }",
     );
-    assert_eq!(calls(&body), ["foo", "bar", "println"]);
+    let names: Vec<&str> = (calls(&body, 5..body.len()).into_iter())
+        .map(|at| &body[at])
+        .collect();
+    assert_eq!(names, ["foo", "bar", "println", "foo"]);
 }
 
 /// What a string puts in is a use, and the string around it, a comment and an escape are none.

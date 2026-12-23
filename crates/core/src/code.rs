@@ -197,20 +197,17 @@ fn decls(lang: Lang, masked: &str, text: &str) -> Vec<Decl> {
     out
 }
 
-/// The names a stretch of code calls — `name(`, `name::<T>(`, `name!(` — each once, in the
-/// order it first calls them; `masked` as [`mask`] leaves it. A callee is looked for by these.
-pub fn calls(masked: &str) -> Vec<&str> {
+/// Where the stretch `within` of `masked`, as [`mask`] leaves it, calls a name — `name(`,
+/// `name::<T>(`, `name!(` — the names alone, in their order. A callee is looked for by these.
+pub fn calls(masked: &str, within: Range<usize>) -> Vec<Range<usize>> {
     static CALL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"([A-Za-z_]\w*)\s*(?:::\s*<[^<>()]*>\s*)?!?\s*\(").expect("a valid regex")
     });
-    let mut out: Vec<&str> = Vec::new();
-    for c in CALL.captures_iter(masked) {
-        let name = c.get(1).expect("the name").as_str();
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
+    let body = masked.get(within.clone()).unwrap_or_default();
+    (CALL.captures_iter(body))
+        .map(|c| c.get(1).expect("the name").range())
+        .map(|at| within.start + at.start..within.start + at.end)
+        .collect()
 }
 
 /// Whether the name at `at` in `masked` is called there or named by its path — `name(`,

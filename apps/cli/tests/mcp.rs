@@ -1148,7 +1148,8 @@ fn explore_follows_code_by_name() {
     c.close();
 }
 
-/// A name a string puts in is used there.
+/// A name a string puts in is used there, and a call whose receiver is another type's, or nothing
+/// tells, is not named as one of the vault's.
 #[test]
 fn explore_reads_calls_and_uses_by_what_stands_around_them() {
     let scratch = Scratch::new("around");
@@ -1168,6 +1169,8 @@ fn explore_reads_calls_and_uses_by_what_stands_around_them() {
     let row = "— 1 reference; no tests found within 3 caller hops\n  lib.rs:5 (key) \
                format!(\"{EDITION}/{id}\")\n";
     assert!(answer.contains(row), "{answer}");
+    let answer = said("weigh");
+    assert!(answer.contains("  calls `pick`, `get`\n"), "{answer}");
     c.close();
 }
 

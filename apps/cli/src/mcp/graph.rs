@@ -174,7 +174,9 @@ pub(super) fn graph(
             let (found, by_name) = edges.subtypes(sym)?;
             lines.extend(subtypes(&found, by_name && precise));
         }
-        let callees = edges.callees(sym)?;
+        // One whose receiver nothing tells may as well be the standard library's `len`.
+        let callees = edges.callees(sym)?.into_iter();
+        let callees: Vec<CodeSymbol> = callees.filter(|(_, sure)| *sure).map(|(c, _)| c).collect();
         let mut called: Vec<String> = Vec::new();
         for c in &callees {
             if !called.contains(&c.name) {
@@ -344,21 +346,7 @@ impl Edges<'_> {
         declared: &'d [CodeSymbol],
         lang: Lang,
     ) -> Result<Vec<&'d CodeSymbol>, String> {
-        let inside = within.container.as_deref();
-        let is = |ty: &str, c: &str| ty == c || ty == "Self" && inside == Some(c);
-        let fits = |d: &&CodeSymbol| match (&m.reach, d.container.as_deref()) {
-            (Reach::Path(p), Some(c)) => is(p, c),
-            (Reach::Path(p), None) => names::under(&[p], &d.rel_path),
-            (Reach::Dot(Some(ty)), Some(c)) => ty
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|w| is(w, c)),
-            (Reach::Dot(None), Some(_)) => true,
-            // Python's module, Kotlin's extension function.
-            (Reach::Dot(_), None) => !matches!(lang, Lang::Rust | Lang::Java),
-            (Reach::Bare, Some(c)) => lang != Lang::Rust && inside == Some(c),
-            (Reach::Bare, None) => true,
-            (Reach::Local, _) => false,
-        };
+        let fits = |d: &&CodeSymbol| fits(&m.reach, within, d, lang);
         let to: Vec<&CodeSymbol> = declared.iter().filter(fits).collect();
         if to.len() < 2 || m.reach == Reach::Dot(None) {
             return Ok(to);
@@ -398,9 +386,10 @@ impl Edges<'_> {
         Ok(&self.importers[to])
     }
 
-    fn callees(&mut self, sym: &CodeSymbol) -> Result<Vec<CodeSymbol>, String> {
+    /// What `sym` may call, each with whether the text around a call says that it does.
+    fn callees(&mut self, sym: &CodeSymbol) -> Result<Vec<(CodeSymbol, bool)>, String> {
         if let Some(found) = self.precise.as_mut().and_then(|p| p.callees(sym)) {
-            return Ok(found);
+            return Ok(found.into_iter().map(|c| (c, true)).collect());
         }
         self.code.callees(sym)
     }
@@ -419,6 +408,25 @@ impl Edges<'_> {
             .map(|c| (c.container.unwrap_or_default(), c.rel_path, c.line))
             .collect();
         Ok((found, true))
+    }
+}
+
+/// Whether a name reached as `reach` says inside `within` may be the declaration `d` of it.
+fn fits(reach: &Reach, within: &CodeSymbol, d: &CodeSymbol, lang: Lang) -> bool {
+    let inside = within.container.as_deref();
+    let is = |ty: &str, c: &str| ty == c || ty == "Self" && inside == Some(c);
+    match (reach, d.container.as_deref()) {
+        (Reach::Path(p), Some(c)) => is(p, c),
+        (Reach::Path(p), None) => names::under(&[p], &d.rel_path),
+        (Reach::Dot(Some(ty)), Some(c)) => ty
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| is(w, c)),
+        (Reach::Dot(None), Some(_)) => true,
+        // Python's module, Kotlin's extension function.
+        (Reach::Dot(_), None) => !matches!(lang, Lang::Rust | Lang::Java),
+        (Reach::Bare, Some(c)) => lang != Lang::Rust && inside == Some(c),
+        (Reach::Bare, None) => true,
+        (Reach::Local, _) => false,
     }
 }
 
@@ -596,8 +604,10 @@ fn call_paths(edges: &mut Edges, seeds: &[Seed]) -> Result<Vec<String>, String> 
             if depth == PATH_HOPS || parent.len() > PATH_NODES {
                 continue;
             }
-            for next in edges.callees(&at)? {
-                if parent.contains_key(&key(&next)) {
+            for (next, sure) in edges.callees(&at)? {
+                // A call that may be another's leads to a declaration asked for alone.
+                let asked = seeds.iter().any(|s| same(&s.sym, &next));
+                if !sure && !asked || parent.contains_key(&key(&next)) {
                     continue;
                 }
                 parent.insert(key(&next), Some(at.clone()));
@@ -632,42 +642,63 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Find nearby declarations called by name from `sym`.
-    fn callees(&mut self, sym: &CodeSymbol) -> Result<Vec<CodeSymbol>, String> {
+    /// Find nearby declarations called by name from `sym`, each with whether its path, its
+    /// receiver's type or its standing bare says so of one call ([`fits`]).
+    fn callees(&mut self, sym: &CodeSymbol) -> Result<Vec<(CodeSymbol, bool)>, String> {
         let s = self.s;
+        let Some(lang) = code::lang_of(&sym.rel_path) else {
+            return Ok(Vec::new());
+        };
         let entry = self.files.entry(sym.rel_path.clone()).or_insert_with(|| {
-            let lang = code::lang_of(&sym.rel_path)?;
             match s.vault.read_text(&sym.rel_path) {
-                Ok(Read::Text(t)) => Some(code::mask(lang, &t.text)),
+                Ok(Read::Text(t)) => Some(code::mask_uses(lang, &t.text)),
                 _ => None,
             }
         });
         let Some(masked) = entry else {
             return Ok(Vec::new());
         };
-        let body = masked
-            .get(sym.byte_start as usize..sym.byte_end as usize)
-            .unwrap_or_default();
-        let names: Vec<String> = code::calls(body)
-            .into_iter()
-            .filter(|n| *n != sym.name)
-            .map(str::to_string)
-            .collect();
-        // More than are kept of a name, as some may be another language's.
-        let found = s
-            .vault
-            .symbols_named(&names, &sym.rel_path, 4 * DEFS)
-            .map_err(fail)?;
+        let within = sym.byte_start as usize..sym.byte_end as usize;
+        let mut names: Vec<String> = Vec::new();
+        let mut reached: Vec<Vec<(Reach, bool)>> = Vec::new();
+        for at in code::calls(masked, within.clone()) {
+            let name = &masked[at.clone()];
+            // `matches!(…)` calls no function of the name.
+            let mac = masked[at.end..].trim_start().starts_with('!');
+            let reach = code::reach(masked, at.clone(), within.start..at.start);
+            match names.iter().position(|n| n == name) {
+                _ if name == sym.name => {}
+                Some(i) => reached[i].push((reach, mac)),
+                None => {
+                    names.push(name.to_string());
+                    reached.push(vec![(reach, mac)]);
+                }
+            }
+        }
+        let found = s.vault.symbols_named(&names, &sym.rel_path, NAMESAKES);
         let mut kept: HashMap<String, usize> = HashMap::new();
-        Ok(found
-            .into_iter()
-            .filter(|c| c.kind.callable() && same_lang(c, sym) && s.shown(&c.rel_path))
-            .filter(|c| {
-                let n = kept.entry(c.name.clone()).or_default();
-                *n += 1;
-                *n <= DEFS
-            })
-            .collect())
+        let mut out = Vec::new();
+        for c in found.map_err(fail)? {
+            let Some(i) = names.iter().position(|n| *n == c.name) else {
+                continue;
+            };
+            let mac = c.kind == SymbolKind::Macro;
+            let fitting = (reached[i].iter())
+                .filter(|(r, m)| *m == mac && fits(r, sym, &c, lang))
+                .map(|(r, _)| *r != Reach::Dot(None));
+            let Some(sure) = fitting
+                .max()
+                .filter(|_| c.kind.callable() && same_lang(&c, sym) && s.shown(&c.rel_path))
+            else {
+                continue;
+            };
+            let n = kept.entry(c.name.clone()).or_default();
+            *n += 1;
+            if *n <= DEFS {
+                out.push((c, sure));
+            }
+        }
+        Ok(out)
     }
 }
 
