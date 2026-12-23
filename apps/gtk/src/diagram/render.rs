@@ -7,7 +7,7 @@
 
 use accent_drawio::{Color, File, Prim, Rect};
 use gtk::prelude::*;
-use gtk::{cairo, gsk};
+use gtk::{cairo, gsk, pango};
 
 use super::files::Files;
 use super::geometry::Frame;
@@ -363,6 +363,40 @@ pub(crate) fn bytes_of(
         .map(|bytes| *bytes)
         .map_err(|_| "the surface wrote nowhere".to_string())
 }
+
+/// Have cairo embed the variable fonts `layout` is set in as it draws them. It copies a font
+/// file's own outlines into a PDF while the FreeType face it keeps for the file stands at the
+/// default design, whichever design it is writing (`_cairo_ft_is_synthetic` in cairo 1.18,
+/// cairo#855), so bold text written after regular text went in with the regular outlines. A face
+/// with any synthesize flag has its outlines written as drawn instead, and the one set here is
+/// none cairo draws by, so the text looks as it did, on screen too. Set as the text is laid out,
+/// before it is drawn, since cairo keeps the font it makes for a face's first PDF.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn embed_as_drawn(layout: &pango::Layout) {
+    use pangocairo::prelude::PangoCairoFontExt;
+    /// Bold is 1 and oblique 2 (`cairo_ft_synthesize_t`).
+    const NEITHER: u32 = 1 << 31;
+    let mut runs = layout.iter();
+    loop {
+        let font = runs.run_readonly().map(|run| run.item().analysis().font());
+        if let Some(font) = font
+            && font.describe().variations().is_some()
+            && let Ok(font) = font.downcast::<pangocairo::Font>()
+            && let Some(scaled) = font.scaled_font()
+        {
+            let face = scaled.font_face();
+            // SAFETY: the face is alive for the call, which passes over one not FreeType's.
+            unsafe { cairo::ffi::cairo_ft_font_face_set_synthesize(face.to_raw_none(), NEITHER) };
+        }
+        if !runs.next_run() {
+            return;
+        }
+    }
+}
+
+/// Nothing to do: Pango draws with CoreText's fonts there, which FreeType has no face of.
+#[cfg(target_os = "macos")]
+pub(crate) fn embed_as_drawn(_: &pango::Layout) {}
 
 #[cfg(test)]
 mod tests {

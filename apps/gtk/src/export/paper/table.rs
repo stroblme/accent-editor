@@ -3,6 +3,7 @@
 //! stylesheet's `th` and `td`, padded as its printout's are (2px 4px), the head bold. A table whose
 //! columns at their narrowest are still wider than the text is scaled down to it as a whole.
 
+use crate::diagram::render::embed_as_drawn;
 use crate::preview::{SheetCell, SheetTable, Target, widths};
 use gtk::pango;
 use std::ops::Range;
@@ -119,6 +120,7 @@ pub(super) fn lay(
                 gtk::Justification::Right => pango::Alignment::Right,
                 _ => pango::Alignment::Left,
             });
+            embed_as_drawn(&layout);
             // Its narrowest, its longest word, and its widest, all on one line.
             layout.set_width(0);
             let least = layout.extents().1.width();

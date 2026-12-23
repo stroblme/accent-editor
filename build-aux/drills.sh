@@ -1089,7 +1089,8 @@ drill_paper_sheet() {
 # Each fixture's PDF as Export as PDF… writes it, read back with pdfium: as many pages as were
 # placed, every glyph inside the text's box, every character typeset in order, its links, outline
 # and title, no rule of the paginator's broken and no tag the typesetter does not read; a link into
-# the vault and a tag in the accent as an external link is, but with no PDF link over them; then
+# the vault and a tag in the accent as an external link is, but with no PDF link over them; a
+# heading and a diagram's label as bold as the prose's bold, by the ink of a word they share; then
 # Export as PDF… through the window, its line counting the pages, and its toast. On A4, as the
 # locale's paper differs from host to host.
 drill_paper() {
@@ -1097,11 +1098,12 @@ drill_paper() {
 	mkdir -p "$XDG_CONFIG_HOME/accent"
 	echo 'paper_size = "a4"' >"$XDG_CONFIG_HOME/accent/config.toml"
 	launch 180 ACCENT_BENCH_PAPER=fixtures: >"$dir/paper"
-	grep '^bench paper counts' "$dir/paper"
+	grep '^bench paper \(counts\|inks\)' "$dir/paper"
 	has "$dir/paper" \
 		'bench paper check rel="paper-drill.md" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
 		'bench paper check rel="paper-drill.org" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
 		'bench paper colours "external link"=accent+link "Other note"=accent "#papertag"=accent "Cell note"=accent "#celltag"=accent "footnote"=ink' \
+		'bench paper weights heading=bold label=bold' \
 		'bench paper export pages=true seen=["Exporting paper-drill.pdf…", "Exporting paper-drill.pdf… n/m pages", ""] said=Some("Exported paper-drill.pdf")'
 }
 

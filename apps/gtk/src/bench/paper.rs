@@ -30,6 +30,7 @@ pub(super) fn bench_paper(app: &Rc<App>, arg: &str) {
                     check(&app, rel, dir).await;
                 }
                 colours(&pdf_path(FIXTURES[0], dir));
+                weights(&pdf_path(FIXTURES[0], dir));
                 exported(&app, FIXTURES[0]).await;
             }
             _ => println!("bench paper unknown {arg:?}"),
@@ -132,7 +133,16 @@ fn fixtures(app: &Rc<App>) -> std::io::Result<()> {
         40 * 3,
     );
     std::fs::write(root.join("paper-tall.png"), tall.save_to_png_bytes())?;
-    std::fs::write(root.join("paper-drill.drawio"), super::diagram::SAMPLE)?;
+    // Its sample with a label in the prose's font, a word regular and bold (`weights`).
+    let prose = gtk::pango::FontDescription::from_string(&crate::platform::document_font());
+    let label = format!(
+        "<mxCell id=\"w\" value=\"Weight &lt;b&gt;Weight&lt;/b&gt;\" parent=\"1\" vertex=\"1\" \
+         style=\"text;html=1;fontSize=24;fontFamily={};\"><mxGeometry x=\"100\" y=\"200\" \
+         width=\"220\" height=\"40\" as=\"geometry\" /></mxCell></root>",
+        prose.family().unwrap_or_default()
+    );
+    let diagram = super::diagram::SAMPLE.replacen("</root>", &label, 1);
+    std::fs::write(root.join("paper-drill.drawio"), diagram)?;
     let wide: String = (1..=12)
         .map(|c| format!("| Column {c} "))
         .collect::<String>()
@@ -159,6 +169,7 @@ fn fixtures(app: &Rc<App>) -> std::io::Result<()> {
          ## Long table\n\n| Row | Square |\n|---|---|\n{long_rows}\n\
          ## Code\n\n```python\n{code}```\n\n\
          ## Formula\n\n$$\n\\sum_{{k=0}}^{{n}} k = \\frac{{n(n+1)}}{{2}}\n$$\n\n\
+         ## Weight\n\nA Weight as text and a **Weight** in bold.\n\n\
          ## Pictures\n\n![[paper-tall.png]]\n\n![[paper-drill.drawio]]\n\n\
          > [!note] A callout\n> {prose}\n> {prose}\n\n\
          > [!tip] A wide table in a callout\n> {wide}> {rule}> {cells}\n\
@@ -281,6 +292,54 @@ fn colours(path: &Path) {
         .map(|&w| format!("{w:?}={}", colour(w).as_deref().unwrap_or("missing")))
         .collect();
     println!("bench paper colours {}", seen.join(" "));
+}
+
+/// How heavy the bold words `Weight` that [`fixtures`] sets as a heading and in a diagram's label
+/// are in the PDF at `path`: each one's ink over its height squared, so that sizes compare,
+/// against the regular word's beside it, `bold` where that is nearer `**Weight**`'s in the prose
+/// than the regular. cairo embeds a variable font's bold with the regular outlines
+/// (`diagram::render::embed_as_drawn`), while a static font's bold is a file of its own.
+fn weights(path: &Path) {
+    const SCALE: f32 = 4.0;
+    let ink = |doc: &PdfDoc, page: usize, r: &Rect| -> Option<f32> {
+        let theme = accent_core::pdf::Theme::Plain;
+        let image = doc.render_page(page, SCALE, theme).ok()?;
+        let px = |v: f32, most: u32| ((v * SCALE) as u32).min(most);
+        let (x0, x1) = (px(r.left, image.width), px(r.right, image.width));
+        let dark = |x: u32, y: u32| {
+            1.0 - f32::from(image.data[((y * image.width + x) * 4) as usize]) / 255.0
+        };
+        let rows: Vec<f32> = (px(r.top, image.height)..px(r.bottom, image.height))
+            .map(|y| (x0..x1).map(|x| dark(x, y)).sum())
+            .filter(|row| *row > 1.0)
+            .collect();
+        Some(rows.iter().sum::<f32>() / (rows.len() as f32).powi(2))
+    };
+    let options = accent_core::search::Options {
+        case: true,
+        ..Default::default()
+    };
+    let mut inks = Vec::new();
+    if let Ok(doc) = PdfDoc::open(path) {
+        for page in 0..doc.page_count() {
+            let found = doc.search(page, "Weight", options).unwrap_or_default();
+            inks.extend((found.iter()).filter_map(|hit| ink(&doc, page, hit.first()?)));
+        }
+    }
+    let [heading, regular, bold, plain, label] = inks[..] else {
+        return println!("bench paper weights found={} of 5", inks.len());
+    };
+    let (bold, heading, label) = (bold / regular, heading / regular, label / plain);
+    let look = |ink: f32| match ink > (1.0 + bold) / 2.0 {
+        true => "bold",
+        false => "regular",
+    };
+    println!(
+        "bench paper weights heading={} label={}",
+        look(heading),
+        look(label)
+    );
+    println!("bench paper inks regular=1 bold={bold:.2} heading={heading:.2} label={label:.2}");
 }
 
 /// `check:<rel,…>`: each note's PDF as Export as PDF… writes it, into `dir` or else `$TMPDIR`,

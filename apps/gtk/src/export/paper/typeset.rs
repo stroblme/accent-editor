@@ -19,6 +19,7 @@
 //! - A paintable is a shape as large as its intrinsic size standing on the baseline, lowered
 //!   or raised with the rise its tags give it.
 
+use crate::diagram::render::embed_as_drawn;
 use crate::preview::{Draw, Para};
 use gtk::prelude::*;
 use gtk::{gdk, pango};
@@ -325,6 +326,7 @@ pub(super) fn lay(
         layout.set_width(text * pango::SCALE);
         layout.set_wrap(wrap);
     }
+    embed_as_drawn(&layout);
     let lines = lines_of(&layout);
     let places = (para.objects.iter().zip(sizes).zip(rises))
         .map(|((object, (w, h)), rise)| {

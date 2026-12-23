@@ -68,6 +68,12 @@ unicode-width = "0.2"
 # Already built for gio; `recv` is from 0.3.34.
 futures-channel = "0.3.34"
 
+# For its `freetype` feature, which declares the one call that keeps a variable font's bold in a PDF
+# (`diagram::render::embed_as_drawn`); cairo-rs has it only with the freetype-rs crate. Not on
+# macOS, where Pango draws with CoreText's fonts.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+cairo-sys-rs = { version = "0.22", features = ["freetype"] }
+
 [build-dependencies]
 # Compiles the completion-kind icons into the binary's GResource.
 glib-build-tools = "0.22"

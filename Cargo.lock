@@ -13,6 +13,7 @@ dependencies = [
  "accent-pdf",
  "anyhow",
  "cairo-rs",
+ "cairo-sys-rs",
  "chrono",
  "futures-channel",
  "glib-build-tools",

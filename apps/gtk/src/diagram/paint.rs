@@ -1436,6 +1436,7 @@ fn lay_out(
         Align::Center => pango::Alignment::Center,
         Align::Right => pango::Alignment::Right,
     });
+    super::render::embed_as_drawn(&layout);
     let formulas = set(&layout, &spans);
     let unit = |v: i32| f64::from(v) / f64::from(pango::SCALE) / scale;
     let mut iter = layout.iter();
