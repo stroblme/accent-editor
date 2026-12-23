@@ -38,7 +38,9 @@ mod text;
 
 pub use banner::Alert;
 use compare::Comparing;
-pub use compare::{companion, overlay_view, rehang_companion, restyle_companion, style_companion};
+pub use compare::{
+    companion, overlay_view, rehang_companion, restyle_companion, retype_companion, style_companion,
+};
 #[cfg(feature = "bench")]
 pub(crate) use drag::ENDED as DRAG_ENDED;
 #[cfg(feature = "bench")]
@@ -652,6 +654,9 @@ impl Tab {
             indent::adopt(&self.view, &self.text(), language.as_ref());
         }
         self.buffer.set_language(language.as_ref());
+        if let Some(hosted) = self.hosted() {
+            hosted.retype(flavour, language.as_ref());
+        }
         // A new delimiter retags every record, which an incremental pass would not.
         self.csv.reset();
         self.analyse();

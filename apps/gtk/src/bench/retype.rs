@@ -5,10 +5,11 @@ use super::*;
 /// `ACCENT_BENCH_RETYPE=1` opens `retype.md` before `other.md` and renames it through the move
 /// path to `.txt` (a note becoming code), `.py` (another language), `.org` (code becoming a note),
 /// `.md` (another syntax), each keeping its tab, and `.png` (no text at all, a tab of its own),
-/// typing into the text tab before each and undoing that once the rename has landed. After each
-/// prints `bench retype <name> doc=<kind> flavour=<flavour> language=<id> same=<same tab>
+/// typing into the text tab before each and undoing that once the rename has landed. It is compared
+/// with its own text through the first two, and merged through the next two. After each prints
+/// `bench retype <name> doc=<kind> flavour=<flavour> language=<id> same=<same tab>
 /// undo=<undo kept> undone=<the typing undone> mono=<monospace> styled=<a note's tags applied>
-/// at=<place in the bar>`.
+/// at=<place in the bar> beside=<the columns beside it set up as it is, and their rows level>`.
 pub(super) fn bench_retype(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
@@ -31,7 +32,19 @@ pub(super) fn bench_retype(app: &Rc<App>) {
         ] {
             let before = app.tab_for(&from);
             let untyped = before.as_ref().map(|tab| tab.text());
-            if let Some(tab) = &before {
+            if let Some((tab, text)) = before.as_ref().zip(untyped.clone()) {
+                match to {
+                    "retype.txt" => {
+                        let other = ("Theirs", text.as_str());
+                        tab.compare("Mine", other, crate::diff::Side::Old, false, None, "Drill");
+                    }
+                    "retype.org" => {
+                        tab.merge([text.clone(), text.clone(), text]);
+                    }
+                    _ => {}
+                }
+                // In front, as only columns on screen are laid.
+                app.open_path(&from);
                 tab.buffer.begin_user_action();
                 tab.buffer.insert(&mut tab.buffer.end_iter(), "typed\n");
                 tab.buffer.end_user_action();
@@ -58,16 +71,19 @@ pub(super) fn bench_retype(app: &Rc<App>) {
             if undo && let Some(tab) = tab {
                 tab.buffer.undo();
             }
+            // The rows laid again under the columns' new fonts.
+            glib::timeout_future(Duration::from_millis(500)).await;
             println!(
                 "bench retype {to} doc={kind} flavour={:?} language={:?} same={} undo={undo} \
-                 undone={} mono={} styled={} at={at:?}",
+                 undone={} mono={} styled={} at={at:?} beside={:?}",
                 tab.map(|t| t.flavour()),
                 tab.map(|t| crate::lang::language_id(t)),
                 tab.zip(before.as_ref())
                     .is_some_and(|(a, b)| Rc::ptr_eq(a, b)),
                 tab.is_some_and(|t| Some(t.text()) == untyped),
                 tab.is_some_and(|t| t.view.is_monospace()),
-                tab.is_some_and(|t| styled(t)),
+                tab.is_some_and(|t| !styles(t.buffer.upcast_ref()).is_empty()),
+                tab.and_then(|t| beside(t)),
             );
             from = to.to_string();
         }
@@ -75,12 +91,35 @@ pub(super) fn bench_retype(app: &Rc<App>) {
     });
 }
 
-/// Whether `tab` carries any of a note's tags for a heading or an emphasis, as a note's styling
-/// leaves them and code's takes them off.
-fn styled(tab: &Tab) -> bool {
-    ["h1", "em", "strong"].iter().any(|name| {
-        let mut at = tab.buffer.start_iter();
-        (tab.buffer.tag_table().lookup(name))
-            .is_some_and(|tag| at.forward_to_tag_toggle(Some(&tag)))
-    })
+/// Which of a note's tags for a heading or an emphasis `buffer` carries, as a note's styling leaves
+/// them and code's takes them off.
+fn styles(buffer: &gtk::TextBuffer) -> Vec<&'static str> {
+    let mut styles = vec!["h1", "em", "strong"];
+    styles.retain(|name| {
+        let mut at = buffer.start_iter();
+        (buffer.tag_table().lookup(name)).is_some_and(|tag| at.forward_to_tag_toggle(Some(&tag)))
+    });
+    styles
+}
+
+/// Whether every column beside `tab`'s editor is set up as it is, by its language, its font and
+/// its styling, and their rows level with its own; `None` with none beside it.
+fn beside(tab: &Tab) -> Option<(bool, bool)> {
+    use crate::diff::Side;
+    let (columns, misaligned) = match (tab.comparison(), tab.merging()) {
+        (Some(c), _) => (vec![c.view(Side::New).clone().upcast()], c.misaligned()),
+        (_, Some(m)) => (vec![m.view(0), m.view(2)], m.misaligned()),
+        _ => return None,
+    };
+    let look = |view: &gtk::TextView| {
+        let buffer = view.buffer();
+        let source = buffer.downcast_ref::<sourceview5::Buffer>();
+        let language = source.and_then(|b| b.language()).map(|l| l.id());
+        (language, view.is_monospace(), styles(&buffer))
+    };
+    let own = look(tab.view.upcast_ref());
+    Some((
+        columns.iter().all(|view| look(view) == own),
+        misaligned == 0,
+    ))
 }

@@ -86,7 +86,9 @@ pub struct Pane {
     pub view: sourceview5::View,
     pub buffer: sourceview5::Buffer,
     pub scroller: gtk::ScrolledWindow,
-    pub flavour: Flavour,
+    /// What the column is styled as, which a rename of the editor's file changes
+    /// (`Columns::retype`).
+    pub flavour: Cell<Flavour>,
     /// Reusable overlay buttons supplied externally because their view
     /// can outlive a comparison ([`Pool`]).
     pub pool: Rc<Pool>,
@@ -148,7 +150,7 @@ pub fn pane(
         view,
         buffer,
         scroller,
-        flavour,
+        flavour: Cell::new(flavour),
         pool: Rc::default(),
         finder,
     }
@@ -615,7 +617,7 @@ impl Compare {
         }
         buffer.end_irreversible_action();
         debug_assert_eq!(self.text(side), text);
-        editor::style_companion(pane.flavour, &pane.buffer, &pane.view);
+        editor::style_companion(pane.flavour.get(), &pane.buffer, &pane.view);
         self.was_shown.replace(Some(shown));
         // Diffed here, not on a worker however long the texts: the next re-read keeps its line by
         // these rows, the Git pane reading both sides of a staged change one after the other.
@@ -632,7 +634,7 @@ impl Compare {
             pane.buffer.begin_irreversible_action();
             pane.buffer.set_text(&normalise(text));
             pane.buffer.end_irreversible_action();
-            editor::style_companion(pane.flavour, &pane.buffer, &pane.view);
+            editor::style_companion(pane.flavour.get(), &pane.buffer, &pane.view);
         }
         self.lay(true);
     }
@@ -1112,7 +1114,7 @@ impl Compare {
     pub fn restyle(&self) {
         for (i, pane) in self.columns.panes.iter().enumerate() {
             if self.editable != Some([Side::Old, Side::New][i]) {
-                editor::restyle_companion(pane.flavour, &pane.buffer, &pane.view);
+                editor::restyle_companion(pane.flavour.get(), &pane.buffer, &pane.view);
             }
             restyle_tags(&pane.buffer, &pane.view);
         }
@@ -1124,6 +1126,11 @@ impl Compare {
             hues.map(|hue| tint(hue, fg, EMPH_ALPHA)),
         );
         self.columns.links.set_tints(0, fill, outline);
+    }
+
+    /// Make the companion what a rename made the editor: see [`Columns::retype`].
+    pub fn retype(&self, flavour: Flavour, language: Option<&sourceview5::Language>) {
+        self.columns.retype(flavour, language);
     }
 
     /// Put the editor's page on the companion beside it: see [`Columns::follow_editor`].

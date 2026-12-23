@@ -50,6 +50,14 @@ impl Hosted {
         }
     }
 
+    /// Give the columns beside the editor the `flavour` and `language` a rename gave it.
+    pub fn retype(&self, flavour: Flavour, language: Option<&sourceview5::Language>) {
+        match self {
+            Hosted::Compare(c) => c.retype(flavour, language),
+            Hosted::Merge(m) => m.retype(flavour, language),
+        }
+    }
+
     pub fn follow_editor(&self, refont: bool) {
         match self {
             Hosted::Compare(c) => c.follow_editor(refont),
@@ -173,6 +181,24 @@ pub fn style_companion(flavour: Flavour, buffer: &sourceview5::Buffer, view: &so
         Flavour::Csv(delim) => highlight::apply_csv(buffer, delim),
         Flavour::Code => {}
     }
+}
+
+/// Make a companion another syntax's or kind's in place, as `Tab::set_syntax` makes its editor.
+pub fn retype_companion(
+    flavour: Flavour,
+    language: Option<&sourceview5::Language>,
+    buffer: &sourceview5::Buffer,
+    view: &sourceview5::View,
+) {
+    let (start, end) = buffer.bounds();
+    let text = buffer.text(&start, &end, true);
+    super::open::set_kind(view, buffer, flavour, &text, language);
+    if !flavour.is_note() {
+        highlight::clear(buffer);
+    }
+    buffer.set_language(language);
+    wrap::rewrap(view);
+    style_companion(flavour, buffer, view);
 }
 
 /// Update companion colours after theme changes, without tab gutters
@@ -357,7 +383,7 @@ impl Tab {
             view: self.view.clone(),
             buffer: self.buffer.clone(),
             scroller: self.scroller.clone(),
-            flavour: self.flavour(),
+            flavour: Cell::new(self.flavour()),
             pool: self.overlays.clone(),
             finder: self.find.clone(),
         };

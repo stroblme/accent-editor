@@ -16,7 +16,7 @@ use super::columns::{Columns, Rows};
 use super::links::run_of;
 use super::{CONTEXT, Pane, TAG_GAP, install_tags, line_starts, normalise};
 use crate::conflict::Conflicts;
-use crate::editor;
+use crate::editor::{self, Flavour};
 
 /// A side column's lines that differ from the file, in the tint of the stage it shows.
 const TAG_SIDE: &str = "merge-side";
@@ -186,7 +186,7 @@ impl Merge {
         }
         let pane = self.pane(column);
         pane.buffer.set_text(&text);
-        editor::style_companion(pane.flavour, &pane.buffer, &pane.view);
+        editor::style_companion(pane.flavour.get(), &pane.buffer, &pane.view);
         self.restyle();
         self.refresh();
     }
@@ -405,7 +405,7 @@ impl Merge {
         let page = crate::highlight::page(adw::StyleManager::default().is_dark());
         for (side, column) in [0, 2].into_iter().enumerate() {
             let pane = self.pane(column);
-            editor::restyle_companion(pane.flavour, &pane.buffer, &pane.view);
+            editor::restyle_companion(pane.flavour.get(), &pane.buffer, &pane.view);
             let tints = crate::conflict::tints(pane.view.color(), page);
             let (tint, marker) = match self.shown[side].get() {
                 CURRENT => tints[0],
@@ -417,6 +417,11 @@ impl Merge {
             }
             self.columns.links.set_tints(side, [tint; 2], [marker; 2]);
         }
+    }
+
+    /// Make the side columns what a rename made the editor: see `Columns::retype`.
+    pub fn retype(&self, flavour: Flavour, language: Option<&sourceview5::Language>) {
+        self.columns.retype(flavour, language);
     }
 
     /// Put the editor's page on the side columns: see `Columns::follow_editor`.

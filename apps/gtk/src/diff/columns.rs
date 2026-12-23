@@ -19,7 +19,7 @@ use super::pad::{
     UNMEASURED, carried, carried_all, is_pad, measure, one_line, pad, padding, reclaim, unmeasured,
 };
 use super::{Pane, TAG_GAP};
-use crate::editor;
+use crate::editor::{self, Flavour};
 
 /// Initial first-hunk viewport fraction: one quarter down, leaving
 /// preceding context visible.
@@ -943,6 +943,17 @@ impl Columns {
         }
     }
 
+    /// Give the read-only columns the `flavour` and `language` a rename gave the editor, their
+    /// texts, their rows and the place read left as they are. The host restyles them after.
+    pub(super) fn retype(&self, flavour: Flavour, language: Option<&sourceview5::Language>) {
+        for (i, pane) in self.panes.iter().enumerate() {
+            pane.flavour.set(flavour);
+            if self.editable != Some(i) {
+                editor::retype_companion(flavour, language, &pane.buffer, &pane.view);
+            }
+        }
+    }
+
     /// Copy editor margins, spacing, tab and indent width and wrapping to companion columns for
     /// aligned first rows. Remeasure heading markers after margin changes
     /// and, with `refont`, editor font changes. Bottom margin remains owned
@@ -970,7 +981,7 @@ impl Columns {
                 self.rewrapped();
             }
             if rehang {
-                editor::rehang_companion(companion.flavour, &companion.buffer, to);
+                editor::rehang_companion(companion.flavour.get(), &companion.buffer, to);
             }
         }
     }
