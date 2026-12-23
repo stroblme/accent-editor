@@ -106,7 +106,7 @@ fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
 fn shown(w: &mut Writer, uri: &str, object: Object) {
     let page = w.page;
     let figure = Figure::new(uri, page.ink.clone());
-    figure.fit(page.zoom.get(), page.text_width());
+    figure.fit(page.zoom.get(), room(page));
     page.figures.0.show(&figure, page);
     // A picture in a link is not underlined, as a browser underlines none.
     let link = (w.tags.iter()).position(|t| *t == page.tags.link);
@@ -196,15 +196,20 @@ pub(super) fn forget_image(page: &Page, key: &str) {
     }
 }
 
-/// Every picture fitted to the zoom and the text's width; an SVG or a diagram drawn for another
-/// zoom drawn again for this one, as an image tab draws one, and a raster reduced for a narrower
-/// column read again for this one.
+/// The width and the height a picture has at most.
+fn room(page: &Page) -> (i32, i32) {
+    (page.text_width(), page.picture_height())
+}
+
+/// Every picture fitted to the zoom and its room; an SVG or a diagram drawn for another zoom
+/// drawn again for this one, as an image tab draws one, and a raster reduced for a narrower column
+/// read again for this one.
 pub(super) fn resize(page: &Page) {
-    let (zoom, width) = (page.zoom.get(), page.text_width());
+    let (zoom, room) = (page.zoom.get(), room(page));
     let state = &page.figures.0;
     state.need.set(need(page));
     for figure in state.live() {
-        if figure.fit(zoom, width) {
+        if figure.fit(zoom, room) {
             figure.invalidate_size();
         }
     }
@@ -658,8 +663,8 @@ impl Read {
 
 glib::wrapper! {
     /// A picture in the text: nothing while it is read, then the picture at its size times the
-    /// zoom, no wider than the text, or a missing-image sign where there is none to show. Nothing
-    /// fades in (refresh T5).
+    /// zoom, no larger than its [`room`], or a missing-image sign where there is none to show.
+    /// Nothing fades in (refresh T5).
     pub struct Figure(ObjectSubclass<imp::Figure>) @implements gdk::Paintable;
 }
 
@@ -675,9 +680,9 @@ impl Figure {
         self.imp().uri.get().map_or("", String::as_str)
     }
 
-    /// Fit to `zoom` and a text `width`; whether that changed what it asks for.
-    fn fit(&self, zoom: f64, width: i32) -> bool {
-        self.imp().fit.replace((zoom, width)) != (zoom, width)
+    /// Fit to `zoom` and its `room`; whether that changed what it asks for.
+    fn fit(&self, zoom: f64, room: (i32, i32)) -> bool {
+        self.imp().fit.replace((zoom, room)) != (zoom, room)
     }
 
     /// Show `loaded`, drawn again as an animation in it moves on a frame: the text redraws the
@@ -742,8 +747,8 @@ mod imp {
         pub(super) ink: OnceCell<Rc<Ink>>,
         /// `None` while it is read.
         pub(super) loaded: RefCell<Option<Rc<Loaded>>>,
-        /// The zoom and the text's width.
-        pub(super) fit: Cell<(f64, i32)>,
+        /// The zoom and the picture's [`room`].
+        pub(super) fit: Cell<(f64, (i32, i32))>,
         /// The animation it shows, and its handler that redraws the figure.
         pub(super) following: RefCell<Option<(gdk::Paintable, glib::SignalHandlerId)>>,
     }
@@ -755,7 +760,7 @@ mod imp {
             }
         }
 
-        /// Its size on the page: the picture's times the zoom, shrunk to the text's width.
+        /// Its size on the page: the picture's times the zoom, shrunk to its room.
         fn size(&self) -> (i32, i32) {
             let natural = match self.loaded.borrow().as_deref() {
                 None => return (0, 0),
@@ -771,9 +776,9 @@ mod imp {
                 }) => (drawn.area.w, drawn.area.h),
                 Some(_) => (MISSING, MISSING),
             };
-            let (zoom, width) = self.fit.get();
+            let (zoom, (width, height)) = self.fit.get();
             let (w, h) = (natural.0 * zoom, natural.1 * zoom);
-            let shrink = (f64::from(width) / w).min(1.0);
+            let shrink = (f64::from(width) / w).min(f64::from(height) / h).min(1.0);
             ((w * shrink).round() as i32, (h * shrink).round() as i32)
         }
     }
@@ -849,9 +854,9 @@ mod imp {
 
 /// A picture on the page as a drill reads it: its address and vault key, whether it is being
 /// read, whether it shows the file, whether that is an animation, its size, its own size at the
-/// zoom and whether its size is that shrunk to the text's width now, the pixels its texture
-/// holds, two of its pixels as drawn (`r,g,b`), its middle in the view's coordinates, and an
-/// animation's frame on show and whether its timer runs.
+/// zoom and whether its size is that shrunk to its room now, the pixels its texture holds, two of
+/// its pixels as drawn (`r,g,b`), its middle in the view's coordinates, and an animation's frame
+/// on show and whether its timer runs.
 #[cfg(feature = "bench")]
 pub struct Probe {
     pub uri: String,
@@ -893,7 +898,9 @@ fn probed(page: &Page, figure: &Figure, at: &gtk::TextIter) -> Probe {
     let natural = shown.map_or((0, 0), |(_, p)| {
         (zoomed(p.intrinsic_width()), zoomed(p.intrinsic_height()))
     });
-    let fits = size.0 == natural.0.min(page.text_width());
+    let (width, height) = room(page);
+    let across = f64::from(natural.0) * f64::from(height) / f64::from(natural.1.max(1));
+    let fits = size.0 == natural.0.min(width).min(across.round() as i32);
     let pixel = |fx: f64, fy: f64| {
         let Some((shown, _)) = shown else {
             return "-".to_string();

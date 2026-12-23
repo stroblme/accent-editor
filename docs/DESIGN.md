@@ -994,6 +994,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Its column is 68 characters of the Preview Font wide at its size, in the middle of the 45 to 75 a line of prose is read best at (Bringhurst), whatever Column Width and Full-Width Preview say, though never wider than the pane.
   A paragraph under another starts 1.3 em in with no gap between the two, while the first after anything else starts at the edge, and lines stay ragged right in the user's own font.
   Headings of the first three levels are titles, centred in the font's own weight with 2.4 em of room above and 1.2 em below, and a title under another keeps the room between them alone.
+  A picture there is never taller than the view less two lines of text, so a cover shows whole whatever the zoom, and it is fitted again as the window or the zoom changes with the line being read staying where it is, while any other preview shrinks a picture to its column alone.
   A paragraph of pictures alone is centred, while lists, quotes, code, tables and callouts look as they do in any note.
   Print…, both exports and Open in Browser set the note as its preview is set, on paper in the middle of the sheet (`Tags::resize`, `export::css::book_css`).
 - An edit is rendered 300 ms after the last key by replacing only the blocks it changed, so the reading position, a selection, the find's place and a picture stay wherever their block did not change (the 207 KB bench note: 8–14 ms of the main thread an edit, about 100 ms as a new page, measured 2026-10-29).

@@ -274,7 +274,17 @@ impl Preview {
         width.connect_resize(glib::clone!(
             #[weak]
             page,
-            move |_, _, _| page.set_clamp()
+            move |_, _, _| {
+                page.set_clamp();
+                // Once this layout is through, which a picture's new size would change.
+                if page.book.get() {
+                    glib::idle_add_local_once(glib::clone!(
+                        #[weak]
+                        page,
+                        move || figure::resize(&page)
+                    ));
+                }
+            }
         ));
         // A reader scrolling into a render under way finds its tables in place.
         if let Some(frame) = &page.frame {
@@ -669,6 +679,16 @@ impl Page {
             (width, _) => width,
         };
         (column - self.view.left_margin() - self.view.right_margin() - 1).max(1)
+    }
+
+    /// How tall a picture may be: on a book's page two lines less than the view, so one is seen
+    /// whole with where it stands in the text, elsewhere as tall as it is.
+    fn picture_height(&self) -> i32 {
+        let view = self.frame.as_ref().map_or(0, |f| f.scroller.height());
+        match self.book.get() && view > 0 {
+            true => (view - (3.2 * self.px.get()).round() as i32).max(1),
+            false => i32::MAX,
+        }
     }
 
     /// The tag that lowers a paintable `descent` pixels, so its baseline is the line's: GTK puts
