@@ -20,6 +20,7 @@ use serde_json::Value;
 
 mod explore;
 mod graph;
+mod names;
 mod precise;
 mod render;
 mod tools;

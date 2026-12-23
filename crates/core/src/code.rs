@@ -46,6 +46,9 @@ pub enum SymbolKind {
     /// What a type implements or extends, a row of its own: `impl Trait for Type`, the `B` of
     /// `class A : B`; named by the supertype, its container the type. No outline lists it.
     Impl,
+    /// An enum's constant, its container the enum. No row is kept of one: MCP's explore reads it
+    /// out of the enum's body when a question names it.
+    Variant,
 }
 
 impl SymbolKind {
@@ -57,6 +60,7 @@ impl SymbolKind {
         use SymbolKind::*;
         [
             Function, Method, Struct, Enum, Trait, Class, TypeAlias, Module, Const, Macro, Impl,
+            Variant,
         ]
         .get(v as usize)
         .copied()
@@ -77,6 +81,7 @@ impl SymbolKind {
             SymbolKind::Const => "const",
             SymbolKind::Macro => "macro",
             SymbolKind::Impl => "impl",
+            SymbolKind::Variant => "variant",
         }
     }
 

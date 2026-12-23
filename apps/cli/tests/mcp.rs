@@ -1135,6 +1135,58 @@ fn explore_follows_code_by_name() {
     c.close();
 }
 
+/// A name is found as an enum's constant, a module or a file by its own name or the tail of its
+/// path, and what names nothing is said to.
+#[test]
+fn explore_finds_constants_modules_and_files_by_name() {
+    let scratch = Scratch::new("names");
+    let write = |rel: &str, text: &str| {
+        let path = scratch.dir.join("vault").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "core/src/lib.rs",
+        "pub enum Event {\n    /// A file is new.\n    #[allow(unused)]\n    Changed(String),\n    \
+         Gone { rel: String },\n}\n",
+    );
+    write("core/src/org/page.rs", "pub fn render() {}\n");
+    write("core/src/web.rs", "pub fn draw() {}\n");
+    write("app/src/refs/web.rs", "pub fn lookup_doi() {}\n");
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+
+    let answer = said("Event::Changed Event::Gone Event::Moved");
+    for row in [
+        "- `Event::Changed` variant (core/src/lib.rs:4)",
+        "- `Event::Gone` variant (core/src/lib.rs:5)",
+        "Nothing is declared as `Event::Moved`.",
+    ] {
+        assert!(answer.contains(row), "{row:?} not in {answer}");
+    }
+    assert!(said("org::page").contains("### `core/src/org/page.rs`"));
+    assert!(said("refs/web.rs").contains("### `app/src/refs/web.rs`"));
+    // The one nearest the other words, the rest named.
+    let answer = said("web.rs lookup_doi");
+    assert!(
+        answer.contains("`web.rs` is also `core/src/web.rs`."),
+        "{answer}"
+    );
+    let first = answer.lines().find(|l| l.starts_with("### "));
+    assert_eq!(first, Some("### `app/src/refs/web.rs` (1 lines)"));
+    let answer = said("missing.rs other_name");
+    assert!(
+        answer.contains("No file is called `missing.rs`."),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("Nothing is declared as `other_name`."),
+        "{answer}"
+    );
+    c.close();
+}
+
 /// Use `build-aux/fake-lsp.py` to test precise language-server callers and a trait's
 /// implementations, and fallback when a server is unavailable, still loading or answers nothing.
 #[test]
@@ -1610,7 +1662,11 @@ fn a_scope_shows_its_folders_alone_and_hides_the_rest_as_missing() {
         }
         // Explore's words find what the visible notes say about the path, and no card of it.
         let (said, _) = c.call("explore", json!({"query": hidden}));
-        assert!(!said.concat().contains(&format!("`{hidden}`")), "{said:?}");
+        let said = said.concat();
+        let missing = format!("No file is called `{hidden}`.");
+        assert!(said.contains(&missing), "{said}");
+        let said = said.replace(&missing, "");
+        assert!(!said.contains(&format!("`{hidden}`")), "{said}");
         let (said, error) = c.call("write_note", json!({"path": hidden, "content": "x"}));
         assert!(error, "{said:?}");
     }

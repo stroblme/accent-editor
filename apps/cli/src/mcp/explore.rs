@@ -15,6 +15,7 @@ use rmcp::schemars;
 use serde::Deserialize;
 
 use super::graph::{self, Seed};
+use super::names::{self, Named};
 use super::{Shared, fail, is_page_marker};
 
 /// Default answer budget and allowed bounds for a requested budget.
@@ -49,6 +50,9 @@ const LIST: usize = 8;
 const LIST_WHOLE: usize = 40;
 /// Declarations and headings pointed at in each file of the closing list.
 const POINTERS: usize = 4;
+/// Files of one name or module shown, and those named beside them.
+const NAMED: usize = 3;
+const ALSO: usize = 8;
 /// Line length limits, including longer limits for matches that may contain data URIs.
 const LINE: usize = 300;
 const FOUND_LINE: usize = 2_000;
@@ -86,9 +90,11 @@ struct Query {
     words: Vec<String>,
     /// The files holding a quoted phrase, and the lines it is on.
     quoted: Vec<(String, Option<u32>)>,
-    /// The words written as code is, `Index::backlinks`, `links_from`, `Vault`: declarations'
-    /// names, as written.
-    names: Vec<String>,
+    /// The words written as code is, `Index::backlinks`, `links_from`, `Vault`, each with the
+    /// declarations it names.
+    names: Vec<(String, Vec<CodeSymbol>)>,
+    /// What stands above the answer: names that name nothing, and other files of a name.
+    said: Vec<String>,
 }
 
 impl Query {
@@ -132,8 +138,13 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
         ));
     }
 
-    // One file named and nothing else asked: its whole card.
-    if let ([rel], true, true) = (q.pins.as_slice(), q.tags.is_empty(), q.words.is_empty()) {
+    for line in &q.said {
+        out.push_str(&format!("{line}\n\n"));
+    }
+
+    // Files named and nothing else asked: their whole cards, alone where it is one.
+    let files_alone = q.tags.is_empty() && q.words.is_empty();
+    if let ([rel], true) = (q.pins.as_slice(), files_alone) {
         let found = Found::default();
         out.push_str(&card(
             s,
@@ -145,19 +156,7 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
         return Ok(out);
     }
 
-    let (mut found, seeds, missing) = rank(s, &q)?;
-    // A name written as code is one the question expects to be declared.
-    let missing: Vec<String> = missing
-        .iter()
-        .filter(|n| codey(n, true))
-        .map(|n| format!("`{n}`"))
-        .collect();
-    if !missing.is_empty() {
-        out.push_str(&format!(
-            "Nothing is declared as {}.\n\n",
-            missing.join(", ")
-        ));
-    }
+    let (mut found, seeds) = rank(s, &q)?;
     // The callers and callees of what the question names, shown in the files likeliest to get
     // a card.
     let carded: Vec<String> = found.iter().take(CARDED).map(|(r, _)| r.clone()).collect();
@@ -183,7 +182,12 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     for (i, (rel, f)) in found.iter().enumerate() {
         let room = budget.saturating_sub(out.len() + 80 * (found.len() - i - 1).min(10));
         if rest.is_empty() && room >= 1_000 {
-            let card = card(s, rel, f, cap.min(room), false)?;
+            let whole = files_alone && i < q.pins.len();
+            let cap = match whole {
+                true => room / (q.pins.len() - i),
+                false => cap.min(room),
+            };
+            let card = card(s, rel, f, cap, whole)?;
             if card.len() <= room {
                 out.push_str(&card);
                 continue;
@@ -325,14 +329,24 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     let bag = tokens.iter().filter(|t| said(t)).count() <= 3
         && (tokens.iter().all(|t| said(t))
             || tokens.iter().enumerate().any(|(i, t)| codey(t, i == 0)));
+    // The files that the tail of a path or a module's name is, and what names nothing.
+    let mut files: Vec<(&str, Vec<String>)> = Vec::new();
+    let (mut undeclared, mut unfound) = (Vec::new(), Vec::new());
     for (i, &token) in tokens.iter().enumerate() {
         if let Some(tag) = token.strip_prefix('#').filter(|t| !t.is_empty()) {
             q.tags.push(tag.to_string());
             continue;
         }
-        if token.contains(['/', '.']) && is_file(s, token) {
-            q.pin(token.to_string());
-            continue;
+        if token.contains(['/', '.']) && !token.contains("::") {
+            if is_file(s, token) {
+                q.pin(token.to_string());
+                continue;
+            }
+            let found = names::files(s, token)?;
+            if !found.is_empty() {
+                files.push((token, found));
+                continue;
+            }
         }
         let name = token
             .chars()
@@ -341,8 +355,21 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                 || bag
                     && said(token)
                     && (q.quoted.is_empty() || token.starts_with(char::is_uppercase)));
-        if name && !q.names.iter().any(|n| n == token) {
-            q.names.push(token.to_string());
+        if name && !q.names.iter().any(|(n, _)| n == token) {
+            // A name written as code is one the question expects to be declared.
+            let code = codey(token, true);
+            match names::find(s, token, code)? {
+                Named::Declared(found) => q.names.push((token.to_string(), found)),
+                Named::Module(found) => {
+                    files.push((token, found));
+                    continue;
+                }
+                Named::Nothing if named_file(token) => unfound.push(token),
+                Named::Nothing if code => undeclared.push(token),
+                Named::Nothing => {}
+            }
+        } else if token.contains('/') && named_file(token) {
+            unfound.push(token);
         }
         // `Index::backlinks` is searched for as its two words.
         for part in token.split("::").flat_map(|p| p.split('.')) {
@@ -356,7 +383,41 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         }
     }
     q.words.truncate(MAX_WORDS);
+    for (what, names) in [
+        ("Nothing is declared as", undeclared),
+        ("No file is called", unfound),
+    ] {
+        if !names.is_empty() {
+            q.said.push(format!("{what} `{}`.", names.join("`, `")));
+        }
+    }
+    for (name, found) in files {
+        let (found, first) = match found.len() {
+            1 => (found, 1),
+            _ => names::nearest(s, found, &q.words),
+        };
+        let (shown, others) = found.split_at(first.min(NAMED));
+        shown.iter().for_each(|rel| q.pin(rel.clone()));
+        if !others.is_empty() {
+            let more = match others.len().saturating_sub(ALSO) {
+                0 => String::new(),
+                n => format!(" +{n}"),
+            };
+            let others: Vec<&str> = others.iter().take(ALSO).map(String::as_str).collect();
+            q.said
+                .push(format!("`{name}` is also `{}`{more}.", others.join("`, `")));
+        }
+    }
     Ok(q)
+}
+
+/// Whether a word reads as a file's name, `web.rs` or `notes/plan.md`, rather than as a name in
+/// one.
+fn named_file(token: &str) -> bool {
+    let name = token.rsplit('/').next().unwrap_or(token);
+    name.contains('.')
+        && !name.contains("::")
+        && (code::lang_of(name).is_some() || path::file_type(name) != FileType::Other)
 }
 
 /// The shown files holding `phrase` as `search_notes` reads it, best first, a row for each of the
@@ -386,8 +447,8 @@ fn is_file(s: &Shared, rel: &str) -> bool {
     s.inside(rel).is_ok() && s.vault.resolve(rel).is_ok_and(|p| p.is_file())
 }
 
-/// Return up to [`SHOWN`] ranked files, the declarations named, and the names nothing declares.
-fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>, Vec<String>), String> {
+/// Return up to [`SHOWN`] ranked files and the declarations named.
+fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     let mut found: HashMap<String, Found> = HashMap::new();
     let mut cache: HashMap<String, bool> = HashMap::new();
     let mut shown = |rel: &str| *cache.entry(rel.to_string()).or_insert_with(|| s.shown(rel));
@@ -396,7 +457,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>, Vec<String>), Strin
         found.entry(rel.clone()).or_default().score += 100.0 - i as f64;
     }
     // A declaration named comes right after a file named.
-    let (mut seeds, missing) = graph::seeds(s, &q.names)?;
+    let mut seeds = graph::seeds(s, &q.names)?;
     for (i, seed) in seeds.iter().enumerate() {
         let e = found.entry(seed.sym.rel_path.clone()).or_default();
         e.score += 50.0 - i as f64;
@@ -503,7 +564,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>, Vec<String>), Strin
             .then_with(|| a.0.cmp(&b.0))
     });
     found.truncate(SHOWN);
-    Ok((found, seeds, missing))
+    Ok((found, seeds))
 }
 
 /// Score candidates by their best [`PASSAGE`]-line span, giving rarer words more weight, and

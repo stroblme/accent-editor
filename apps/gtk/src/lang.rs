@@ -1089,7 +1089,7 @@ pub fn declaration_icon(kind: SymbolKind) -> &'static str {
         SymbolKind::Class => Kind::Class,
         SymbolKind::TypeAlias => Kind::TypeParameter,
         SymbolKind::Module => Kind::Module,
-        SymbolKind::Const => Kind::Constant,
+        SymbolKind::Const | SymbolKind::Variant => Kind::Constant,
     })
 }
 

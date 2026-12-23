@@ -40,44 +40,26 @@ pub(super) struct Seed {
     pub defs: usize,
 }
 
-/// Resolve `names` to declarations, matching bare or qualified names in the given case; the names
-/// nothing is declared by as well.
-pub(super) fn seeds(s: &Shared, names: &[String]) -> Result<(Vec<Seed>, Vec<String>), String> {
+/// The first declarations of each name, as many as are followed.
+pub(super) fn seeds(s: &Shared, names: &[(String, Vec<CodeSymbol>)]) -> Result<Vec<Seed>, String> {
     let mut out: Vec<Seed> = Vec::new();
-    let mut missing = Vec::new();
-    for name in names {
-        let bare = name.rsplit([':', '.']).next().unwrap_or(name);
-        let found = s.vault.find_symbols(name, 50).map_err(fail)?;
-        let exact: Vec<CodeSymbol> = found
-            .into_iter()
-            .filter(|c| c.name.eq_ignore_ascii_case(bare) && s.shown(&c.rel_path))
-            .collect();
-        let cased = exact.iter().any(|c| c.name == bare);
-        let exact: Vec<CodeSymbol> = exact
-            .into_iter()
-            .filter(|c| !cased || c.name == bare)
-            .collect();
-        if exact.is_empty() {
-            missing.push(name.clone());
-        }
-        // Every shown declaration of the name in its language counts, whatever its container: a
-        // call reaches any.
-        let all: Vec<CodeSymbol> = s
-            .vault
-            .symbols_named(&[bare.to_string()], "", 50)
-            .map_err(fail)?
-            .into_iter()
-            .filter(|d| s.shown(&d.rel_path))
-            .collect();
-        for sym in exact.into_iter().take(DEFS) {
-            if !out.iter().any(|o| same(&o.sym, &sym)) {
-                let defs = all.iter().filter(|d| same_lang(d, &sym)).count();
+    for (_, found) in names {
+        for sym in found.iter().take(DEFS) {
+            if !out.iter().any(|o| same(&o.sym, sym)) {
+                // Every shown declaration of the name in its language counts, whatever its
+                // container: a call reaches any.
+                let all = s
+                    .vault
+                    .symbols_named(std::slice::from_ref(&sym.name), "", 50);
+                let of = |d: &&CodeSymbol| same_lang(d, sym) && s.shown(&d.rel_path);
+                let defs = all.map_err(fail)?.iter().filter(of).count();
+                let sym = sym.clone();
                 out.push(Seed { sym, defs });
             }
         }
     }
     out.truncate(SEEDS);
-    Ok((out, missing))
+    Ok(out)
 }
 
 /// What explore says about the seeds above its cards, and the declarations it shows beside them.
