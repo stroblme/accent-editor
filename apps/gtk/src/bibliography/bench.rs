@@ -328,15 +328,38 @@ pub fn run(app: &Rc<App>) {
                 .unwrap()
                 .emit_clicked()
         };
+        let entry = |label: &str| {
+            descendant::<gtk::Label>(&page(), |l| l.label() == label)
+                .and_then(|l| l.mnemonic_widget())
+                .and_downcast::<gtk::Entry>()
+                .unwrap()
+        };
+        // The field says what it holds and who will be asked, and what it cannot read is refused.
+        let said = |text: &str| descendant::<gtk::Label>(&page(), |l| l.label() == text).is_some();
+        let input = entry("DOI or arXiv number");
+        for (typed, hint) in [
+            (
+                "https://arxiv.org/abs/1706.03762v7",
+                "arXiv number, version 7. Review Reference asks doi.org.",
+            ),
+            ("10.1234/paper", "DOI. Review Reference asks doi.org."),
+            ("a paper", "Not a DOI or arXiv number"),
+        ] {
+            input.set_text(typed);
+            assert!(said(hint), "{typed}");
+        }
+        confirm(&page());
+        assert_eq!(
+            page().property::<String>("title"),
+            "Add Reference",
+            "no identifier, no review"
+        );
+        input.set_text("");
         descendant::<gtk::TextView>(&page(), |_| true)
             .unwrap()
             .buffer()
             .set_text("@article{auto,title={Automatic Download},author={Doe, Ada},year=2026}");
-        descendant::<gtk::Label>(&page(), |l| l.label() == "PDF URL (optional)")
-            .and_then(|l| l.mnemonic_widget())
-            .and_downcast::<gtk::Entry>()
-            .unwrap()
-            .set_text(&url);
+        entry("PDF URL (optional)").set_text(&url);
         confirm(&page());
         until("review page", || {
             page().property::<String>("title") == "Review Reference"

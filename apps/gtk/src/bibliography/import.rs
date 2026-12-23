@@ -10,7 +10,17 @@ impl App {
     /// `doi` and `pdf`.
     pub(crate) fn add_reference(self: &Rc<Self>, path: &str, doi: &str, pdf: &str) {
         let form = dialogs::form();
-        let input = field(&form, "DOI or DOI URL", doi);
+        let input = field(&form, "DOI or arXiv number", doi);
+        let read = gtk::Label::builder().wrap(true).xalign(0.0).build();
+        read.add_css_class("dimmed");
+        read.add_css_class("caption");
+        read.set_label(&hint(doi));
+        input.connect_changed(glib::clone!(
+            #[weak]
+            read,
+            move |input| read.set_label(&hint(&input.text()))
+        ));
+        form.append(&read);
         let raw = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
         let view = gtk::TextView::builder()
             .buffer(&raw)
@@ -41,7 +51,7 @@ impl App {
         let (toolbar, button, error) = form_view("Review Reference", &form);
         pages.add(&adw::NavigationPage::new(&toolbar, "Add Reference"));
         dialog.set_child(Some(&pages));
-        // A DOI's metadata is waited for on the button: greyed, a spinner in its label's room.
+        // An identifier's metadata is waited for on the button: greyed, a spinner in its label's room.
         let label = gtk::Stack::new();
         label.add_named(&gtk::Label::new(Some("Review Reference")), Some("idle"));
         label.add_named(&adw::Spinner::new(), Some("busy"));
@@ -63,12 +73,14 @@ impl App {
                 let raw = raw
                     .text(&raw.start_iter(), &raw.end_iter(), false)
                     .to_string();
-                if input.trim().is_empty() {
-                    if let Err(e) = Library::parse(&raw) {
-                        return error.set_text(&e.to_string());
-                    }
-                } else if bib::doi(&input).is_none() {
-                    return error.set_text("Enter a DOI or doi.org URL");
+                let id = Identifier::parse(&input);
+                if id.is_none() && !input.trim().is_empty() {
+                    return error.set_text(&hint(&input));
+                }
+                if id.is_none()
+                    && let Err(e) = Library::parse(&raw)
+                {
+                    return error.set_text(&e.to_string());
                 }
                 let download = download.is_active();
                 if app.config.borrow().bibliography_download_pdf != download {
@@ -78,16 +90,16 @@ impl App {
                     }
                 }
                 let direct = direct.text().to_string();
-                if input.trim().is_empty() {
+                let Some(id) = id else {
                     return app.review_import(&pages, &error, &path, raw, download, direct);
-                }
+                };
                 button.set_sensitive(false);
                 label.set_visible_child_name("busy");
                 let (app, path, pages) = (app.clone(), path.clone(), pages.clone());
                 let (button, label, error, cancel) =
                     (button.clone(), label.clone(), error.clone(), cancel.clone());
                 glib::spawn_future_local(async move {
-                    let fetched = web::metadata(&input, &cancel).await;
+                    let fetched = web::metadata(&id, &cancel).await;
                     button.set_sensitive(true);
                     label.set_visible_child_name("idle");
                     match fetched {
@@ -220,7 +232,7 @@ impl App {
         let line = format!("Retrieving metadata for {}…", bib.entries[index].key);
         glib::spawn_future_local(async move {
             let cancel = gio::Cancellable::new();
-            let fetching = web::metadata(&doi, &cancel);
+            let fetching = web::by_doi(&doi, &cancel);
             let result = web::on_bar(&app, move || line.clone(), &cancel, fetching).await;
             if cancel.is_cancelled() {
                 return app.toast("Metadata refresh stopped");
@@ -497,6 +509,18 @@ impl App {
             Ok(())
         });
     }
+}
+
+/// The line under the identifier field: what `input` reads as, and who Review Reference asks.
+fn hint(input: &str) -> String {
+    if input.trim().is_empty() {
+        return String::new();
+    }
+    let Some(id) = Identifier::parse(input) else {
+        return "Not a DOI or arXiv number".into();
+    };
+    let (what, host) = web::asked(&id);
+    format!("{what}. Review Reference asks {host}.")
 }
 
 /// Where a downloaded PDF goes by default, relative to its bibliography.

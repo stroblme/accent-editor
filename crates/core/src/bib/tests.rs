@@ -57,9 +57,10 @@ fn arxiv_identifiers_map_to_arxivs_own_pdf() {
         ("10.48550/arXiv.hep-th/9901001", "hep-th/9901001"),
         ("arXiv:2611.11858v2", "2611.11858v2"),
         ("0704.0001", "0704.0001"),
-        ("math.GT/0309136", "math.gt/0309136"),
+        ("math.GT/0309136", "math/0309136"),
         ("solv-int/9901001v1", "solv-int/9901001v1"),
         ("https://arxiv.org/abs/2611.11858", "2611.11858"),
+        ("https://arxiv.org/html/2611.11858v3#S1", "2611.11858v3"),
         (
             "http://www.arxiv.org/pdf/hep-th/9901001v1.pdf",
             "hep-th/9901001v1",
@@ -78,7 +79,7 @@ fn arxiv_identifiers_map_to_arxivs_own_pdf() {
     }
     // `c`'s arXiv copy is found beside its publisher DOI; a download tries it after the DOI's.
     let bib = Library::parse(
-        "@misc{a,eprint={2611.11858},archivePrefix={arXiv}}\n@misc{b,eprint={hep-th/9901001},eprinttype={arxiv}}\n@misc{c,doi={10.1103/x},url={https://arxiv.org/abs/2611.11858}}\n@misc{d,eprint={2611.11858},archivePrefix={HAL}}\n@misc{e,doi={10.1103/x}}",
+        "@misc{a,eprint={2611.11858},archivePrefix={arXiv}}\n@misc{b,eprint={hep-th/9901001},eprinttype={arxiv}}\n@misc{c,doi={10.1103/x},url={https://arxiv.org/abs/2611.11858}}\n@misc{d,eprint={2611.11858},archivePrefix={HAL}}\n@misc{e,doi={10.1103/x}}\n@misc{f,doi={10.48550/ARXIV.2611.11858},version={2}}\n@misc{g,url={https://arxiv.org/abs/2611.11858v1},version={2.0 beta}}",
     )
     .unwrap();
     let found: Vec<_> = bib.entries.iter().map(|e| bib.arxiv_pdf(e)).collect();
@@ -89,9 +90,34 @@ fn arxiv_identifiers_map_to_arxivs_own_pdf() {
             pdf("hep-th/9901001"),
             pdf("2611.11858"),
             None,
-            None
+            None,
+            pdf("2611.11858v2"),
+            pdf("2611.11858v1")
         ]
     );
+}
+
+#[test]
+fn an_identifier_is_known_by_its_shape() {
+    let arxiv = |id: &str, version: Option<&str>| Identifier::Arxiv {
+        id: id.into(),
+        version: version.map(str::to_string),
+    };
+    for (input, id) in [
+        (" 10.1234/ABC ", Identifier::Doi("10.1234/abc".into())),
+        (
+            "https://doi.org/10.1234/abc",
+            Identifier::Doi("10.1234/abc".into()),
+        ),
+        ("1706.03762v7", arxiv("1706.03762", Some("7"))),
+        ("arXiv: math.DG/0309136", arxiv("math/0309136", None)),
+        ("10.48550/arXiv.1706.03762", arxiv("1706.03762", None)),
+    ] {
+        assert_eq!(Identifier::parse(input), Some(id), "{input}");
+    }
+    for input in ["", "Attention Is All You Need", "https://example.org/a"] {
+        assert_eq!(Identifier::parse(input), None, "{input}");
+    }
 }
 
 #[test]

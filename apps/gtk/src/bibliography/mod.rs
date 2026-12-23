@@ -7,7 +7,7 @@ mod operations;
 pub(crate) mod web;
 
 use crate::{App, Opened, Tab, dialogs, work};
-use accent_core::bib::{self, Library};
+use accent_core::bib::{self, Identifier, Library};
 use accent_core::walk::FileKind;
 use adw::prelude::*;
 use gtk::{gio, glib, pango};

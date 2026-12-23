@@ -1,4 +1,6 @@
-//! DOI metadata and optional full text are separate, cancellable network operations.
+//! A reference's metadata, from its identifier, and optional full text are separate, cancellable
+//! network operations.
+use super::edit::edited;
 use super::*;
 use crate::statusbar::Bytes;
 use accent_api::link::Stop;
@@ -98,11 +100,44 @@ pub(super) fn encoded(text: &str) -> String {
     glib::Uri::escape_string(text, None, false).to_string()
 }
 
-pub(super) async fn metadata(input: &str, cancel: &gio::Cancellable) -> Result<String, String> {
-    let doi = bib::doi(input).ok_or("Enter a DOI or doi.org URL")?;
+/// The DOI resolver, which hands a request for metadata on to the DOI's registry.
+const DOI: &str = "doi.org";
+
+/// What `id` is, and whom [`metadata`] asks about it.
+pub(super) fn asked(id: &Identifier) -> (String, &'static str) {
+    match id {
+        Identifier::Doi(_) => ("DOI".into(), DOI),
+        Identifier::Arxiv { version: None, .. } => ("arXiv number".into(), DOI),
+        Identifier::Arxiv {
+            version: Some(version),
+            ..
+        } => (format!("arXiv number, version {version}"), DOI),
+    }
+}
+
+/// The BibTeX entry of `id`.
+pub(super) async fn metadata(
+    id: &Identifier,
+    cancel: &gio::Cancellable,
+) -> Result<String, String> {
+    match id {
+        Identifier::Doi(doi) => by_doi(doi, cancel).await,
+        // The DOI is every version's, so the entry says which one was asked for.
+        Identifier::Arxiv { id, version } => {
+            let text = by_doi(&format!("10.48550/arxiv.{id}"), cancel).await?;
+            match version {
+                Some(version) => edited(&text, |bib| bib.set_field(0, "version", version)),
+                None => Ok(text),
+            }
+        }
+    }
+}
+
+/// The BibTeX entry `doi`'s registry gives.
+pub(super) async fn by_doi(doi: &str, cancel: &gio::Cancellable) -> Result<String, String> {
     let bytes = get(
         &session(),
-        &format!("https://doi.org/{}", encoded(&doi)),
+        &format!("https://{DOI}/{}", encoded(doi)),
         "application/x-bibtex",
         2 << 20,
         cancel,
