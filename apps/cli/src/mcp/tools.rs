@@ -805,7 +805,8 @@ impl Server {
 
     /// Change one section of a note: replace the text under a heading, the heading kept, or
     /// append or prepend to it, or to the whole note when no heading is given. Returns the
-    /// note's new etag.
+    /// note's new etag, and in `same_heading` the sections of the heading's name it left alone,
+    /// as `read_note` does.
     #[tool]
     async fn patch_note(
         &self,
@@ -837,10 +838,13 @@ impl Server {
                 .save(&rel, &fs::for_disk(&text, t.crlf, false), Some(t.etag))
                 .map_err(|e| unsaved(&rel, e))?;
             s.settle();
-            Ok(answer(
-                json!({"path": rel, "etag": etag_string(etag)}),
-                None,
-            ))
+            let mut head = json!({"path": rel, "etag": etag_string(etag)});
+            // By the lines they are on now, which the etag is of.
+            let others = (a.heading).map_or(Vec::new(), |h| namesakes(&rel, &text, &h));
+            if !others.is_empty() {
+                head["same_heading"] = json!(others);
+            }
+            Ok(answer(head, None))
         })
         .await
     }

@@ -901,6 +901,19 @@ fn an_answer_that_leaves_something_out_says_so() {
         head["same_heading"],
         json!([{"line": 4, "heading": "notes-1"}])
     );
+    // A patch edits the first of them, and says where the others are now.
+    let patch =
+        json!({"path": "twice.md", "heading": "Notes", "mode": "append", "content": "more"});
+    let (said, _) = c.call("patch_note", patch);
+    let head: Value = serde_json::from_str(&said[0]).unwrap();
+    assert_eq!(
+        scratch.read("twice.md"),
+        "# Notes\nfirst\nmore\n# Else\n# Notes\nsecond\n"
+    );
+    assert_eq!(
+        head["same_heading"],
+        json!([{"line": 5, "heading": "notes-1"}])
+    );
     c.close();
 }
 

@@ -334,6 +334,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Each seed quotes its first call sites with their caller and line, and as many as half the answer holds where the question asks for them (`who calls links_from`) or names one or two declarations and nothing else, and the closing list points at the declarations, sections and headings to explore next, leaving out the code and text files the question's words found outside any.
   An org file's title (`list_dir`), outline, heading sections (`read_note`, `patch_note`) and anchors (`resolve_link`) are read as org writes them, through `note::Syntax` as the index reads them.
   A section `read_note` gives lists in `same_heading` the others of its heading's name, each with its line and the slug that reads it.
+  `patch_note` edits the first of them where the heading's name is all it is given, and lists the others the same way, by their lines after the edit.
   `patch_note`'s whole-file `prepend` goes below a note's frontmatter, or below the `#+KEYWORD:` lines and drawers opening an org file.
   An `.ipynb` read returns indexed cell sources by default, without a write etag; `read_note` with `view: "raw"` returns its editable JSON and etag for `write_note`.
   Return partial index or language-server answers with an explicit reason when a cold walk, missing server or timeout prevents a full answer.
