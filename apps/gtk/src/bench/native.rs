@@ -451,6 +451,7 @@ async fn render(app: &Rc<App>) {
     find(&rendered, &tab).await;
     busy(&rendered).await;
     narrow(&rendered).await;
+    centred(&rendered).await;
     panicked(&rendered).await;
 }
 
@@ -466,6 +467,21 @@ async fn busy(rendered: &crate::rendered::Rendered) {
     if let Some(preview) = rendered.preview().as_ref() {
         let coloured = tagged(&preview.buffer(), |n| n.starts_with("code:"));
         println!("bench preview code busy coloured={coloured:?}");
+    }
+}
+
+/// A README's `align="center"`: what a block of HTML so set holds stands in the middle, and so do
+/// the blocks of markdown and HTML between a `<div>` and its end, and nothing after them.
+async fn centred(rendered: &crate::rendered::Rendered) {
+    const README: &str = "<p align=\"center\">\n<a href=\"https://example.org\">\
+        <img src=\"preview-drill.png\"></a>\nlogo\n</p>\n\n<div align=\"center\">\n\n# Title\n\n\
+        [Docs](https://example.org) and text\n\n<img src=\"preview-drill.png\">\n\n</div>\n\nAfter\n";
+    if let Some(preview) = rendered.preview().as_ref() {
+        preview.render("preview-drill-readme.md", README);
+    }
+    glib::timeout_future(Duration::from_millis(500)).await;
+    if let Some(preview) = rendered.preview().as_ref() {
+        println!("bench preview centred {:?}", preview.starts());
     }
 }
 

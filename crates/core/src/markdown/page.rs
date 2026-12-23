@@ -4,7 +4,7 @@
 //!
 //! The page is the same for every reader: [`super::to_html`] and [`super::to_html_file`] write
 //! it out, each by its own rules, and the native preview draws it, redrawing only the blocks an
-//! edit changed. [`parts`], [`cut`], [`math`] and [`picture`] know no markdown, so another syntax
+//! edit changed; it alone needs told what raw HTML centres ([`centre`]). [`parts`], [`cut`], [`math`] and [`picture`] know no markdown, so another syntax
 //! (org, `crate::org::page`) builds the same blocks.
 
 use super::atoms::Macros;
@@ -16,6 +16,7 @@ use super::options;
 use super::spans::list_marker;
 use super::task::in_progress;
 use crate::conflict;
+use accent_drawio::html::{Tag, attributes};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag as Cm, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -106,7 +107,8 @@ pub enum Node<'a> {
     /// Underlined text (org's `_text_`), up to a [`Node::UnderlineEnd`].
     Underline,
     UnderlineEnd,
-    /// Blocks shown centred (org's `#+begin_center`), up to a [`Node::CenterEnd`].
+    /// Blocks shown centred (org's `#+begin_center`, raw HTML's `<div align="center">` around
+    /// markdown), up to a [`Node::CenterEnd`].
     Center,
     CenterEnd,
     /// An org heading's TODO keyword as written, and whether it is a done one.
@@ -247,6 +249,13 @@ impl Node<'_> {
 /// footnotes still find theirs across it. Its formulas are read after `macros` and the
 /// definitions any of them makes ([`declare`]).
 pub fn page<'t>(text: &'t str, macros: &Macros) -> Vec<Block<'t>> {
+    let mut blocks = html_page(text, macros);
+    centre(&mut blocks);
+    blocks
+}
+
+/// [`page`] to be written as HTML, where the note's own `<div>`s centre what they hold.
+pub(super) fn html_page<'t>(text: &'t str, macros: &Macros) -> Vec<Block<'t>> {
     let mut page = Builder {
         defs: definitions(text),
         ..Builder::default()
@@ -261,6 +270,61 @@ pub fn page<'t>(text: &'t str, macros: &Macros) -> Vec<Block<'t>> {
     let macros = macros.with(formulas(&blocks));
     declare(&mut blocks, &macros);
     blocks
+}
+
+/// Centre the blocks between raw HTML's `<div align="center">` and its `</div>`, as a README sets
+/// its title and badges: a blank line ends a block of HTML, so the two tags are blocks of their
+/// own.
+fn centre(blocks: &mut [Block]) {
+    // Each open `<div>`, and whether it centres what it holds.
+    let mut open: Vec<bool> = Vec::new();
+    for block in blocks {
+        let centred = open.last() == Some(&true);
+        if let Some(Node::Event(Event::Start(Cm::HtmlBlock))) = block.nodes.first() {
+            let html = block.nodes.iter().filter_map(|node| match node {
+                Node::Event(Event::Html(html)) => Some(&**html),
+                _ => None,
+            });
+            divs(&html.collect::<String>(), &mut open);
+        }
+        if centred && open.last() == Some(&true) {
+            block.nodes.insert(0, Node::Center);
+            block.nodes.push(Node::CenterEnd);
+        }
+    }
+}
+
+/// The `<div>`s left open after `html`, given those open before it; one inside a centred one is
+/// centred with it.
+fn divs(html: &str, open: &mut Vec<bool>) {
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.split_once("-->").map_or("", |(_, after)| after);
+        } else if let Some((tag, after)) = Tag::read(rest) {
+            rest = after;
+            match (tag.name.as_str(), tag.close) {
+                ("div" | "center", true) => drop(open.pop()),
+                ("div" | "center", false) => {
+                    open.push(open.last() == Some(&true) || centres(&tag.name, tag.attrs))
+                }
+                _ => {}
+            }
+        } else {
+            rest = &rest[1..];
+        }
+    }
+}
+
+/// Whether raw HTML's tag `name` centres the text it holds, by its attributes `attrs`.
+pub fn centres(name: &str, attrs: &str) -> bool {
+    let centred = |(name, value): &(String, String)| match name.as_str() {
+        "align" => value.eq_ignore_ascii_case("center"),
+        "style" => value.replace(' ', "").contains("text-align:center"),
+        _ => false,
+    };
+    name == "center" || attributes(attrs).iter().any(centred)
 }
 
 /// A stretch of a note to read in its syntax, or a node of a conflict block, with its bytes.
@@ -972,6 +1036,23 @@ mod tests {
         // The exported page reads the same page.
         let file = crate::markdown::to_html_file("[[N#P]]", "a.md", &Macros::default());
         assert_eq!(file.trim(), "<p><a class=\"wikilink\">N &gt; P</a></p>");
+    }
+
+    /// What a centred `<div>` holds is centred up to its own end, a `<div>` in it with it; written
+    /// as HTML, where a block's nodes would come between the note's tags, it is left to the `<div>`.
+    #[test]
+    fn markdown_in_a_centred_div_is_centred() {
+        let text = "<!-- <div align=\"center\"> -->\n\na\n\n<div align=\"center\">\n\n# b\n\n\
+                    <img src=\"c.png\">\n\n<div>\n\nd\n\n</div>\n\n</div>\n\ne\n";
+        let centred: Vec<&str> = (page(text, &Macros::default()).iter())
+            .filter(|b| b.nodes.first() == Some(&Node::Center))
+            .map(|b| text[b.bytes.clone()].trim())
+            .collect();
+        assert_eq!(
+            centred,
+            ["# b", "<img src=\"c.png\">", "<div>", "d", "</div>"]
+        );
+        assert!(!crate::markdown::to_html(text, &Macros::default()).contains("text-align"));
     }
 
     /// A block an edit above only moved shows the same, so the native preview keeps it.

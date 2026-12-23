@@ -1,11 +1,11 @@
-//! A page ([`page`]) as HTML: for the preview pane, wikilinks and tags become `accent://`
+//! A page ([`html_page`]) as HTML: for the preview pane, wikilinks and tags become `accent://`
 //! anchors, math becomes MathML, every block carries the source line it starts on, and a
 //! conflict block its sides in boxes; for an exported file, what only the app can follow goes.
 
 use super::atoms::{Macros, atoms};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
-use super::page::{Block, Footnote, Node, Side, footnotes, is_plate, page};
+use super::page::{Block, Footnote, Node, Side, footnotes, html_page, is_plate};
 use crate::path::{parent_dir, resolve};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
 use pulldown_latex::{Event as LatexEvent, ParserError, Storage};
@@ -143,9 +143,9 @@ pub(crate) fn math_error(tex: &str, macros: &Macros) -> Option<String> {
 /// rendered text.
 ///
 /// Render conflict sides in labelled `conflict-current`, `-base` and `-incoming` boxes without
-/// git markers, which markdown would otherwise misinterpret ([`page`]).
+/// git markers, which markdown would otherwise misinterpret ([`html_page`]).
 pub fn to_html(text: &str, macros: &Macros) -> String {
-    write(&page(text, macros), Mode::Preview)
+    write(&html_page(text, macros), Mode::Preview)
 }
 
 /// The note at `note`, a vault path, as an exported file holds it, read outside the app: no line
@@ -154,7 +154,7 @@ pub fn to_html(text: &str, macros: &Macros) -> String {
 /// `<script>`. A mermaid fence stays its code block. Its formulas are read after `macros`.
 pub fn to_html_file(text: &str, note: &str, macros: &Macros) -> String {
     write(
-        &page(text, macros),
+        &html_page(text, macros),
         Mode::File {
             dir: parent_dir(note),
         },

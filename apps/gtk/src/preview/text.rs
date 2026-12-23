@@ -601,6 +601,7 @@ pub(crate) enum Piece {
     Paragraph,
     Open(Style),
     Close(Style),
+    Span(Option<Style>),
     CloseSpan,
     Image { src: String, alt: String },
     Link { href: String, label: String },
@@ -649,6 +650,8 @@ const BLOCKS: [&str; 20] = [
 
 pub(crate) fn classify(html: &str) -> Vec<Piece> {
     let mut out = Vec::new();
+    // The blocks open, and whether each is centred, which ends with it.
+    let mut open: Vec<(String, bool)> = Vec::new();
     let mut rest = html;
     let mut text = String::new();
     let flush = |text: &mut String, out: &mut Vec<Piece>| {
@@ -709,7 +712,7 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
                     ("display:block;text-align:right", Style::Right),
                 ];
                 let look = looks.iter().find(|(look, _)| css.contains(look));
-                out.extend(look.map(|(_, style)| Piece::Open(*style)));
+                out.push(Piece::Span(look.map(|(_, style)| *style)));
             }
             (name, closing) => {
                 let style = match name {
@@ -725,7 +728,16 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
                 match style {
                     Some(style) if closing => out.push(Piece::Close(style)),
                     Some(style) => out.push(Piece::Open(style)),
-                    None if BLOCKS.contains(&name) => out.push(Piece::Paragraph),
+                    None if BLOCKS.contains(&name) => {
+                        out.push(Piece::Paragraph);
+                        if !closing {
+                            let centred = markdown::centres(name, &tag.attrs);
+                            out.extend(centred.then_some(Piece::Open(Style::Center)));
+                            open.push((name.to_string(), centred));
+                        } else if let Some(at) = open.iter().rposition(|(o, _)| o == name) {
+                            out.extend(uncentred(open.drain(at..)));
+                        }
+                    }
                     None => {}
                 }
             }
@@ -733,7 +745,14 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
     }
     text.push_str(rest);
     flush(&mut text, &mut out);
+    out.extend(uncentred(open.into_iter()));
     out
+}
+
+/// The end of each centred one of `blocks`.
+fn uncentred(blocks: impl Iterator<Item = (String, bool)>) -> impl Iterator<Item = Piece> {
+    let centred = blocks.filter(|(_, centred)| *centred);
+    centred.map(|_| Piece::Close(Style::Center))
 }
 
 struct HtmlTag {
@@ -919,6 +938,7 @@ pub(super) fn write(
         depth: 0,
         align: Vec::new(),
         html: None,
+        spans: Vec::new(),
         code: None,
         callout: String::new(),
         plate: markdown::is_plate(&laid.block),
@@ -1023,6 +1043,8 @@ pub(super) struct Writer<'a> {
     depth: usize,
     align: Vec<Alignment>,
     html: Option<String>,
+    /// The raw HTML `<span>`s open, and the tag of each that sets something.
+    spans: Vec<Option<gtk::TextTag>>,
     code: Option<(String, i32)>,
     /// The type of the callout whose title comes next.
     callout: String,
@@ -1282,9 +1304,14 @@ impl Writer<'_> {
                         self.newline();
                     }
                 }
+                Piece::Span(look) => {
+                    let tag = look.map(|style| style_tag(tags, style).clone());
+                    self.tags.extend(tag.clone());
+                    self.spans.push(tag);
+                }
                 Piece::CloseSpan => {
-                    let spans = [&tags.small_caps, &tags.center, &tags.right];
-                    if let Some(i) = self.tags.iter().rposition(|t| spans.contains(&t)) {
+                    let tag = self.spans.pop().flatten();
+                    if let Some(i) = tag.and_then(|tag| self.tags.iter().rposition(|t| *t == tag)) {
                         self.tags.remove(i);
                     }
                 }
@@ -1649,10 +1676,11 @@ mod tests {
     fn raw_html_is_unwrapped_and_comments_and_styles_go() {
         assert_eq!(classify("<!-- a\nnote -->"), vec![]);
         assert_eq!(
-            classify("<div align=\"center\">\nHello <span>there</span>\n</div>"),
+            classify("<div>\nHello <span>there</span>\n</div>"),
             vec![
                 Piece::Paragraph,
                 text(" Hello "),
+                Piece::Span(None),
                 text("there"),
                 Piece::CloseSpan,
                 text(" "),
@@ -1672,6 +1700,31 @@ mod tests {
         );
     }
 
+    /// A block set so is centred up to its own end, or the HTML's where it has none, whatever
+    /// blocks it holds.
+    #[test]
+    fn a_centred_block_ends_with_itself() {
+        let (open, close) = (Piece::Open(Style::Center), Piece::Close(Style::Center));
+        assert_eq!(
+            classify("<div align=\"center\"><p>a</p>b</div>c"),
+            vec![
+                Piece::Paragraph,
+                open.clone(),
+                Piece::Paragraph,
+                text("a"),
+                Piece::Paragraph,
+                text("b"),
+                Piece::Paragraph,
+                close.clone(),
+                text("c")
+            ]
+        );
+        assert_eq!(
+            classify("<p align=center>a"),
+            vec![Piece::Paragraph, open, text("a"), close]
+        );
+    }
+
     #[test]
     fn raw_html_styles_pictures_and_links() {
         assert_eq!(
@@ -1687,7 +1740,7 @@ mod tests {
         assert_eq!(
             classify("<span style=\"display: block; text-align: right\"><small>x</small></span>"),
             vec![
-                Piece::Open(Style::Right),
+                Piece::Span(Some(Style::Right)),
                 Piece::Open(Style::Small),
                 text("x"),
                 Piece::Close(Style::Small),

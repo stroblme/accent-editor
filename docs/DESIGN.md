@@ -981,6 +981,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Copy writes its fence. Printouts and the HTML export show the query as code under the caption, and Android's rendered note adds a Show Results link that opens Browse's Search on it.
   In the editor the fence is coloured as the query language (`accent-search.lang`).
 - A note's raw HTML is unwrapped (user decision 2026-10-22): its tags are dropped and their text shown, a `<p>` or a `<div>` breaking the paragraph; `<b>`, `<i>`, `<u>`, `<sub>`, `<sup>`, `<small>`, `<kbd>` and `<br>` style or break the text, a `<br>` alone in a block is an empty line, `<img>` is a picture, `<iframe>` and `<video>` a link to their source, and a comment, `<style>` and `<script>` show nothing.
+  A block with `align="center"` (or `text-align: center`) is centred, and a `<div>` so set centres the markdown up to its `</div>` as well, as a README's title and badges stand (`Node::Center`).
   A `<span>` sets small capitals (`font-variant: small-caps`) or a whole line in the middle or at the right (`display: block; text-align: right`), as an ebook's note has them, and any other shows its text alone.
   A `<details>` block is always open, its summary a bold line: GtkTextView cannot hide text safely.
   A named character in it (`&middot;`, `&mdash;`) is read as the HTML standard names it, as one in the prose and in a diagram's HTML label is.
