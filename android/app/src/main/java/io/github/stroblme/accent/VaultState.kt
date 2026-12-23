@@ -83,6 +83,8 @@ data class OpenImage(
     override val rel: String,
     val path: String,
     val animated: Boolean,
+    /** The ebook showing it, whose cache holds it: no file of the vault, so its tab is the book's. */
+    val book: String? = null,
     override val back: Back? = null,
 ) : Doc
 
@@ -173,8 +175,15 @@ data class VaultState(
     /** How many tabs are open, the one in front among them. */
     val tabCount: Int get() = tabs.size + if (doc == null) 0 else 1
 
-    /** The document in front as a tab, at [here] if that is where the reader is in it. */
+    /** The vault's file in front: a book's picture is the book ([OpenImage.book]). */
+    val front: String? get() = (doc as? OpenImage)?.book ?: doc?.rel
+
+    /**
+     * The document in front as a tab, at [here] if that is where the reader is in it; a book's
+     * picture as the book, where Back goes.
+     */
     fun frontTab(here: Back.File?): Tab? = doc?.let { d ->
+        (d as? OpenImage)?.book?.let { return Tab(it, scroll = (d.back as? Back.File)?.scroll ?: 0) }
         val place = backTo(d.rel, here)
         Tab(d.rel, place.at, place.scroll, d.back)
     }
@@ -211,7 +220,7 @@ data class VaultState(
      * the vault does not have, which a close would lose.
      */
     fun frontGone(gone: Set<String>, typed: CharSequence): Boolean =
-        doc?.rel in gone && note?.dirty(typed) != true
+        front in gone && note?.dirty(typed) != true
 
     /**
      * The document in front closed: back to the PDF the note was reached from, which no tab holds

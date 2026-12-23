@@ -96,6 +96,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A PDF's own links keep their shorter list (http, https, mailto, tel).
 - A tapped task's box flips as on the desktop (`markdown::click_box`), an edit of the note's text that the autosave writes, and the box is a link to its line on the page because the WebView runs no script to hear a checkbox.
 - An ebook reads as a note without Edit, its conversion read from the app's cache and written as a page off the main thread, its pictures served from the cache folder beside it (DESIGN.md, Ebook).
+  A tap on one opens it on the image's screen as a note's does, and as it is no file of the vault its tab is the book's.
   The command palette's Convert to Note writes the note into the vault beside the book and opens it.
 - Editing: the same text with the same styling spans, markup visible and dimmed.
 - Paste writes formatted text another app copied beside its plain text, a browser's or an office suite's, as the note's Markdown or org, as the desktop's `Ctrl+V` does (DESIGN.md, Editing).

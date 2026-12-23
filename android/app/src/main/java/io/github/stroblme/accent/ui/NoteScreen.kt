@@ -324,9 +324,7 @@ private fun Rendered(
                 chrome,
                 // Not an image inside a link: the WebView follows that one on the same tap.
                 claimed = { _ ->
-                    // A book's picture is in the cache, which opens no file of the vault.
                     val image = view?.imageHit(HitTestResult.IMAGE_TYPE)?.let(::imageAt)
-                        ?.takeIf { open.book == null }
                     // Nor a link to a heading of this note, which the view follows on the same
                     // tap: a jump brings the bar up rather than putting it away.
                     val link = view?.imageHit(HitTestResult.SRC_ANCHOR_TYPE)
@@ -335,7 +333,7 @@ private fun Rendered(
                         click(link, baseUri(page.rel)) == Click.Scroll
                     if (heading) jump()
                     // Back from the image comes back to this note, where it was left.
-                    image?.let { model.openFrom(it.rel) } != null || heading
+                    image?.let { model.openPicture(it) } != null || heading
                 },
             ) {
                 if (!finding) view?.clearMatches()

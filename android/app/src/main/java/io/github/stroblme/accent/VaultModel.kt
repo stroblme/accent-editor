@@ -683,7 +683,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
      */
     private fun sweep(v: Vault) = viewModelScope.launch {
         val gone = dropGone(v)
-        val front = _state.value.doc?.rel ?: return@launch
+        val front = _state.value.front ?: return@launch
         if (!_state.value.frontGone(gone, buffer.text)) return@launch
         closeTab()
         said("\"${front.substringAfterLast('/')}\" is no longer in this vault")
@@ -692,7 +692,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     /** Close the tabs behind the front whose files are gone, and say which files any tab held. */
     private suspend fun dropGone(v: Vault): Set<String> {
         val s = _state.value
-        val held = listOfNotNull(s.doc?.rel) + s.tabs.map { it.rel }
+        val held = listOfNotNull(s.front) + s.tabs.map { it.rel }
         val gone = withContext(Dispatchers.IO) { held.filterNot { v.exists(it) } }.toSet()
         if (gone.isEmpty() || vault !== v) return emptySet()
         retab { now -> now.copy(tabs = now.tabs.filter { it.rel !in gone }) }
@@ -723,13 +723,24 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
      */
     fun openFrom(rel: String) = openFile(rel, back = _state.value.doc?.let { backTo(it.rel, here) })
 
+    /** [openFrom] for an [image] the document in front shows, a book's from its cache. */
+    fun openPicture(image: OpenImage) {
+        val book = image.book ?: return openFrom(image.rel)
+        val ticket = shown.next()
+        leave {
+            if (shown.holds(ticket)) {
+                retab { it.opened(image.copy(back = backTo(book, here)), Arrival.Here, here) }
+            }
+        }
+    }
+
     /** Resolve an embedded image within the vault, including indexed wikilink targets. */
     fun image(rel: String): OpenImage? {
         val v = vault ?: return null
         // A book's pictures are in the cache beside its note, never in the vault.
         _state.value.note?.let { open ->
             val folder = open.book ?: return@let
-            return bookPicture(open.rel, folder, rel)?.let { imageAt(rel, it.path) }
+            return bookPicture(open.rel, folder, rel)?.let { imageAt(rel, it.path).copy(book = open.rel) }
         }
         return runCatching { v.asset(rel)?.let { imageAt(it, v.pathOf(it)) } }.getOrNull()
     }

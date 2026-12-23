@@ -115,8 +115,11 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
         )
     }
     if (details) DetailsSheet(onDismiss = { details = false }) {
-        val stat = model.stat(image.rel)
-        fileDetails(stat, context) + withContext(Dispatchers.IO) { imageDetails(image.path) }
+        val file = when (image.book) {
+            null -> fileDetails(model.stat(image.rel), context)
+            else -> uriDetails(context, Uri.fromFile(File(image.path)))
+        }
+        file + withContext(Dispatchers.IO) { imageDetails(image.path) }
     }
 }
 

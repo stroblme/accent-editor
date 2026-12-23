@@ -1,7 +1,9 @@
 package io.github.stroblme.accent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
@@ -18,5 +20,19 @@ class BookTest {
         assertNull(bookPicture("Books/a.epub", folder.path, "Books/../../etc/passwd"))
         assertNull(bookPicture("Books/a.epub", folder.path, "Books/.."))
         folder.deleteRecursively()
+    }
+
+    /** No file of the vault, so a sweep, a switch and the next start see the book instead. */
+    @Test
+    fun `a book's picture in front stands for the book where it was read`() {
+        val back = Back.File("Books/a.epub", scroll = 420)
+        val image = OpenImage("Books/a/fig.png", "/cache/a/fig.png", animated = false, book = "Books/a.epub", back = back)
+        val reading = VaultState(doc = Open("Books/a.epub", book = "/cache"))
+        val state = reading.opened(image, Arrival.Here, back)
+        assertEquals(image, state.doc)
+        assertEquals(emptyList<Tab>(), state.tabs)
+        assertEquals(Tab("Books/a.epub", scroll = 420), state.frontTab(back))
+        assertFalse(state.frontGone(setOf("Books/a/fig.png"), ""))
+        assertTrue(state.frontGone(setOf("Books/a.epub"), ""))
     }
 }
