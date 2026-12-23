@@ -548,6 +548,32 @@ drill_editor() {
 	expect editor editor
 }
 
+# A terminal editor on a remote vault waits for the host's shell to say which program it has
+# (DESIGN.md, Terminal), as it is first picked and as the session's tab is started again. The host is
+# this machine: build-aux/fake-ssh.sh is its `ssh`, the accent-cli beside the app its server, and its
+# login shell takes a second and finds `helix`, no `hx`.
+drill_editor_remote() {
+	export HOME="$dir/home" SHELL=/bin/sh
+	mkdir -p "$HOME/bin" "$dir/bin" "$dir/app/lib/accent"
+	cp "$accent" "$dir/app/accent"
+	cp "$(dirname "$accent")/accent-cli" "$dir/app/lib/accent/accent-cli-$(uname -m)"
+	ln -s "$repo/build-aux/fake-ssh.sh" "$dir/bin/ssh"
+	ln -s "$repo/build-aux/fake-editor.sh" "$HOME/bin/helix"
+	ln -s "$(command -v basename)" "$HOME/bin/basename"
+	# shellcheck disable=SC2016 # expanded by the login shell
+	echo 'sleep 1; PATH="$HOME/bin"' >"$HOME/.profile"
+	for step in remote back; do
+		env PATH="$dir/bin:$PATH" ACCENT_BENCH_EDITOR=$step timeout 90 "$dir/app/accent" "ssh://box$vault" \
+			>>"$dir/editor-remote"
+		# Ends the editor with its holder, so the next step starts it again.
+		fuser -sk "$TMPDIR/accent-$(id -u)/hold-3.lock" || true
+		sleep 1
+	done
+	has "$dir/editor-remote" \
+		'bench editor remote started=true toasted=0 starts=1' \
+		'bench editor back title=Some("held.md") starts=2 preview=false'
+}
+
 # A shell's paths lit under the pointer and opened by Ctrl+click through XTEST. The shell is real,
 # so under a scratch HOME, and `sh` reports no folder (no OSC 7), so the holder is asked for it.
 drill_terminal_links() {

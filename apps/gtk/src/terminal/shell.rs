@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::Rc;
 
 use accent_api::ssh;
@@ -33,6 +34,9 @@ impl Sandbox {
     }
 }
 
+/// A command line known once something else has answered.
+pub type Coming = Pin<Box<dyn Future<Output = String>>>;
+
 /// One of the user's commands (`[[commands]]` in config.toml), which the held shell runs in
 /// place of its prompt and ends with (DESIGN.md, Terminal).
 pub struct Run {
@@ -46,6 +50,8 @@ pub struct Run {
     pub(super) resumed: Cell<bool>,
     /// The file a terminal editor's tab edits, which it is titled, iconed and put back as.
     pub(super) edits: Option<Edits>,
+    /// A terminal editor's line still to come, which its first attach waits for.
+    coming: RefCell<Option<Coming>>,
     /// Whether the line runs in `accent-cli sandbox` of the vault it starts at.
     sandbox: Sandbox,
 }
@@ -58,18 +64,21 @@ impl Run {
             line: RefCell::new(Some(line)),
             resumed: Cell::new(false),
             edits: None,
+            coming: RefCell::default(),
             sandbox,
         }
     }
 
     /// A terminal editor's `line` on `edits`' file. Its line stays: every attach, a restored
     /// tab's and a reconnect's, finds the editor still running or starts it on the file again.
-    pub fn editor(edits: Edits, line: String) -> Run {
+    /// `coming` is the line in its place, where a host has still to say which program it has.
+    pub fn editor(edits: Edits, line: String, coming: Option<Coming>) -> Run {
         Run {
             name: crate::doc::file_name(&edits.file).to_string(),
             line: RefCell::new(Some(line)),
             resumed: Cell::new(false),
             edits: Some(edits),
+            coming: RefCell::new(coming),
             sandbox: Sandbox::Off,
         }
     }
@@ -81,8 +90,19 @@ impl Run {
             line: RefCell::new(None),
             resumed: Cell::new(true),
             edits: None,
+            coming: RefCell::default(),
             sandbox: Sandbox::Off,
         }
+    }
+
+    /// The line still to come, once, for [`settle`](Self::settle).
+    pub(super) fn coming(&self) -> Option<Coming> {
+        self.coming.take()
+    }
+
+    /// Run `line` from here on.
+    pub(super) fn settle(&self, line: String) {
+        self.line.replace(Some(line));
     }
 
     /// What `attach` is given for it: `--run <line>` the first time, after `--sandbox` or

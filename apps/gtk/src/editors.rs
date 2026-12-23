@@ -9,12 +9,14 @@ use crate::terminal::{self, Term};
 use crate::{App, dialogs, doc, fileops, sidebar};
 use accent_api::{Pos, ssh};
 use accent_core::config::{Editor, Edits};
+use futures_channel::oneshot;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 /// A terminal editor accent knows: what Preferences calls it, the programs it goes by, the first
 /// one the shell finds being the one run, and what goes before the file.
@@ -110,6 +112,20 @@ fn binary(editor: Editor, host: Option<&Host>) -> &'static str {
         installed(host, |_| {});
     }
     found.unwrap_or_else(|| first(editor))
+}
+
+/// How long a terminal editor's tab waits for its host's shell to say which program it has before
+/// it runs the editor's first name.
+const ANSWER: Duration = Duration::from_secs(5);
+
+/// [`binary`] on `host`, whose shell is given [`ANSWER`] to answer first.
+async fn answered(editor: Editor, host: &Host) -> &'static str {
+    let (told, answer) = oneshot::channel();
+    installed(Some(host), move |_| {
+        let _ = told.send(());
+    });
+    let _ = glib::future_with_timeout(ANSWER, answer).await;
+    binary(editor, Some(host))
 }
 
 /// Whether the shell on this machine or on `host` has answered, and without `editor`.
@@ -295,17 +311,19 @@ pub fn installed(host: Option<&Host>, then: impl FnOnce(&[Found]) + 'static) {
         let host = host.cloned();
         glib::spawn_future_local(async move {
             let found = crate::work::off_thread("editor probe", move || probe(host)).await;
-            let answer: Answer = found.flatten().map(Into::into);
-            let waiting = PROBES.with_borrow_mut(|probes| {
-                match probes.insert(key, Probe::Done(answer.clone())) {
-                    Some(Probe::Running(waiting)) => waiting,
-                    _ => Vec::new(),
-                }
-            });
-            for then in waiting {
-                then(answer.as_deref().unwrap_or_default());
-            }
+            land(key, found.flatten().map(Into::into));
         });
+    }
+}
+
+/// The shell of `key` answered: whatever waits for it is told.
+fn land(key: Option<String>, answer: Answer) {
+    let done = Probe::Done(answer.clone());
+    let asked = PROBES.with_borrow_mut(|probes| probes.insert(key, done));
+    if let Some(Probe::Running(waiting)) = asked {
+        for then in waiting {
+            then(answer.as_deref().unwrap_or_default());
+        }
     }
 }
 
@@ -542,21 +560,25 @@ impl App {
     }
 
     /// What runs `edits`' editor on its file: the user's command line, or the program the shell
-    /// found here, or on a host, which was not asked, the editor's first name.
+    /// found where the file is, which a host still being asked is waited for ([`answered`]).
     fn editor_run(&self, edits: Edits, at: Option<Place>) -> terminal::Run {
         let file = match doc::is_loose_key(&edits.file) {
             true => PathBuf::from(&edits.file),
             false => self.root().join(&edits.file),
         };
-        let file = file.to_string_lossy();
-        let line = match edits.editor {
-            Editor::Custom => custom_line(&self.config.borrow().editor_command, &file, at),
-            editor => {
-                let bin = binary(editor, self.host_of(&edits.file).as_ref());
-                line(editor, bin, &file, at)
-            }
-        };
-        terminal::Run::editor(edits, line)
+        let file = file.to_string_lossy().into_owned();
+        let editor = edits.editor;
+        if editor == Editor::Custom {
+            let line = custom_line(&self.config.borrow().editor_command, &file, at);
+            return terminal::Run::editor(edits, line, None);
+        }
+        let host = self.host_of(&edits.file);
+        let first = line(editor, binary(editor, host.as_ref()), &file, at);
+        let asking = host.filter(|host| answer(Some(host)).is_none());
+        let coming = asking.map(|host| -> terminal::Coming {
+            Box::pin(async move { line(editor, answered(editor, &host).await, &file, at) })
+        });
+        terminal::Run::editor(edits, first, coming)
     }
 
     /// The remote vault's host, whose shell runs a terminal editor on its files.
@@ -822,6 +844,26 @@ mod tests {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert_eq!(said.lines().last(), Some("/bin/sh it's"));
+    }
+
+    /// An editor opened while its host's shell is still being asked runs as the program the shell
+    /// then names.
+    #[test]
+    fn an_editor_waits_for_the_host_to_name_its_program() {
+        let host = Host {
+            url: ssh::parse("ssh://box/srv/vault").unwrap(),
+            ctl: PathBuf::new(),
+        };
+        let key = Some(host.url.authority());
+        PROBES.with_borrow_mut(|probes| probes.insert(key.clone(), Probe::Running(Vec::new())));
+        assert_eq!(binary(Editor::Helix, Some(&host)), "hx", "not yet named");
+        let bin = glib::MainContext::new().block_on(async {
+            glib::spawn_future_local(async move {
+                land(key, Some([(Editor::Helix, "helix")].into()));
+            });
+            answered(Editor::Helix, &host).await
+        });
+        assert_eq!(bin, "helix");
     }
 
     /// The file is one word to the shell, whatever its name holds.

@@ -43,6 +43,13 @@ pub(super) fn start(term: &Rc<Term>) {
         over.store(true, Ordering::Relaxed);
         if ready.is_ok() {
             end_orphans(&ctl);
+            let coming = (weak.upgrade()).and_then(|term| term.run.as_ref()?.coming());
+            if let Some(coming) = coming {
+                let line = coming.await;
+                if let Some(run) = weak.upgrade().as_ref().and_then(|term| term.run.as_ref()) {
+                    run.settle(line);
+                }
+            }
         }
         let Some(term) = weak.upgrade() else {
             return;

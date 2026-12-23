@@ -22,7 +22,9 @@ use vte4::TerminalExt as _;
 /// brings its tab to the front without starting it again; a custom command gets its file and line.
 /// `=panes`: a note in the editor has a preview tab, an Outline and References of its own, which
 /// follow a save made while the editor runs, pictured into `$TMPDIR`. `=tasks`: a click on a
-/// task's box in that preview tab (XTEST) writes the file, which the page then shows.
+/// task's box in that preview tab (XTEST) writes the file, which the page then shows. `=remote`,
+/// then `=back`, on a remote vault whose host has Helix as `helix` alone and is slow to say so:
+/// the first open once it is picked, and the session's as the vault connects, wait to hear it.
 pub(super) fn bench_editor(app: &Rc<App>, step: &str) {
     let (app, step) = (app.clone(), step.to_string());
     glib::spawn_future_local(async move {
@@ -36,6 +38,7 @@ pub(super) fn bench_editor(app: &Rc<App>, step: &str) {
             "panes" => panes(&app).await,
             "tasks" => tasks(&app).await,
             "hold" => return hold(&app).await,
+            "remote" => return remote(&app).await,
             "back" => return back(&app).await,
             _ => println!("bench editor unknown step {step}"),
         }
@@ -618,6 +621,24 @@ async fn hold(app: &Rc<App>) {
     println!(
         "bench editor hold started={} starts={}",
         started.is_some(),
+        starts()
+    );
+    quit(app);
+}
+
+async fn remote(app: &Rc<App>) {
+    until("editor", "remote reconciled", 30_000, || {
+        app.reconciled.get()
+    })
+    .await;
+    std::fs::write(app.root().join("held.md"), "# Held\n").unwrap();
+    let toasts = app.toasted.get();
+    pick(app, Editor::Helix);
+    app.open_path("held.md");
+    let started = started(app, "held.md").await.is_some();
+    println!(
+        "bench editor remote started={started} toasted={} starts={}",
+        app.toasted.get() - toasts,
         starts()
     );
     quit(app);
