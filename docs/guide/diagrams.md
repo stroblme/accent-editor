@@ -21,6 +21,7 @@ Use the thumbnail buttons to add or delete pages.
 
 To show a diagram in a [note](notes.md), write `![[flow.drawio]]` for its first page.
 For a named page, use `![[flow.drawio#Page name]]`.
+Add a width in pixels to resize it, as in `![[flow.drawio|300]]`.
 Click the embedded drawing to open the diagram.
 
 ## Share the result

@@ -30,6 +30,7 @@ See [Search](search.md) for both.
 
 Paste an image or drop one into a note to copy it into the vault and insert an embed.
 You can also write `![[map.png]]` by hand.
+Add a width in pixels to resize it, as in `![[map.png|300]]`, or a width and a height, as in `![[map.png|300x200]]`.
 Set the destination under **Preferences → This Vault → Attachments Folder**.
 
 ## Org files

@@ -488,7 +488,8 @@ async fn centred(rendered: &crate::rendered::Rendered) {
 
 /// Raw HTML's links and sized pictures. Where `<a href>` goes for each address, a hostile one too,
 /// and whether Markdown's link to it goes there; the links of a page with an `<a>` left open, a
-/// stray `</a>` and an `<a>` in a table; and each `<img>`'s size by its `width` and `height`.
+/// stray `</a>` and an `<a>` in a table; and each `<img>`'s size by its `width` and `height`, and
+/// each embed's by what follows its bar.
 async fn raw_html(rendered: &crate::rendered::Rendered) {
     const ADDRESSES: [&str; 10] = [
         "https://example.org/a",
@@ -550,6 +551,30 @@ async fn raw_html(rendered: &crate::rendered::Rendered) {
     if let Some(preview) = rendered.preview().as_ref() {
         let sizes: Vec<_> = preview.figures().0.iter().map(|f| f.size).collect();
         println!("bench preview html sizes {sizes:?}");
+    }
+    const EMBEDS: [&str; 9] = [
+        "![[preview-drill.png|48]]",
+        "![[preview-drill.png|30x40]]",
+        "![[preview-drill.png|a cat]]",
+        "![[preview-drill.png|0x9]]",
+        "![a cat|48](preview-drill.png)",
+        "![a|cat](preview-drill.png)",
+        "[[preview-drill.png|48]] ![[preview-drill.png]]",
+        "![[preview-drill.drawio|60]]",
+        "![[preview-drill.png|99999]]",
+    ];
+    show(&EMBEDS.join("\n\n")).await;
+    if let Some(preview) = rendered.preview().as_ref() {
+        // The page's own width, which the last is held to, and a diagram's height, which its
+        // labels' fonts set, differ from run to run.
+        let sizes: Vec<_> = preview.figures().0.iter().map(|f| f.size).collect();
+        let (shown, last) = sizes.split_at(sizes.len().saturating_sub(2));
+        println!(
+            "bench preview embed sizes {shown:?} diagram={:?} fits={}",
+            last.first().map(|size| size.0),
+            last.last()
+                .is_some_and(|&(w, h)| (97..99_999).contains(&w) && (w - 2 * h).abs() <= 1)
+        );
     }
 }
 

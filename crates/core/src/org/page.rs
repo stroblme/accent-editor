@@ -19,8 +19,8 @@ use super::{
     lines, target,
 };
 use crate::markdown::{
-    Align, Block, Cell, LinkKind, Macros, Mode, Node, Part, Style, cut, declare, definitions,
-    formulas, is_image, math_error, parts, percent_encode, split, write,
+    Align, Asked, Block, Cell, LinkKind, Macros, Mode, Node, Part, Style, cut, declare,
+    definitions, formulas, is_image, math_error, parts, percent_encode, pixels, split, write,
 };
 use crate::path::parent_dir;
 use pulldown_cmark::{
@@ -874,6 +874,16 @@ impl<'a> Page<'a> {
             LinkKind::Markdown
                 if link.desc.is_none() && anchor.is_none() && is_image(&read.target) =>
             {
+                let size = self.asked(r.start);
+                if size != Asked::default() {
+                    let node = Node::Sized {
+                        dest: percent_encode(&read.target),
+                        alt: String::new(),
+                        title: String::new(),
+                        size,
+                    };
+                    return self.push(node, r);
+                }
                 let image = Cm::Image {
                     link_type: LinkType::Inline,
                     dest_url: percent_encode(&read.target).into(),
@@ -919,6 +929,28 @@ impl<'a> Page<'a> {
             }
         }
         self.close(TagEnd::Link, r);
+    }
+
+    /// The size the `#+attr_html:` lines right above the line of the picture at `at` give it, its
+    /// `:width` and `:height` in whole pixels, for a picture that starts its line.
+    fn asked(&self, at: usize) -> Asked {
+        let above = self.text[..at].trim_end_matches([' ', '\t']);
+        let mut size = Asked::default();
+        for line in above.strip_suffix('\n').unwrap_or_default().lines().rev() {
+            let Some((key, value)) = keyword(line, 0..line.len()) else {
+                break;
+            };
+            if !key.eq_ignore_ascii_case("attr_html") {
+                continue;
+            }
+            let words: Vec<&str> = line[value].split_whitespace().collect();
+            let given = |name| {
+                let pair = words.windows(2).find(|pair| pair[0] == name)?;
+                pixels(pair[1])
+            };
+            size = (size.0.or(given(":width")), size.1.or(given(":height")));
+        }
+        size
     }
 
     /// Text as written, a line break a soft one and the next line's indentation gone; a hard one
@@ -1369,6 +1401,23 @@ Left out.
         let task = "<input disabled=\"\" type=\"checkbox\"/>\ntask";
         assert!(h.contains(task), "{h}");
         assert!(h.contains(",* star\n* head\n,,,* three\n,#+key\n"), "{h}");
+    }
+
+    #[test]
+    fn an_attr_html_line_sizes_the_picture_under_it() {
+        let h = bare(
+            "#+attr_html: :alt x :width 300\n#+caption: A b\n[[file:a b.png]]\n\n\
+             #+ATTR_HTML: :height 40\n[[file:c.png]] and [[file:d.png]]\n\n\
+             #+attr_html: :width 50%\n[[file:e.png]]\n",
+        );
+        for want in [
+            "<img src=\"a%20b.png\" alt=\"\" width=\"300\">",
+            "<img src=\"c.png\" alt=\"\" style=\"height: 40px\"> and \
+             <img src=\"d.png\" alt=\"\" />",
+            "<img src=\"e.png\" alt=\"\" />",
+        ] {
+            assert!(h.contains(want), "{want}: {h}");
+        }
     }
 
     /// A later item's counter cookie numbers it and the items after it, as org's export does with

@@ -44,6 +44,25 @@ pub enum Side {
     Incoming,
 }
 
+/// The width and the height a note asks a picture to have, in pixels at zoom 1: one alone gives the
+/// other by the picture's shape.
+pub type Asked = (Option<u32>, Option<u32>);
+
+/// The size `text`, what follows a picture's bar, asks for, as Obsidian reads it: `300` its width,
+/// `300x200` its width and height. `None` for any other text, which is an alias.
+fn asked(text: &str) -> Option<Asked> {
+    match text.split_once('x') {
+        Some((width, height)) => Some((Some(pixels(width)?), Some(pixels(height)?))),
+        None => Some((Some(pixels(text)?), None)),
+    }
+}
+
+/// The whole pixels `text` is, and nothing else.
+pub(crate) fn pixels(text: &str) -> Option<u32> {
+    let digits = text.bytes().all(|b| b.is_ascii_digit());
+    text.parse().ok().filter(|&n| digits && n > 0)
+}
+
 /// One step of a page: a pulldown-cmark event, or what accent shows of its own. A node that
 /// opens something (a wikilink, a callout, a conflict side) is closed by a later one.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,13 +95,25 @@ pub enum Node<'a> {
         name: String,
         text: CowStr<'a>,
     },
-    /// A picture in the vault, by its vault path ([`picture`]).
-    Image(String),
+    /// A picture in the vault, by its vault path ([`picture`]), and the size it is shown in.
+    Image {
+        target: String,
+        size: Asked,
+    },
     /// A diagram in the vault, by its vault path, shown as its page `anchor` names, else its
     /// first ([`picture`]).
     Diagram {
         target: String,
         anchor: Option<String>,
+        size: Asked,
+    },
+    /// A picture by its address, as a link's is read, in a size of its own: `![alt|300](dest)`,
+    /// org's `[[file:dest]]` under an `#+attr_html:`. One without a size stays its events.
+    Sized {
+        dest: String,
+        alt: String,
+        title: String,
+        size: Asked,
     },
     /// A formula and its MathML ([`math`]); one that does not parse stays its event.
     Math {
@@ -181,8 +212,27 @@ impl Node<'_> {
                 name,
                 text: text.into_static(),
             },
-            Node::Image(target) => Node::Image(target),
-            Node::Diagram { target, anchor } => Node::Diagram { target, anchor },
+            Node::Image { target, size } => Node::Image { target, size },
+            Node::Diagram {
+                target,
+                anchor,
+                size,
+            } => Node::Diagram {
+                target,
+                anchor,
+                size,
+            },
+            Node::Sized {
+                dest,
+                alt,
+                title,
+                size,
+            } => Node::Sized {
+                dest,
+                alt,
+                title,
+                size,
+            },
             Node::Math {
                 tex,
                 display,
@@ -518,7 +568,7 @@ pub fn is_plate(block: &Block) -> bool {
     }
     let (mut pictures, mut alt) = (0, false);
     let alone = nodes.all(|node| match node {
-        Node::Image(_) | Node::Diagram { .. } => {
+        Node::Image { .. } | Node::Diagram { .. } | Node::Sized { .. } => {
             pictures += 1;
             true
         }
@@ -573,15 +623,19 @@ pub(crate) fn declare(blocks: &mut [Block<'_>], macros: &Macros) {
     }
 }
 
-/// What an embed of the vault file `target` shows in place: the picture, a diagram's page
-/// `anchor` names, or `None` for a file that is neither.
-pub(crate) fn picture(target: &str, anchor: Option<&str>) -> Option<Node<'static>> {
+/// What an embed of the vault file `target` shows in place, in the `size` it asks for: the
+/// picture, a diagram's page `anchor` names, or `None` for a file that is neither.
+fn picture(target: &str, anchor: Option<&str>, size: Asked) -> Option<Node<'static>> {
     if is_image(target) {
-        Some(Node::Image(target.to_string()))
+        Some(Node::Image {
+            target: target.to_string(),
+            size,
+        })
     } else if crate::path::is_diagram(target) {
         Some(Node::Diagram {
             target: target.to_string(),
             anchor: anchor.map(str::to_string),
+            size,
         })
     } else {
         None
@@ -699,6 +753,48 @@ impl<'a> Builder<'a> {
         {
             *anchor = followed_anchor(anchor, Some(&alias));
         }
+    }
+
+    /// Make the picture that ends here a [`Node::Sized`] where its alternative text ends in a size,
+    /// `![alt|300](dest)`; whether it does. A notebook's `attachment:` is found by its events.
+    fn sized(&mut self) -> bool {
+        let opens = |(n, _): &(Node, Range<usize>)| {
+            matches!(n, Node::Event(Event::Start(Cm::Image { .. })))
+        };
+        let Some(at) = self.nodes.iter().rposition(opens) else {
+            return false;
+        };
+        let text = |(n, _): &(Node<'a>, Range<usize>)| match n {
+            Node::Event(Event::Text(text)) => Some(text.to_string()),
+            _ => None,
+        };
+        let inside: Option<String> = self.nodes[at + 1..].iter().map(text).collect();
+        let (
+            Node::Event(Event::Start(Cm::Image {
+                dest_url, title, ..
+            })),
+            bytes,
+        ) = &self.nodes[at]
+        else {
+            return false;
+        };
+        let inside = inside.filter(|_| !dest_url.starts_with("attachment:"));
+        let Some((alt, size)) = (inside.as_deref())
+            .and_then(|text| text.rsplit_once('|'))
+            .and_then(|(alt, size)| Some((alt.to_string(), asked(size)?)))
+        else {
+            return false;
+        };
+        let node = Node::Sized {
+            dest: dest_url.to_string(),
+            alt,
+            title: title.to_string(),
+            size,
+        };
+        let bytes = bytes.clone();
+        self.nodes.truncate(at);
+        self.push(node, bytes);
+        true
     }
 
     /// Make the item being read a task, so the preview draws its box in place of the bullet. The
@@ -903,7 +999,11 @@ impl<'a> Builder<'a> {
                     ..
                 }) => {
                     let (target, anchor) = split_anchor(dest_url);
-                    if let Some(shown) = picture(target, anchor) {
+                    let size = match events.peek() {
+                        Some((Event::Text(alias), _)) if has_pothole => asked(alias),
+                        _ => None,
+                    };
+                    if let Some(shown) = picture(target, anchor, size.unwrap_or_default()) {
                         self.push(shown, bytes);
                         skip = 1;
                     } else {
@@ -927,7 +1027,11 @@ impl<'a> Builder<'a> {
                         self.quote(quoting.take());
                         self.push(Node::LinkEnd, bytes)
                     }
-                    _ => self.push(Node::Event(ev), bytes),
+                    _ => {
+                        if !self.sized() {
+                            self.push(Node::Event(ev), bytes);
+                        }
+                    }
                 },
                 Event::TaskListMarker(_) => {
                     self.task_item();

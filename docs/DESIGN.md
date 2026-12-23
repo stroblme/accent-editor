@@ -998,6 +998,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A `<span>` sets small capitals (`font-variant: small-caps`) or a whole line in the middle or at the right (`display: block; text-align: right`), as an ebook's note has them, and any other shows its text alone.
   A `<details>` block is always open, its summary a bold line: GtkTextView cannot hide text safely.
   A named character in it (`&middot;`, `&mdash;`) is read as the HTML standard names it, as one in the prose and in a diagram's HTML label is.
+- A picture takes a size after its bar as Obsidian reads one, so `![[map.png|300]]` is 300 pixels wide and `![[map.png|300x200]]` 200 high as well, within the limits of an `<img>`.
+  `![alt|300](map.png)`, `![[plan.drawio#Page|300]]` and an org picture under a `#+attr_html: :width 300` line take one too, in the preview, on paper, in the HTML export and on Android's page, while any other text after the bar is the alias or the alternative text it was.
 - A table's cells wrap, ruled and padded as the stylesheet's, each column aligned as its delimiter row says and the header bold; a cell holds the prose's inline styles, and a link, a wikilink or a tag in one is followed as on the page.
   Its columns share the page as a browser's automatic table layout shares them (CSS 2.1, user decision 2026-10-30), so a cell wraps at the words a printout's does: each column as wide as its widest cell where they all fit, otherwise its longest word and a share of the rest in proportion to what more its cells would take unwrapped.
 - Its text is one selection across blocks, and Copy writes a formula, a picture, a table and a task's box as the markdown they came from.

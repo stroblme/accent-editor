@@ -15,7 +15,7 @@ use crate::assets::{self, Resolve};
 use crate::diagram::files::Files;
 use crate::diagram::render;
 use crate::look::{self, Look};
-use accent_core::markdown::{self, percent_encode};
+use accent_core::markdown::{self, Asked, percent_encode};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk};
@@ -28,38 +28,43 @@ use std::sync::Arc;
 /// The side of the sign a picture that cannot be shown leaves, in pixels at zoom 1.
 const MISSING: f64 = 16.0;
 
-/// The width and the height raw HTML asks a picture to have, in pixels at zoom 1: one alone gives
-/// the other by the picture's shape.
-pub(crate) type Asked = (Option<u32>, Option<u32>);
+/// `size` after a picture's bar, as a note asks for it.
+fn bar(size: Asked) -> String {
+    match size {
+        (Some(w), Some(h)) => format!("|{w}x{h}"),
+        (Some(w), None) => format!("|{w}"),
+        _ => String::new(),
+    }
+}
 
-pub(super) fn image(w: &mut Writer, target: &str) {
+pub(super) fn image(w: &mut Writer, target: &str, size: Asked) {
     let uri = format!("accent://file/{}", percent_encode(target));
-    let source = format!("![[{target}]]");
-    picture(w, &uri, target, source, "image", Asked::default());
+    let source = format!("![[{target}{}]]", bar(size));
+    picture(w, &uri, target, source, "image", size);
 }
 
 /// A diagram's page, inside the link a click follows to that page.
-pub(super) fn diagram(w: &mut Writer, target: &str, anchor: Option<&str>) {
-    let (page, href, source) = match anchor {
+pub(super) fn diagram(w: &mut Writer, target: &str, anchor: Option<&str>, size: Asked) {
+    let (page, href) = match anchor {
         Some(a) => (
             format!("?page={}", percent_encode(a)),
             format!("{target}#{a}"),
-            format!("![[{target}#{a}]]"),
         ),
-        None => (String::new(), target.to_string(), format!("![[{target}]]")),
+        None => (String::new(), target.to_string()),
     };
+    let source = format!("![[{href}{}]]", bar(size));
     let uri = format!("accent://file/{}{page}", percent_encode(target));
     w.open_link(Href::Open(href));
-    picture(w, &uri, target, source, "diagram", Asked::default());
+    picture(w, &uri, target, source, "diagram", size);
     w.close_link();
 }
 
 /// `![alt](dest)`, org's `[[file:x.png]]` too: `dest` is relative to the note, as a link is.
-pub(super) fn markdown_image(w: &mut Writer, dest: &str, alt: &str) {
+pub(super) fn markdown_image(w: &mut Writer, dest: &str, alt: &str, size: Asked) {
     let uri = resolved(w.page, dest);
     let name = if alt.is_empty() { dest } else { alt };
-    let source = format!("![{alt}]({dest})");
-    picture(w, &uri, name, source, "image", Asked::default());
+    let source = format!("![{alt}{}]({dest})", bar(size));
+    picture(w, &uri, name, source, "image", size);
 }
 
 pub(super) fn html_image(w: &mut Writer, src: &str, alt: &str, size: Asked) {

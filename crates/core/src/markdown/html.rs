@@ -5,7 +5,7 @@
 use super::atoms::{Macros, atoms};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
-use super::page::{Block, Footnote, Node, Side, footnotes, html_page, is_plate};
+use super::page::{Asked, Block, Footnote, Node, Side, footnotes, html_page, is_plate};
 use crate::path::{parent_dir, resolve};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
 use pulldown_latex::{Event as LatexEvent, ParserError, Storage};
@@ -20,6 +20,34 @@ fn esc_attr(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('"', "&quot;")
+}
+
+/// A picture's tag at the address `src`, with `attrs` and in the `size` a note asks for. The
+/// stylesheets' `height: auto`, which has a picture held to the page's width shrink whole, wins
+/// over a `height` attribute, so a height beside a width is given as the picture's shape.
+fn img(src: &str, attrs: &str, size: Asked) -> String {
+    let size = match size {
+        (Some(w), Some(h)) => format!(" width=\"{w}\" style=\"aspect-ratio: {w} / {h}\""),
+        (Some(w), None) => format!(" width=\"{w}\""),
+        (None, Some(h)) => format!(" style=\"height: {h}px\""),
+        (None, None) => String::new(),
+    };
+    format!("<img src=\"{src}\"{attrs}{size}>")
+}
+
+/// The address an exported file fetches the picture at `dest` by, its vault path, being read away
+/// from the note's folder `dir`; `None` for one on the web.
+fn vault_src(dir: &str, dest: &str) -> Option<String> {
+    if is_external(dest) {
+        return None;
+    }
+    let mut rel = resolve(dir, &percent_decode(dest));
+    // A note from outside a vault is known by its whole path, and so is a picture beside it, which
+    // the app holds to the note's folder.
+    if dir.starts_with('/') {
+        rel.insert(0, '/');
+    }
+    Some(format!("accent://file/{}", percent_encode(&rel)))
 }
 
 fn open_href(target: &str, anchor: Option<&str>) -> String {
@@ -312,8 +340,6 @@ fn node_events<'a>(
                 Some(false) => html("</a>".into()),
                 _ => ev.clone(),
             }),
-            // An exported file is read away from the note's folder, so a picture beside it is
-            // fetched by its vault path.
             (
                 Event::Start(Cm::Image {
                     link_type,
@@ -322,16 +348,11 @@ fn node_events<'a>(
                     id,
                 }),
                 Mode::File { dir },
-            ) if !is_external(dest_url) => {
-                let mut rel = resolve(dir, &percent_decode(dest_url));
-                // A note from outside a vault is known by its whole path, and so is a picture
-                // beside it, which the app holds to the note's folder.
-                if dir.starts_with('/') {
-                    rel.insert(0, '/');
-                }
+            ) => {
+                let src = vault_src(dir, dest_url).map(Into::into);
                 out.push(Event::Start(Cm::Image {
                     link_type: *link_type,
-                    dest_url: format!("accent://file/{}", percent_encode(&rel)).into(),
+                    dest_url: src.unwrap_or_else(|| dest_url.clone()),
                     title: title.clone(),
                     id: id.clone(),
                 }));
@@ -367,20 +388,39 @@ fn node_events<'a>(
                 html("</a>".into()),
             ]);
         }
-        Node::Image(target) => out.push(html(format!(
-            "<img src=\"accent://file/{}\">",
-            percent_encode(target)
-        ))),
+        Node::Image { target, size } => {
+            let src = format!("accent://file/{}", percent_encode(target));
+            out.push(html(img(&src, "", *size)));
+        }
+        Node::Sized {
+            dest,
+            alt,
+            title,
+            size,
+        } => {
+            let src = match mode {
+                Mode::File { dir } => vault_src(dir, dest),
+                Mode::Preview => None,
+            };
+            let mut attrs = format!(" alt=\"{}\"", esc_attr(alt));
+            if !title.is_empty() {
+                attrs.push_str(&format!(" title=\"{}\"", esc_attr(title)));
+            }
+            let src = esc_attr(src.as_deref().unwrap_or(dest));
+            out.push(html(img(&src, &attrs, *size)));
+        }
         // A picture of the page the anchor names, which the app draws, inside the link a click
         // follows to that page; an exported file has the picture alone.
-        Node::Diagram { target, anchor } => {
+        Node::Diagram {
+            target,
+            anchor,
+            size,
+        } => {
             let page = anchor
                 .as_deref()
                 .map_or_else(String::new, |a| format!("?page={}", percent_encode(a)));
-            let img = format!(
-                "<img src=\"accent://file/{}{page}\">",
-                percent_encode(target)
-            );
+            let src = format!("accent://file/{}{page}", percent_encode(target));
+            let img = img(&src, "", *size);
             out.push(html(match preview {
                 true => format!(
                     "<a href=\"{}\" class=\"embed\">{img}</a>",
@@ -579,6 +619,60 @@ mod tests {
         assert!(
             h.contains("<img src=\"accent://file/flow.drawio\"></a>"),
             "{h}"
+        );
+    }
+
+    /// A number after a picture's bar is its width, two its width and height, and any other text
+    /// what it was: an embed's is dropped, a picture's its alternative text.
+    #[test]
+    fn html_gives_a_picture_the_size_after_its_bar() {
+        for (src, want) in [
+            (
+                "![[a.png|300]]",
+                "<img src=\"accent://file/a.png\" width=\"300\">",
+            ),
+            (
+                "![[a.png|300x200]]",
+                "<img src=\"accent://file/a.png\" width=\"300\" style=\"aspect-ratio: 300 / 200\">",
+            ),
+            ("![[a.png|a cat]]", "<img src=\"accent://file/a.png\">"),
+            ("![[a.png|300px]]", "<img src=\"accent://file/a.png\">"),
+            ("![[a.png|0]]", "<img src=\"accent://file/a.png\">"),
+            ("![[a.png|+3x4]]", "<img src=\"accent://file/a.png\">"),
+            (
+                "![[d.drawio#P 2|300]]",
+                "<img src=\"accent://file/d.drawio?page=P%202\" width=\"300\">",
+            ),
+            (
+                "![a \"b\"|300](p/a.png \"t\")",
+                "<img src=\"p/a.png\" alt=\"a &quot;b&quot;\" title=\"t\" width=\"300\">",
+            ),
+            (
+                "| a |\n|---|\n| ![a\\|30](b.png) |",
+                "<td><img src=\"b.png\" alt=\"a\" width=\"30\"></td>",
+            ),
+            ("![a|b](a.png)", "<img src=\"a.png\" alt=\"a|b\" />"),
+            ("![300](a.png)", "<img src=\"a.png\" alt=\"300\" />"),
+            (
+                "![a *b*|300](a.png)",
+                "<img src=\"a.png\" alt=\"a b|300\" />",
+            ),
+        ] {
+            let h = bare(src);
+            assert!(h.contains(want), "{src}: {h}");
+        }
+        // An exported file fetches it by its vault path, and one on the web from there.
+        let file = to_html_file(
+            "![a|300](p.png) ![b|30](https://x.org/b.png)",
+            "d/n.md",
+            &Macros::default(),
+        );
+        assert!(
+            file.contains(
+                "<p class=\"plate\"><img src=\"accent://file/d/p.png\" alt=\"a\" width=\"300\"> \
+                 <img src=\"https://x.org/b.png\" alt=\"b\" width=\"30\"></p>"
+            ),
+            "{file}"
         );
     }
 

@@ -4,7 +4,7 @@
 
 use super::{Laid, Page};
 use super::{figure, formula, saved, table};
-use accent_core::markdown::{self, Footnote, Node, Side};
+use accent_core::markdown::{self, Asked, Footnote, Node, Side};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
@@ -607,7 +607,7 @@ pub(crate) enum Piece {
     Image {
         src: String,
         alt: String,
-        size: figure::Asked,
+        size: Asked,
     },
     Link {
         href: String,
@@ -1387,8 +1387,15 @@ impl Writer<'_> {
                     }
                 }
             }
-            Node::Image(target) => figure::image(self, target),
-            Node::Diagram { target, anchor } => figure::diagram(self, target, anchor.as_deref()),
+            Node::Image { target, size } => figure::image(self, target, *size),
+            Node::Diagram {
+                target,
+                anchor,
+                size,
+            } => figure::diagram(self, target, anchor.as_deref(), *size),
+            Node::Sized {
+                dest, alt, size, ..
+            } => figure::markdown_image(self, dest, alt, *size),
             Node::Math {
                 tex,
                 display,
@@ -1588,7 +1595,7 @@ impl Writer<'_> {
             Event::End(TagEnd::Link) => self.close_link(),
             Event::End(TagEnd::Image) => {
                 if let Some((dest, alt)) = self.image.take() {
-                    figure::markdown_image(self, &dest, &alt);
+                    figure::markdown_image(self, &dest, &alt, Asked::default());
                 }
             }
             Event::End(TagEnd::CodeBlock) => {
