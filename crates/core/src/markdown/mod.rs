@@ -27,7 +27,7 @@ pub use blocks::{BlockId, block_ids};
 #[cfg(test)]
 pub(crate) use from_html::shown;
 /// What an org note's formatted paste is written with (`crate::org::from_html`).
-pub(crate) use from_html::{Book, Page, Syntax, convert, heading};
+pub(crate) use from_html::{Anchors, Book, Page, Syntax, convert, heading};
 pub use from_html::{formatted, from_html, link_destination};
 pub use frontmatter::is_tag_char;
 /// What an org page is built and written with (`crate::org`).

@@ -204,6 +204,58 @@ interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
     )
 }
 
+/// "A Plain Shelf", a book as page-layout programs export one, without a heading element in it: a
+/// contents page of paragraphs, a chapter's title a paragraph in a document of its own, and the
+/// chapter's text in the next.
+pub fn styled() -> Vec<u8> {
+    let contents = xhtml(
+        r##"<p id="top">What Is Here</p>
+<p><a href="first.xhtml#t1">1. The First Shelf</a></p>
+<p><a href="first-text.xhtml#lamp">The lamp</a></p>
+<p><a href="second.xhtml#gone">2. The Second Shelf</a></p>"##,
+    );
+    let first = xhtml(
+        r#"<div><p id="p1"><a id="t1"></a><span>1. The</span> <span>FIRST Shelf</span></p>
+<p>Dust settles on the patient.</p></div>"#,
+    );
+    let first_text = xhtml(
+        r##"<p>Nobody had opened the cupboard since the spring.</p>
+<p id="lamp">The lamp burned low, <a href="#lamp">as it would</a>.</p>"##,
+    );
+    let second = xhtml(
+        r#"<p>2 The Second Shelf</p><p>It held jars, <a href="contents.xhtml#top">as said</a>.</p>"#,
+    );
+    let nav = xhtml(
+        r#"<nav epub:type="toc"><ol><li><a href="contents.xhtml">What is here</a></li>
+<li><a href="first.xhtml#p1">1 – The First Shelf</a></li>
+<li><a href="second.xhtml">2 – The Second Shelf</a></li></ol></nav>"#,
+    );
+    let docs = [
+        ("contents.xhtml", contents),
+        ("first.xhtml", first),
+        ("first-text.xhtml", first_text),
+        ("second.xhtml", second),
+        ("nav.xhtml", nav),
+    ];
+    let mut manifest = String::new();
+    let mut spine = String::from(">");
+    for (name, _) in &docs {
+        let (id, nav) = match name.strip_suffix(".xhtml") {
+            Some("nav") => ("nav", r#" properties="nav""#),
+            id => (id.unwrap_or(name), ""),
+        };
+        manifest.push_str(&format!(
+            r#"<item id="{id}" href="{name}" media-type="application/xhtml+xml"{nav}/>"#
+        ));
+        if nav.is_empty() {
+            spine.push_str(&format!(r#"<itemref idref="{id}"/>"#));
+        }
+    }
+    let opf = package("<dc:title>A Plain Shelf</dc:title>", &manifest, &spine);
+    let files: Vec<(&str, &[u8])> = docs.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+    epub(&opf, &files)
+}
+
 /// A book of `chapters` chapters of about 8 KB of prose each, War and Peace's shape: what the
 /// drills time a large book's render on.
 pub fn large(chapters: usize) -> Vec<u8> {

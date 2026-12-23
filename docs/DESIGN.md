@@ -1780,8 +1780,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A conversion that takes a moment says "Opening book.epub…" in the status bar, a remote book's download counting its megabytes there, while the tab shows its spinner (Loading).
   Closing the tab ends the download and the conversion, unless another tab waits on the same book.
   A book changed on disk, one outside the vault too, is converted again into a new folder and shown at the same line, a deleted one closes its tab and a renamed one keeps it under the new name.
-- A link between chapters scrolls the page to the heading it lands on, a link to a chapter landing on its first heading, and a link out of the book goes to the system.
+- A link between chapters scrolls the page to the heading it lands on or to the one its place stands under, a link to a chapter landing on its first heading, and a link out of the book goes to the system.
   A chapter with no heading of its own takes its table of contents entry as one, so every chapter the contents name is in the Outline.
+  Where its first paragraph already says what that entry says, whatever its case, spaces and punctuation, that paragraph becomes the heading, since page-layout programs export a title as one.
 - A drawing in a page (inline SVG) becomes a picture of its own, `figure.svg` in the book's folder, and one that only wraps a picture, as Project Gutenberg's cover page does, is that picture.
 - Convert to Note writes `book.md` beside the book, with its `title`, `author` and `source: "[[book.epub]]"` in front matter, and its pictures in `book/`, each under the first free name (`book 1.md`, `book 1/`), and then opens it (user decision 2026-12-19).
   It is in the palette and on the book's tab and file menus after the exports, and greyed for a book outside the vault.
@@ -1789,7 +1790,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A formula (MathML) becomes the TeX it says it was made from, or its elements written as TeX, and one that no TeX renders keeps its text.
 - A book's footnotes become the note's, numbered through the book in the order of their marks, and each mark and its footnote lead to each other (Preview).
   A footnote is one the book names so, or a mark's short label whose text links back to where the mark stands, as Project Gutenberg writes them.
-  Any other link stays a link or text, since a footnote missed reads better than a chapter taken for one.
+  Any other link stays a link, since a footnote missed reads better than a chapter taken for one.
   A document of notes out of the reading order (`linear="no"`) is no chapter, and the notes marked in a chapter follow it.
 - What a note cannot hold is left out, which is the styling a book's CSS classes give.
   A book's text is not indexed until it is converted (user decision 2026-12-19).

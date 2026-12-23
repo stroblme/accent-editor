@@ -10,6 +10,7 @@
 
 use accent_drawio::Marks;
 use accent_drawio::html::{Tag, attributes, html_char};
+use std::collections::HashMap;
 use std::marker::PhantomData;
 
 use super::from_mathml::{dollars, formula, without_bars};
@@ -37,6 +38,15 @@ pub(crate) fn convert<S: Syntax>(html: &str) -> Option<String> {
 /// An ebook's page, read once and written once a pass (`epub::note`).
 pub(crate) struct Page(pub(crate) Element);
 
+/// Where a page's ids lead.
+#[derive(Default)]
+pub(crate) struct Anchors {
+    /// How many headings the page has.
+    pub headings: usize,
+    /// The heading each id is on or stands under, the page's first for one before them all.
+    pub at: HashMap<String, usize>,
+}
+
 /// What a page asks the book it is in.
 pub(crate) struct Book<'a> {
     /// The destination of a link or a picture at a relative address; `None` keeps the link's
@@ -51,16 +61,53 @@ impl Page {
         Page(parse(copied(html), true))
     }
 
-    /// The page as Markdown, and the ids landing on each heading written, in order (see
-    /// [`Writer::anchor`]). Unlike a paste it is written whatever formatting it carries.
-    pub(crate) fn write(&self, book: &Book) -> (String, Vec<Vec<String>>) {
+    /// The page as Markdown, and where its ids lead. Unlike a paste it is written whatever
+    /// formatting it carries.
+    pub(crate) fn write(&self, book: &Book) -> (String, Anchors) {
         let mut writer = Writer::<Markdown> {
             book: Some(book),
             math: holds_math(&self.0),
             ..Writer::default()
         };
         let out = join(&writer.blocks(&self.0.children, &self.0), false);
-        (out, writer.ids)
+        writer.place();
+        (out, writer.anchors)
+    }
+
+    /// Make the page's first text its heading, of `level`, where it is a paragraph saying what
+    /// the table of contents calls the page, whatever its case, spaces and punctuation.
+    pub(crate) fn title(&mut self, level: usize, label: &str) -> bool {
+        /// The first block of `e` with text in it, and that text.
+        fn first(e: &mut Element) -> Option<(&mut Element, String)> {
+            if !e.holds_block {
+                let mut text = String::new();
+                raw_text(e, &mut text);
+                return (!text.trim().is_empty()).then_some((e, text));
+            }
+            e.children.iter_mut().find_map(|node| match node {
+                Node::Element(child) => first(child),
+                _ => None,
+            })
+        }
+        let folded = |s: &str| -> String {
+            (s.chars().filter(|c| c.is_alphanumeric()))
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let label = folded(label);
+        match first(&mut self.0) {
+            Some((e, text))
+                if matches!(e.name.as_str(), "p" | "div")
+                    && !label.is_empty()
+                    && folded(&text) == label =>
+            {
+                e.name = format!("h{level}");
+                // As a heading's own look is, so no part of it is marked bold in it.
+                e.look.bold = true;
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -687,8 +734,8 @@ struct Writer<'a, S> {
     address: Option<String>,
     /// The book this is a page of ([`Page::write`]).
     book: Option<&'a Book<'a>>,
-    /// The ids landing on each heading written so far, in order ([`Writer::anchor`]).
-    ids: Vec<Vec<String>>,
+    /// The headings written so far, and where the ids before them lead ([`Writer::anchor`]).
+    anchors: Anchors,
     /// The ids met since the last block was written.
     pending: Vec<String>,
     /// The footnotes met since the outermost block began, which are written after it.
@@ -700,13 +747,21 @@ struct Writer<'a, S> {
 
 impl<S: Syntax> Writer<'_, S> {
     /// Note `e`'s id, and an old `<a name>`'s, as landing on the next heading written, unless a
-    /// block of another kind is written first: its own, one inside it (`<h2><a id/>…</h2>`), one
-    /// just before it (`<a id/><h2>`), and that of an element it is the first block of
-    /// (`<div id><h2>`).
+    /// block of another kind is written first ([`Writer::place`]): its own, one inside it
+    /// (`<h2><a id/>…</h2>`), one just before it (`<a id/><h2>`), and that of an element it is the
+    /// first block of (`<div id><h2>`).
     fn anchor(&mut self, e: &Element) {
         let name = (e.name == "a").then(|| attr(&e.attrs, "name")).flatten();
         for id in [attr(&e.attrs, "id"), name].into_iter().flatten() {
             self.pending.push(id.to_string());
+        }
+    }
+
+    /// The ids met since the last block lead to the heading written last, or to the first.
+    fn place(&mut self) {
+        let heading = self.anchors.headings.saturating_sub(1);
+        for id in self.pending.drain(..) {
+            self.anchors.at.entry(id).or_insert(heading);
         }
     }
 
@@ -817,8 +872,8 @@ impl<S: Syntax> Writer<'_, S> {
                 if !text.is_empty() {
                     let level = usize::from(e.name.as_bytes()[1] - b'0');
                     out.push(paragraph(S::heading(level, &text)));
-                    let ids = std::mem::take(&mut self.pending);
-                    self.ids.push(ids);
+                    self.anchors.headings += 1;
+                    self.place();
                 }
             }
             "ul" | "ol" | "li" if !self.cell => {
@@ -841,12 +896,12 @@ impl<S: Syntax> Writer<'_, S> {
                 }
             }
             "pre" => {
-                self.pending.clear();
+                self.place();
                 out.push(paragraph(self.code_block(e, parent)))
             }
             "table" if !self.cell => out.extend(self.table(e)),
             "hr" if !self.cell => {
-                self.pending.clear();
+                self.place();
                 out.push(paragraph(S::RULE.into()))
             }
             _ => out.extend(self.blocks(&e.children, e)),
@@ -862,6 +917,7 @@ impl<S: Syntax> Writer<'_, S> {
             match node {
                 Node::Element(li) if li.name == "li" => {
                     let notes = self.notes.len();
+                    self.anchor(li);
                     let item = self.nested_blocks(&li.children, li);
                     // An item that was a footnote leaves none.
                     if !item.is_empty() || self.notes.len() == notes {
@@ -943,6 +999,7 @@ impl<S: Syntax> Writer<'_, S> {
         for row in rows {
             let mut cells = Vec::new();
             for cell in row {
+                self.anchor(cell);
                 self.cell = true;
                 let blocks = self.blocks(&cell.children, cell);
                 self.cell = false;
@@ -1072,7 +1129,7 @@ impl<S: Syntax> Writer<'_, S> {
                 .unwrap_or(rest.len());
             let md = self.render(&rest[..end], Look::default(), breaks);
             if !md.is_empty() {
-                self.pending.clear();
+                self.place();
                 out.push(Block { md, list: false });
             }
             let skip = rest[end..]

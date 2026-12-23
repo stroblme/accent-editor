@@ -3,17 +3,16 @@
 //! they land on, by the slugs the preview scrolls to (`markdown::slugs`).
 //!
 //! Its footnotes are found first, over all its documents ([`footnotes`]). Each document is then
-//! written twice. The first pass finds the ids landing on each heading, so the second can tell a
-//! link to a heading, written as a placeholder, from one to a paragraph, which stays text. Once
-//! the whole note is written its headings have their slugs, and each placeholder becomes the slug
-//! of its heading.
+//! written twice. The first pass finds the heading each id is on or stands under, and the second
+//! writes a link to one as a placeholder. Once the whole note is written its headings have their
+//! slugs, and each placeholder becomes the slug of its heading.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::svg::{self, Drawing};
 use super::{Epub, MAX_XHTML, footnotes, fragment, href_path};
-use crate::markdown::{self, Page, link_destination, slugs};
+use crate::markdown::{self, Anchors, Page, link_destination, slugs};
 use crate::path::{basename, parent_dir};
 use crate::{Error, Result};
 
@@ -166,6 +165,11 @@ impl Epub {
             true => docs[i].to_string(),
             false => href_path(parent_dir(docs[i]), address),
         };
+        // A title set as a paragraph is found by the table of contents, which says it too.
+        for (at, page) in self.spine.iter().zip(&mut pages) {
+            (self.toc.iter().filter(|t| t.path == *at))
+                .any(|t| page.title((t.depth + 1).min(6), &t.label));
+        }
         let notes = footnotes::number(&mut pages, self.spine.len(), &|i, address| {
             Some((*places.get(path(i, address).as_str())?, fragment(address)?))
         });
@@ -176,9 +180,9 @@ impl Epub {
             names: RefCell::default(),
             taken: RefCell::default(),
         };
-        // First pass: the ids on each document's headings, a table of contents' label giving
+        // First pass: the heading each document's ids lead to, a table of contents' label giving
         // a heading to a document it names that has none.
-        let mut ids: Vec<Vec<Vec<String>>> = Vec::with_capacity(pages.len());
+        let mut anchors: Vec<Anchors> = Vec::with_capacity(pages.len());
         let mut titled: Vec<Option<String>> = vec![None; pages.len()];
         for (i, page) in pages.iter().enumerate() {
             if stop() {
@@ -189,13 +193,13 @@ impl Epub {
                 resolve: &|address| pictures.entry(&href_path(dir, address)),
                 drawing: &|xml| pictures.drawing(dir, xml),
             });
-            if found.is_empty()
+            if found.headings == 0
                 && let Some(entry) = self.toc.iter().find(|t| t.path == self.spine[i])
             {
                 titled[i] = Some(markdown::heading((entry.depth + 1).min(6), &entry.label));
-                found.push(entry.fragment.iter().cloned().collect());
+                found.headings = 1;
             }
-            ids.push(found);
+            anchors.push(found);
         }
         // Second pass, links to a heading written as placeholders.
         let targets: RefCell<Vec<(usize, usize)>> = RefCell::default();
@@ -204,13 +208,22 @@ impl Epub {
             if let Some(path) = pictures.entry(&at) {
                 return Some(path);
             }
-            let ids = ids.get(*places.get(at.as_str())?)?;
-            let heading = match fragment(address) {
-                None => (!ids.is_empty()).then_some(0)?,
-                Some(fragment) => ids.iter().position(|on| on.contains(&fragment))?,
+            let doc = *places
+                .get(at.as_str())
+                .filter(|&&doc| doc < anchors.len())?;
+            // A document with no heading goes on under the last one before it.
+            let target = match &anchors[doc] {
+                found if found.headings > 0 => {
+                    let on = fragment(address).and_then(|id| found.at.get(&id));
+                    (doc, on.copied().unwrap_or(0))
+                }
+                _ => {
+                    let doc = (0..doc).rev().find(|&doc| anchors[doc].headings > 0)?;
+                    (doc, anchors[doc].headings - 1)
+                }
             };
             let mut targets = targets.borrow_mut();
-            targets.push((places[at.as_str()], heading));
+            targets.push(target);
             Some(format!("{PLACEHOLDER}{}", targets.len() - 1))
         };
         let write = |i: usize, page: &Page| {
@@ -247,7 +260,7 @@ impl Epub {
                 body.push_str(&text);
             }
         }
-        let body = resolve_links(&body, &starts, &ids, &targets.into_inner());
+        let body = resolve_links(&body, &starts, &anchors, &targets.into_inner());
         let mut head = String::new();
         if let Some(source) = &options.source {
             head.push_str(&self.front_matter(source));
@@ -294,7 +307,7 @@ impl Epub {
 fn resolve_links(
     body: &str,
     starts: &[usize],
-    ids: &[Vec<Vec<String>>],
+    anchors: &[Anchors],
     targets: &[(usize, usize)],
 ) -> String {
     if targets.is_empty() {
@@ -308,13 +321,13 @@ fn resolve_links(
             first_from(starts[doc]),
             (starts.get(doc + 1)).map_or(headings.len(), |&s| first_from(s)),
         );
-        let at = match to - from == ids[doc].len() {
+        let at = match to - from == anchors[doc].headings {
             true => from + k,
             false => {
                 tracing::debug!(
                     doc,
                     found = to - from,
-                    written = ids[doc].len(),
+                    written = anchors[doc].headings,
                     "ebook headings miscounted"
                 );
                 match from < to {
@@ -354,13 +367,17 @@ fn resolve_links(
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixture::book;
+    use super::super::fixture::{book, styled};
     use super::*;
 
     fn converted(source: Option<&str>) -> Converted {
+        note(&book(), source)
+    }
+
+    fn note(book: &[u8], source: Option<&str>) -> Converted {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("book.epub");
-        std::fs::write(&path, book()).unwrap();
+        std::fs::write(&path, book).unwrap();
         let options = Options {
             pictures: "book".into(),
             source: source.map(str::to_string),
@@ -382,11 +399,12 @@ mod tests {
             "{text}"
         );
         assert_eq!(text.matches("cover.png").count(), 1, "{text}");
-        // The second CHAPTER I by its slug, a web link as it is, and as text a link that only
-        // looks like a footnote's mark.
+        // The second CHAPTER I by its slug, a web link as it is, and a link that only looks like
+        // a footnote's mark at the heading its paragraph stands under.
         assert!(
             text.contains(
-                "It begins [there](#chapter-i-1), as [the web](https://example.org/) says1."
+                "It begins [there](#chapter-i-1), as [the web](https://example.org/) \
+                 says[1](#interlude)."
             ),
             "{text}"
         );
@@ -421,6 +439,27 @@ mod tests {
                 ("img 1.png", &entry("OEBPS/images/b/img.png")),
                 ("figure.svg", &note.pictures[3].source),
             ]
+        );
+    }
+
+    /// A title set as a paragraph is the chapter's heading, said once, and a link leads to the
+    /// heading its place stands under: in a document that has none the last one before it, and at
+    /// an id nothing has the document's first.
+    #[test]
+    fn a_book_without_headings_has_its_contents_and_links_to_them() {
+        let text = note(&styled(), None).text;
+        assert_eq!(
+            text,
+            "# What Is Here\n\n\
+             [1\\. The First Shelf](#1-the-first-shelf)\n\n\
+             [The lamp](#1-the-first-shelf)\n\n\
+             [2\\. The Second Shelf](#2-the-second-shelf)\n\n\
+             # 1\\. The FIRST Shelf\n\n\
+             Dust settles on the patient.\n\n\
+             Nobody had opened the cupboard since the spring.\n\n\
+             The lamp burned low, [as it would](#1-the-first-shelf).\n\n\
+             # 2 The Second Shelf\n\n\
+             It held jars, [as said](#what-is-here).\n"
         );
     }
 
