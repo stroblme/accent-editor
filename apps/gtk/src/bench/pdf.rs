@@ -167,7 +167,11 @@ pub(super) fn bench_pdf_pages(app: &Rc<App>, rel: &str) {
             items(pdf.selection_menu(10.0, 10.0))
         );
         // "Page" on the first page, selected as a followed link selects it.
-        pdf.show_link(0, Some([0, 0, 0, 4]));
+        pdf.show_link(accent_core::markdown::PdfAnchor {
+            page: 0,
+            selection: Some([0, 0, 0, 4]),
+            alias: None,
+        });
         glib::timeout_future(Duration::from_millis(500)).await;
         println!(
             "bench pages menu_selected {:?}",

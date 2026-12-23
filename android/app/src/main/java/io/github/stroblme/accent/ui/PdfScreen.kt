@@ -529,9 +529,9 @@ private fun Pages(
         opened = true
         view.zoom = place.zoom.coerceIn(MIN_ZOOM, maxZoom)
         view.panX = holdXAt(place.panX, view.size.width, view.zoom)
-        // Numbers written against another engine's reading of the page point at nothing here, and
-        // the page they name is still where the reader wanted to be — the desktop's rule.
-        val found = place.selection?.let { doc.locate(place.page, it) }
+        // A link whose numbers and quote both miss points at nothing here, and the page it names
+        // is still where the reader wanted to be — the desktop's rule.
+        val found = place.selection?.let { doc.locate(place.page, it, place.alias) }
         if (found == null || found.quads.isEmpty()) {
             view.goTo(place.page, place.top)
             return@LaunchedEffect

@@ -9,6 +9,7 @@ use super::{self as pdfview, Anchor, PdfView, PdfZoom, Span, render};
 use crate::loading;
 use crate::widgets::{Debounce, Hook};
 use accent_api::PdfLink;
+use accent_core::markdown::PdfAnchor;
 use accent_core::pdf;
 use accent_core::search::Options;
 use adw::prelude::*;
@@ -166,7 +167,7 @@ pub struct PdfTab {
     /// quads carry an index into this, so a click on one knows which note to open.
     pub(super) notes: RefCell<Vec<PdfLink>>,
     /// A page and selection to show once the glyphs for it arrive: Follow Link into a PDF.
-    pub(super) pending_show: Cell<Option<(usize, Option<[usize; 4]>)>>,
+    pub(super) pending_show: RefCell<Option<PdfAnchor>>,
     /// A search hit to show once the document is open: its page and the text matched there.
     pub(super) pending_hit: RefCell<Option<(usize, String)>>,
     /// Where a link from another PDF leads in this one, to go once the document is open.
@@ -372,7 +373,7 @@ pub fn open(
         clip_watch: RefCell::new(None),
         ranges: RefCell::new(Vec::new()),
         notes: RefCell::new(Vec::new()),
-        pending_show: Cell::new(None),
+        pending_show: RefCell::new(None),
         pending_hit: RefCell::default(),
         pending_dest: RefCell::default(),
         pointed: Cell::new(None),
@@ -821,12 +822,14 @@ impl PdfTab {
         answer
     }
 
-    /// Go to a page, and show the selection a link names as if it had just been dragged.
+    /// Go to a page, and show the selection a link names as if it had just been dragged, where
+    /// the link's highlight lands ([`pdf::locate`]).
     ///
     /// The glyphs of that page are what turn the four numbers back into rectangles, so a page
     /// never read before answers a moment later rather than not at all.
-    pub fn show_link(self: &Rc<Self>, page: usize, selection: Option<[usize; 4]>) {
-        self.pending_show.set(Some((page, selection)));
+    pub fn show_link(self: &Rc<Self>, at: PdfAnchor) {
+        let page = at.page;
+        self.pending_show.replace(Some(at));
         // Nothing is known about the document yet; the reload reply applies it.
         if self.view.page_count() == 0 {
             return;
@@ -840,21 +843,24 @@ impl PdfTab {
 
     /// Show whatever [`PdfTab::show_link`] is still waiting to show, if its page has arrived.
     pub(super) fn apply_show(&self) {
-        let Some((page, selection)) = self.pending_show.get() else {
+        let Some(PdfAnchor {
+            page, selection, ..
+        }) = *self.pending_show.borrow()
+        else {
             return;
         };
         let Some(sel) = selection else {
-            self.pending_show.set(None);
+            self.pending_show.take();
             return self.view.goto_page(page, None);
         };
         let glyphs = self.glyphs.borrow();
         let Some(page_glyphs) = glyphs.get(&page) else {
             return;
         };
-        self.pending_show.set(None);
-        // A link written against another engine's numbering points at nothing here; the page it
-        // names is still where the reader wanted to be.
-        let Some((range, quads)) = pdf::selection_quads(page_glyphs, sel) else {
+        let alias = self.pending_show.take().and_then(|at| at.alias);
+        // A link whose numbers and quote both miss points at nothing here; the page it names is
+        // still where the reader wanted to be.
+        let Some((range, quads)) = pdf::locate(page_glyphs, sel, alias.as_deref()) else {
             return self.view.goto_page(page, None);
         };
         let bounds = quads.iter().copied().reduce(pdf::Rect::union);

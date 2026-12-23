@@ -117,9 +117,12 @@ class PdfModel(private val session: PdfSession) : AutoCloseable {
         runCatching { session.glyphs(index.toUInt()) }.getOrDefault(emptyList())
     }
 
-    /** The glyphs a link's four numbers cover on [index] today, or `null` if they fit no line. */
-    suspend fun locate(index: Int, numbers: List<UInt>): Located? = on {
-        runCatching { session.locate(index.toUInt(), numbers) }.getOrNull()
+    /**
+     * The glyphs a link with these four numbers, quoting [alias], lands on in [index] today, where
+     * its highlight lands, or `null` if neither finds anything.
+     */
+    suspend fun locate(index: Int, numbers: List<UInt>, alias: String?): Located? = on {
+        runCatching { session.locate(index.toUInt(), numbers, alias) }.getOrNull()
     }
 
     /**

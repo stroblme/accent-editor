@@ -284,7 +284,7 @@ impl App {
         notebook: &Rc<crate::notebook::NotebookTab>,
         link: &accent_core::markdown::Link,
     ) {
-        use accent_core::markdown::{LinkKind, outside_href};
+        use accent_core::markdown::{LinkKind, followed_anchor, outside_href};
         use accent_core::path;
         let anchor = link.anchor.as_deref().unwrap_or_default();
         if link.kind == LinkKind::External {
@@ -307,7 +307,10 @@ impl App {
         };
         match anchor.is_empty() {
             true => self.open_target(&target, true),
-            false => self.open_target(&format!("{target}#{anchor}"), true),
+            false => {
+                let anchor = followed_anchor(anchor, link.alias.as_deref());
+                self.open_target(&format!("{target}#{anchor}"), true)
+            }
         }
     }
 
@@ -567,9 +570,6 @@ fn references_empty(doc: Option<&Doc>) -> &'static str {
 fn is_dependency(doc: &Doc) -> bool {
     doc.tab().is_some_and(|tab| tab.lang.is_dependency())
 }
-
-/// A place in a PDF a link names: the page, and the selection on it if it names one.
-pub type PdfAnchor = (usize, Option<[usize; 4]>);
 
 /// Convert byte range `bytes` in `text` to a character range, or `None`.
 ///

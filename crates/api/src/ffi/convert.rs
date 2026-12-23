@@ -417,7 +417,7 @@ pub struct LinkHighlight {
     pub link: u32,
 }
 
-/// The glyphs a link's four numbers cover on the page today, `start..end`, and their quads.
+/// The glyphs a link lands on today, `start..end`, and their quads (`pdf::locate`).
 #[derive(uniffi::Record)]
 pub struct Located {
     pub start: u32,
@@ -425,12 +425,13 @@ pub struct Located {
     pub quads: Vec<pdf::Rect>,
 }
 
-/// What a link's `#page=…&selection=…` names: the page, zero-based, and the four numbers if
-/// there are four.
+/// What a link's `#page=…&selection=…` names: the page, zero-based, the four numbers if there are
+/// four, and the text a followed link quotes (`markdown::followed_anchor`).
 #[derive(uniffi::Record)]
 pub struct PdfAnchor {
     pub page: u32,
     pub selection: Option<Vec<u32>>,
+    pub alias: Option<String>,
 }
 
 // -------------------------------------------------------------------------------- conversions

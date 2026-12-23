@@ -190,6 +190,27 @@ mod tests {
         assert_eq!(open("accent://task/x"), Click::Nowhere);
     }
 
+    /// A rendered link to a PDF selection opens with the text its alias quotes, as a web view
+    /// hands its address over, its spaces and quotes encoded and its `%` left alone.
+    #[test]
+    fn a_rendered_selection_link_opens_with_its_quote() {
+        let src = "[[paper.pdf#page=1&selection=0,0,0,5|50% of \"C#\" & café]]";
+        let html = crate::markdown::to_html(src, &Default::default());
+        let href = html
+            .split("href=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let href = href.replace("&amp;", "&").replace("&quot;", "\"");
+        let uri = (href.replace(' ', "%20").replace('"', "%22")).replace('é', "%C3%A9");
+        assert_eq!(
+            click(&uri, "accent://file/"),
+            Click::Open("paper.pdf#page=1&selection=0,0,0,5|50% of \"C#\" & café".into())
+        );
+    }
+
     #[test]
     fn an_anchor_into_the_page_on_screen_stays_on_it() {
         let page = "accent://file/Notes/";

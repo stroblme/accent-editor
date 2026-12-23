@@ -1216,12 +1216,12 @@ impl App {
 
     /// Apply a PDF anchor immediately after opening its tab.
     /// on_tab waits for text editors, while open_pdf registers its document before returning.
-    pub fn show_pdf_anchor(&self, key: &str, anchor: Option<PdfAnchor>) {
-        let Some((page, selection)) = anchor else {
+    pub fn show_pdf_anchor(&self, key: &str, anchor: Option<accent_core::markdown::PdfAnchor>) {
+        let Some(at) = anchor else {
             return;
         };
         if let Some(Doc::Pdf(pdf)) = self.doc_for(key) {
-            pdf.show_link(page, selection);
+            pdf.show_link(at);
         }
     }
 

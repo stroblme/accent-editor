@@ -124,7 +124,7 @@ use sourceview5::prelude::BufferExt;
 // they moved into `pdf/`.
 pub(crate) use pdf as pdfview;
 pub(crate) use pdf::tab as pdftab;
-use references::{PdfAnchor, char_range, reference_target};
+use references::{char_range, reference_target};
 use shell::Shell;
 #[cfg(feature = "bench")]
 use sourceview5::prelude::ViewExt as _;

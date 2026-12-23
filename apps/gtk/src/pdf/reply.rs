@@ -173,7 +173,7 @@ impl PdfTab {
             }
         }
         // Or a link is waiting for this page, which is Follow Link into the document.
-        if self.pending_show.get().is_some_and(|(at, _)| at == page) {
+        if (self.pending_show.borrow().as_ref()).is_some_and(|at| at.page == page) {
             self.apply_show();
         }
     }
@@ -370,8 +370,8 @@ impl PdfTab {
             self.ask_inks();
         }
         // A link followed into a document that was still opening waits here.
-        if let Some((page, sel)) = self.pending_show.get() {
-            self.show_link(page, sel);
+        if let Some(at) = self.pending_show.take() {
+            self.show_link(at);
         }
         // Or a search hit on one of its pages.
         if let Some((page, text)) = self.pending_hit.take() {

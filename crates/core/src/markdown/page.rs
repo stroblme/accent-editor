@@ -11,7 +11,9 @@ use super::atoms::Macros;
 use super::blocks::block_ids;
 use super::frontmatter::scan_tags;
 use super::html::mathml;
-use super::links::{heading_named, is_image, percent_decode, slugs, split_anchor};
+use super::links::{
+    followed_anchor, heading_named, is_image, pdf_anchor, percent_decode, slugs, split_anchor,
+};
 use super::options;
 use super::spans::list_marker;
 use super::task::in_progress;
@@ -680,6 +682,25 @@ impl<'a> Builder<'a> {
         self.nodes.push((node, bytes));
     }
 
+    /// The wikilink or embed `quoting` names, its anchor given the text its alias quotes, as
+    /// following it carries it ([`followed_anchor`]).
+    fn quote(&mut self, quoting: Option<(usize, String)>) {
+        let Some((at, alias)) = quoting else {
+            return;
+        };
+        if let Node::WikiLink {
+            anchor: Some(anchor),
+            ..
+        }
+        | Node::Embed {
+            anchor: Some(anchor),
+            ..
+        } = &mut self.nodes[at].0
+        {
+            *anchor = followed_anchor(anchor, Some(&alias));
+        }
+    }
+
     /// Make the item being read a task, so the preview draws its box in place of the bullet. The
     /// box is the first thing in its item, so the nearest item start is its own.
     fn task_item(&mut self) {
@@ -758,6 +779,12 @@ impl<'a> Builder<'a> {
         // What the wikilink just opened shows in place of the parser's one text, its target as
         // written: none for one with an alias, whose text is the alias.
         let mut wiki_text: Option<String> = None;
+        // The wikilink or embed of a PDF selection just opened, by its node, and the text its
+        // alias quotes so far, which following it carries ([`Builder::quote`]).
+        let mut quoting: Option<(usize, String)> = None;
+        let selection = |anchor: Option<&str>| {
+            (anchor.and_then(pdf_anchor)).is_some_and(|at| at.selection.is_some())
+        };
 
         // The definitions go on after the stretch, where the parser finds them; nothing of them
         // is shown, their events all starting past its end.
@@ -794,6 +821,10 @@ impl<'a> Builder<'a> {
                     }
                 }
                 _ => {}
+            }
+            // Its text runs and code, as `analyze` reads an alias for the index.
+            if let (Some((_, alias)), Event::Text(t) | Event::Code(t)) = (quoting.as_mut(), &ev) {
+                alias.push_str(t);
             }
             if skip > 0 {
                 match ev {
@@ -837,6 +868,9 @@ impl<'a> Builder<'a> {
                     ..
                 }) => {
                     let (target, anchor) = split_anchor(dest_url);
+                    if has_pothole && selection(anchor) {
+                        quoting = Some((self.nodes.len(), String::new()));
+                    }
                     let link = Node::WikiLink {
                         target: target.to_string(),
                         anchor: anchor.map(str::to_string),
@@ -857,11 +891,14 @@ impl<'a> Builder<'a> {
                     self.push(Node::Event(ev), bytes);
                 }
                 Event::End(TagEnd::Link) => match link_ours.pop() {
-                    Some(true) => self.push(Node::LinkEnd, bytes),
+                    Some(true) => {
+                        self.quote(quoting.take());
+                        self.push(Node::LinkEnd, bytes)
+                    }
                     _ => self.push(Node::Event(ev), bytes),
                 },
                 Event::Start(Cm::Image {
-                    link_type: LinkType::WikiLink { .. },
+                    link_type: LinkType::WikiLink { has_pothole },
                     ref dest_url,
                     ..
                 }) => {
@@ -870,6 +907,9 @@ impl<'a> Builder<'a> {
                         self.push(shown, bytes);
                         skip = 1;
                     } else {
+                        if has_pothole && selection(anchor) {
+                            quoting = Some((self.nodes.len(), String::new()));
+                        }
                         let embed = Node::Embed {
                             target: target.to_string(),
                             anchor: anchor.map(str::to_string),
@@ -883,7 +923,10 @@ impl<'a> Builder<'a> {
                     self.push(Node::Event(ev), bytes);
                 }
                 Event::End(TagEnd::Image) => match image_ours.pop() {
-                    Some(true) => self.push(Node::LinkEnd, bytes),
+                    Some(true) => {
+                        self.quote(quoting.take());
+                        self.push(Node::LinkEnd, bytes)
+                    }
                     _ => self.push(Node::Event(ev), bytes),
                 },
                 Event::TaskListMarker(_) => {
@@ -1012,6 +1055,29 @@ mod tests {
         assert!(saved("```searches\nx\n```\n```python\nx\n```").is_empty());
         // Inside a list item it is the item's.
         assert_eq!(saved("- a\n\n  ```search\n  b\n  ```\n").len(), 1);
+    }
+
+    /// A wikilink or an embed of a PDF selection goes to its anchor with the text its alias
+    /// quotes, read as the index reads an alias, so following it lands where its highlight does.
+    #[test]
+    fn a_link_to_a_selection_carries_its_alias() {
+        let src = "[[paper.pdf#page=1&selection=0,0,0,5|Hello *big* `C#` & 50%]] [[N#P|shown]] \
+                   ![[paper.pdf#page=2&selection=1,0,1,3|Two]]";
+        let anchors: Vec<_> = (page(src, &Macros::default())[0].nodes.iter())
+            .filter_map(|n| match n {
+                Node::WikiLink { anchor, .. } | Node::Embed { anchor, .. } => anchor.clone(),
+                _ => None,
+            })
+            .collect();
+        let links = crate::markdown::analyze(src).links;
+        let alias = links[0].alias.clone().unwrap();
+        assert_eq!(alias, "Hello big C# & 50%");
+        assert_eq!(links[2].alias.as_deref(), Some("Two"));
+        let quoted = format!("page=1&selection=0,0,0,5|{alias}");
+        assert_eq!(
+            anchors,
+            [quoted, "P".into(), "page=2&selection=1,0,1,3|Two".into()]
+        );
     }
 
     /// A wikilink without an alias shows as Obsidian's reading view shows it, its anchors apart.

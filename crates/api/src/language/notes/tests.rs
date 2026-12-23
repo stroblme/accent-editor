@@ -422,7 +422,8 @@ fn page_links_name_a_bookmarks_page_from_one() {
     assert_eq!(items[1].insert, "[[paper.pdf#page=5]]");
     assert_eq!(items[1].filter.as_deref(), Some("[[paper.pdf#Method"));
     // The anchor is the one the reader lands by: page 5 as written is index 4.
-    assert_eq!(markdown::pdf_anchor("page=5"), Some((4, None)));
+    let at = markdown::pdf_anchor("page=5").unwrap();
+    assert_eq!((at.page, at.selection), (4, None));
 }
 
 /// A second `[[` to a note that is only linked to so far offers it, spelled the way the first
@@ -497,6 +498,36 @@ fn an_org_file_links_digits_are_a_line() {
     assert_eq!(landed(0, 3), ("code.py".into(), 1, None));
     assert_eq!(landed(0, 23), ("code.py".into(), 2, None));
     assert_eq!(landed(2, 2), ("a.org".into(), 1, None));
+}
+
+/// A link to a PDF selection comes back with the text its alias quotes after its anchor, which
+/// the reader lands by as its highlight does, and one without an alias with its anchor alone.
+#[test]
+fn a_selection_link_is_followed_with_its_quote() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::write(vault.path().join("paper.pdf"), "%PDF-1.4\n").unwrap();
+    let a = "[[paper.pdf#page=2&selection=0,0,0,5|Hello]] [[paper.pdf#page=2&selection=0,0,0,5]]\n";
+    std::fs::write(vault.path().join("a.md"), a).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("i.db");
+    Index::open(&db)
+        .unwrap()
+        .reconcile(vault.path(), |_| {})
+        .unwrap();
+    let notes = Notes::open_at(
+        vault.path().to_path_buf(),
+        &db,
+        std::sync::mpsc::channel().0,
+        Arc::new(Ignored::new(vault.path().to_path_buf())),
+        Arc::default(),
+    )
+    .unwrap();
+    let anchor = |character| {
+        let pos = Pos { line: 0, character };
+        notes.definition("a.md", pos).unwrap().remove(0).anchor
+    };
+    assert_eq!(anchor(3), Some("page=2&selection=0,0,0,5|Hello".into()));
+    assert_eq!(anchor(50), Some("page=2&selection=0,0,0,5".into()));
 }
 
 /// `#^id` goes to the block the id marks, from a wikilink or a markdown link, and one the

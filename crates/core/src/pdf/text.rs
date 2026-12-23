@@ -128,10 +128,10 @@ pub(super) fn quoted(text: &str) -> String {
     words.join(" ").replace(['|', '[', ']'], "")
 }
 
-/// Each place these glyphs read as `quote` does, put as [`quoted`] puts both, its quads as
-/// [`selection_link`] gives them. Not pdfium's search, which finds no text across the hyphen it
-/// joins a word with at a line's end.
-pub(super) fn quoted_quads(glyphs: &[Glyph], quote: &str) -> Vec<Vec<Rect>> {
+/// Each place these glyphs read as `quote` does, put as [`quoted`] puts both: its glyphs, and its
+/// quads as [`selection_link`] gives them. Not pdfium's search, which finds no text across the
+/// hyphen it joins a word with at a line's end.
+fn quoted_quads(glyphs: &[Glyph], quote: &str) -> Vec<(Range<usize>, Vec<Rect>)> {
     let quote = quoted(quote);
     if quote.is_empty() {
         return Vec::new();
@@ -149,8 +149,51 @@ pub(super) fn quoted_quads(glyphs: &[Glyph], quote: &str) -> Vec<Vec<Rect>> {
     }
     let lines = line_groups(glyphs);
     (text.match_indices(&quote))
-        .map(|(at, found)| quads_between(glyphs, &lines, from[at], from[at + found.len() - 1] + 1))
+        .map(|(at, found)| {
+            let (start, end) = (from[at], from[at + found.len() - 1] + 1);
+            (start..end, quads_between(glyphs, &lines, start, end))
+        })
         .collect()
+}
+
+/// Where a link to these glyphs lands, a note's highlight and a followed link alike: its numbers
+/// while they cover the text its `alias` quotes, then that text nearest the line they name, then
+/// the numbers alone. `None` where neither finds anything.
+///
+/// Numbers counted another way, by another engine, against another edition or by accent before it
+/// counted lines by pdfium's, can fit the page and cover other text, so they hold only while they
+/// cover what the link quotes. Failing its text, they still hold: an alias edited by hand, or
+/// Obsidian's `paper, p.3`, quotes nothing on the page.
+pub fn locate(
+    glyphs: &[Glyph],
+    selection: [usize; 4],
+    alias: Option<&str>,
+) -> Option<(Range<usize>, Vec<Rect>)> {
+    let numbered = selection_quads(glyphs, selection);
+    let quotes = |range: &Range<usize>| {
+        let text: String = glyphs[range.clone()].iter().map(|g| g.ch).collect();
+        alias.is_none_or(|alias| quoted(alias) == quoted(&text))
+    };
+    match numbered {
+        Some(found) if quotes(&found.0) => Some(found),
+        numbered => alias
+            .and_then(|alias| {
+                let hits = quoted_quads(glyphs, alias);
+                // The link's own line number is still a hint at where on the page it was, even
+                // when its numbering no longer fits: the nearest hit to that line, rather than
+                // the first on the page, is what a second copy of the same phrase above it used
+                // to steal.
+                let Some(want) = line_top(glyphs, selection[0]) else {
+                    return hits.into_iter().next();
+                };
+                let distance = |(_, quads): &(Range<usize>, Vec<Rect>)| {
+                    quads.first().map_or(f32::MAX, |q| (q.top - want).abs())
+                };
+                hits.into_iter()
+                    .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            })
+            .or(numbered),
+    }
 }
 
 /// The reverse of [`selection_link`]: what `a,b,c,d` covers on this page today.

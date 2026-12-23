@@ -110,7 +110,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - Back first retraces the jumps taken inside the document — a link followed, a bookmark picked — latest first, as the desktop's history does; with none left it leaves the document.
 - The highlights the vault's notes make by linking into a passage (`[[paper.pdf#page=…&selection=…]]`) are painted over the page in the accent at 20 %, always, as on the desktop.
   A tap on one opens the note that makes it, marked at the text the link quotes, and Back from that note returns to the page, the zoom and the pan it was left at.
-- Following such a link from a note opens the PDF on its page with the passage selected and brought to the middle of the screen; numbers that fit no line of the page open the page.
+- Following such a link from a note opens the PDF on its page with the passage selected and brought to the middle of the screen, found as its highlight is, by the numbers while they cover the text the link quotes and else by that text, and a link neither finds opens the page.
 - Other readers' comments — what a mark in the file says (`/Contents`) — are read, never written, as on the desktop: pdfium paints their marks, and a tap on one that no link and no note's highlight takes shows every comment under the finger in an `AlertDialog`, titled by its author ("Comment" with none; "Comments" over several, each under its author), the text selectable to copy.
   Close, Back or a tap outside puts it away: a comment is text asked for, read and let go.
 - A long press selects the word under the finger and the drag after it grows the selection; two accent handles then move either end, across a page break as readily as within a page — the desktop's drag in the platform's shape.

@@ -59,10 +59,10 @@ fn selection_quads_round_trips_selection_link() {
     };
     let out = selection_link(&glyphs, "paper.pdf", &sel);
     let anchor = out.link.split_once('#').unwrap().1.trim_end_matches("]]");
-    let (page, nums) = crate::markdown::pdf_anchor(anchor).unwrap();
-    assert_eq!(page, 0);
+    let at = crate::markdown::pdf_anchor(anchor).unwrap();
+    assert_eq!(at.page, 0);
 
-    let (range, quads) = selection_quads(&glyphs, nums.unwrap()).unwrap();
+    let (range, quads) = selection_quads(&glyphs, at.selection.unwrap()).unwrap();
     assert_eq!(range, 0..12);
     assert!(same_quads(&quads, &out.quads), "{quads:?} {:?}", out.quads);
 
@@ -460,4 +460,20 @@ fn an_old_link_counted_by_words_still_lands_on_its_text() {
         1,
         "no second annotation"
     );
+}
+
+/// Following that link selects the text it quotes, where its numbers alone pick the third line's
+/// first five glyphs: it lands by the rule its highlight lands by.
+#[test]
+fn an_old_link_counted_by_words_is_followed_to_its_text() {
+    let Some((_d, doc)) = open_pdf(&tex_pdf()) else {
+        return;
+    };
+    let glyphs = doc.page_text(0).unwrap();
+    let all = text_of(&glyphs, 0..glyphs.len());
+    let quick = all[..all.find("quick").unwrap()].chars().count();
+    let (range, _) = locate(&glyphs, [2, 0, 2, 5], Some("quick")).unwrap();
+    assert_eq!(range, quick..quick + 5);
+    let (numbered, _) = locate(&glyphs, [2, 0, 2, 5], None).unwrap();
+    assert_ne!(numbered, range, "the numbers alone fit the page elsewhere");
 }

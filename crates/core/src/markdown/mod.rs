@@ -36,9 +36,9 @@ pub use html::{math_errors, mathml, to_html, to_html_file};
 /// What org's file links share with a markdown link's path (`crate::org`).
 pub(crate) use links::{Moved, path_key};
 pub use links::{
-    Repaged, anchor_id, anchor_range, bare_urls, heading_for, is_image, is_url, link_key,
-    path_keys, path_link_keys, pdf_anchor, percent_decode, percent_encode, repage_links,
-    rewrite_moved, section, section_end, section_in, slugs, strip_ext,
+    PdfAnchor, Repaged, anchor_id, anchor_range, bare_urls, followed_anchor, heading_for, is_image,
+    is_url, link_key, path_keys, path_link_keys, pdf_anchor, percent_decode, percent_encode,
+    repage_links, rewrite_moved, section, section_end, section_in, slugs, strip_ext,
 };
 pub use page::{Block, Footnote, Node, Side, centres, footnotes, is_plate, page};
 pub(crate) use page::{Part, cut, declare, formulas, parts};

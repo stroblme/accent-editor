@@ -1524,7 +1524,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Clicking one opens the note holding it; following one from a note goes to the page and shows the selection.
   Its numbers count the lines pdfium reads the page out in, so on a page TeX set, whose spaces pdfium adds itself, they count lines and not words as they did before 2026-12-23.
   A highlight lands by its numbers while they cover the text its alias quotes, then by that text nearest the line they name, then by the numbers alone, so a link counted another way still finds its words even where its numbers fit the page.
-  Following a link goes by its numbers, then to the page.
+  Following a link lands by the same rule, a note's Ctrl+click and a rendered note's link carrying the text its alias quotes after the anchor as the wikilink writes it (`page=1&selection=…|the quoted text`), and a link neither finds goes to the page.
 - Export Highlights writes them into the file as real `/Highlight` annotations in the accent, skipping a highlight whose lines one in the file already covers, so one exported with a quad a word before 2026-12-23 is not written again.
 - **A link into another PDF** (`/GoToR`) opens that file at the page or the named destination it gives, in the tab showing it or in a preview tab as a followed link opens one, and Back returns to the link.
   A bookmark into another PDF does the same from its Outline row.

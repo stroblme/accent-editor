@@ -109,12 +109,12 @@ impl Index {
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .filter_map(|(src_rel_path, byte_start, anchor, alias)| {
-                let (page, selection) = crate::markdown::pdf_anchor(&anchor)?;
+                let at = crate::markdown::pdf_anchor(&anchor)?;
                 Some(PdfLink {
                     src_rel_path,
                     byte_start,
-                    page,
-                    selection: selection?,
+                    page: at.page,
+                    selection: at.selection?,
                     alias,
                 })
             })

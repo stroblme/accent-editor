@@ -152,9 +152,15 @@ impl PdfSession {
         })
     }
 
-    /// The glyphs the four numbers of a link cover on the page today, which is what following
-    /// one shows as the selection. `None` when they no longer fit the page's lines.
-    pub fn locate(&self, page: u32, selection: Vec<u32>) -> Answer<Option<Located>> {
+    /// The glyphs a link with these four numbers, quoting `alias`, lands on today, which is what
+    /// following one shows as the selection: where its highlight lands ([`pdf::locate`]). `None`
+    /// when neither finds anything.
+    pub fn locate(
+        &self,
+        page: u32,
+        selection: Vec<u32>,
+        alias: Option<String>,
+    ) -> Answer<Option<Located>> {
         self.with(|s| {
             let Ok(sel): Result<[usize; 4], _> = selection
                 .iter()
@@ -168,7 +174,7 @@ impl PdfSession {
             };
             let glyphs = s.page_glyphs(page as usize)?;
             Ok(
-                pdf::selection_quads(glyphs, sel).map(|(range, quads)| Located {
+                pdf::locate(glyphs, sel, alias.as_deref()).map(|(range, quads)| Located {
                     start: range.start as u32,
                     end: range.end as u32,
                     quads,
@@ -534,7 +540,10 @@ mod tests {
         assert_eq!(at, [0, 2]);
         assert!(found.iter().all(|h| h.page == 0 && !h.quads.is_empty()));
 
-        let hello = s.locate(0, vec![0, 0, 0, 5]).unwrap().expect("on the page");
+        let hello = s
+            .locate(0, vec![0, 0, 0, 5], None)
+            .unwrap()
+            .expect("on the page");
         assert_eq!((hello.start, hello.end), (0, 5));
         // And what Copy Link makes of those glyphs is the desktop's link, quoting them.
         let copied = s.selection_link("a.pdf".to_string(), 0, 0, 5).unwrap();
@@ -542,8 +551,12 @@ mod tests {
             link_with_alias(copied.link, copied.text),
             "[[a.pdf#page=1&selection=0,0,0,5|Hello]]"
         );
-        assert!(s.locate(0, vec![9, 0, 9, 1]).unwrap().is_none());
-        assert!(s.locate(0, vec![1, 2]).is_err());
+        assert!(s.locate(0, vec![9, 0, 9, 1], None).unwrap().is_none());
+        assert!(s.locate(0, vec![1, 2], None).is_err());
+        // Numbers that no longer fit find the text the link quotes, as its highlight does.
+        let quoted = s.locate(0, vec![9, 0, 9, 1], Some("Hello".to_string()));
+        let quoted = quoted.unwrap().expect("found by its text");
+        assert_eq!((quoted.start, quoted.end), (0, 5));
     }
 
     /// Verify Print includes unsaved ink and quoted link highlights without

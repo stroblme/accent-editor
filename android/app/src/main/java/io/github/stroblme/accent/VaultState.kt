@@ -97,13 +97,17 @@ sealed interface Back {
     data class File(val rel: String, val at: PdfPlace? = null, val scroll: Int = 0) : Back
 }
 
-/** PDF page, offset, zoom, pan, or selected passage for an internal link. */
+/**
+ * PDF page, offset, zoom, pan, or selected passage for an internal link, with the text that link
+ * quotes ([alias]), which it lands by as its highlight does.
+ */
 data class PdfPlace(
     val page: Int,
     val top: Float = 0f,
     val zoom: Float = 1f,
     val panX: Float = 0f,
     val selection: List<UInt>? = null,
+    val alias: String? = null,
 )
 
 data class VaultState(

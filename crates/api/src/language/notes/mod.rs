@@ -297,7 +297,11 @@ impl Notes {
             // What the range cannot say comes back beside it: a PDF's page and selection, so the
             // link reaches them rather than the first page, or a heading or a block the note does
             // not have, so the reader is told why they are at its top.
-            anchor: link.anchor.clone().filter(|_| range.is_none()),
+            // A PDF selection's carries the text its alias quotes, which it lands by as its
+            // highlight does.
+            anchor: (link.anchor.as_deref())
+                .filter(|_| range.is_none())
+                .map(|anchor| markdown::followed_anchor(anchor, link.alias.as_deref())),
             missing: false,
         }])
     }

@@ -839,7 +839,11 @@ fn bench_pdf(app: Rc<App>, word: String) {
             super::git::xtest("move 700 400; focus").await;
             let search = || super::git::xtest("key ctrl+shift+f");
             let pause = || glib::timeout_future(Duration::from_millis(300));
-            tab.show_link(2, Some([0, 0, 0, 9]));
+            tab.show_link(accent_core::markdown::PdfAnchor {
+                page: 2,
+                selection: Some([0, 0, 0, 9]),
+                alias: None,
+            });
             pause().await;
             tab.views()[0].grab_focus();
             search().await;

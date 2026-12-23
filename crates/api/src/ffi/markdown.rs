@@ -8,13 +8,15 @@ use accent_core::{org, path};
 use crate::ffi::convert::{Analysis, Heading, Link, PdfAnchor, Span, Tag, TextEdit, Utf16};
 
 /// Parse PDF anchors such as `page=3&selection=0,4,1,9` into a zero-based
-/// page and selection. `None` distinguishes heading and block anchors.
+/// page and selection, and a followed link's quote after a `|`. `None`
+/// distinguishes heading and block anchors.
 #[uniffi::export]
 pub fn pdf_anchor(anchor: String) -> Option<PdfAnchor> {
-    let (page, selection) = markdown::pdf_anchor(&anchor)?;
+    let at = markdown::pdf_anchor(&anchor)?;
     Some(PdfAnchor {
-        page: page as u32,
-        selection: selection.map(|s| s.iter().map(|n| *n as u32).collect()),
+        page: at.page as u32,
+        selection: at.selection.map(|s| s.iter().map(|n| *n as u32).collect()),
+        alias: at.alias,
     })
 }
 

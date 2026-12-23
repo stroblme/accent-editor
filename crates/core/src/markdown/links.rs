@@ -60,11 +60,25 @@ pub(super) fn split_anchor(dest: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Parse Obsidian PDF anchors such as `page=3&selection=4,0,4,11`. Returns a zero-based page and
-/// selection numbers in written order; heading and block anchors return `None`.
+/// A place in a PDF a link names (Obsidian's `page=3&selection=4,0,4,11`): its page from 0, the
+/// four numbers of a selection on it as written, and the text the link quotes, which a followed
+/// link carries after its anchor ([`followed_anchor`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfAnchor {
+    pub page: usize,
+    pub selection: Option<[usize; 4]>,
+    pub alias: Option<String>,
+}
+
+/// Parse a PDF anchor ([`PdfAnchor`]); heading and block anchors return `None`.
 ///
 /// Kept with link syntax so indexing works without the `pdf` feature or libpdfium.
-pub fn pdf_anchor(anchor: &str) -> Option<(usize, Option<[usize; 4]>)> {
+pub fn pdf_anchor(anchor: &str) -> Option<PdfAnchor> {
+    // No anchor holds a `|`, which ends a wikilink's target, so the first one starts the alias.
+    let (anchor, alias) = match anchor.split_once('|') {
+        Some((anchor, alias)) => (anchor, Some(alias.to_string())),
+        None => (anchor, None),
+    };
     let (mut page, mut selection) = (None, None);
     for part in anchor.split('&') {
         match part.split_once('=') {
@@ -81,7 +95,23 @@ pub fn pdf_anchor(anchor: &str) -> Option<(usize, Option<[usize; 4]>)> {
             _ => {}
         }
     }
-    Some((page?, selection))
+    Some(PdfAnchor {
+        page: page?,
+        selection,
+        alias,
+    })
+}
+
+/// `anchor` as following a link carries it: a PDF selection's with the text the link's `alias`
+/// quotes after a `|`, as the wikilink writes it, so that the selection lands where its highlight
+/// does (`pdf::locate`); any other as it is.
+pub fn followed_anchor(anchor: &str, alias: Option<&str>) -> String {
+    match alias.filter(|alias| !alias.is_empty()) {
+        Some(alias) if pdf_anchor(anchor).is_some_and(|at| at.selection.is_some()) => {
+            format!("{anchor}|{alias}")
+        }
+        _ => anchor.to_string(),
+    }
 }
 
 /// The anchor GitHub gives a heading: lowercased, everything but a letter, a digit, a space, `-`
@@ -862,18 +892,35 @@ mod tests {
 
     #[test]
     fn pdf_anchor_reads_page_and_selection() {
+        let at = |anchor: &str| pdf_anchor(anchor).map(|at| (at.page, at.selection));
         assert_eq!(
-            pdf_anchor("page=3&selection=4,0,4,11"),
+            at("page=3&selection=4,0,4,11"),
             Some((2, Some([4, 0, 4, 11])))
         );
-        assert_eq!(pdf_anchor("page=3"), Some((2, None)));
+        assert_eq!(at("page=3"), Some((2, None)));
         // A heading is not a PDF anchor, which is what keeps `[[Note#Heading]]` on the note path.
-        assert_eq!(pdf_anchor("Heading"), None);
+        assert_eq!(at("Heading"), None);
         // Page numbers are one-based in the link and zero-based here, so page 0 is not a page.
-        assert_eq!(pdf_anchor("page=0"), None);
+        assert_eq!(at("page=0"), None);
         // A selection that is not four numbers is no selection, but the page still counts.
-        assert_eq!(pdf_anchor("page=2&selection=1,2,3"), Some((1, None)));
-        assert_eq!(pdf_anchor("page=2&selection=1,2,3,4,5"), Some((1, None)));
+        assert_eq!(at("page=2&selection=1,2,3"), Some((1, None)));
+        assert_eq!(at("page=2&selection=1,2,3,4,5"), Some((1, None)));
+    }
+
+    /// A followed selection carries the text its link quotes, `&`, `=` and `|` and all, and
+    /// reads it back; a heading, a page and a link without an alias are left as they are.
+    #[test]
+    fn a_followed_selection_carries_its_quote() {
+        let anchor = followed_anchor("page=2&selection=0,0,0,9", Some("a=b & c|d"));
+        assert_eq!(anchor, "page=2&selection=0,0,0,9|a=b & c|d");
+        let at = pdf_anchor(&anchor).unwrap();
+        assert_eq!(at.selection, Some([0, 0, 0, 9]));
+        assert_eq!(at.alias.as_deref(), Some("a=b & c|d"));
+        assert_eq!(followed_anchor("Heading", Some("shown")), "Heading");
+        assert_eq!(followed_anchor("page=2", Some("p. 2")), "page=2");
+        let bare = "page=2&selection=0,0,0,9";
+        assert_eq!(followed_anchor(bare, None), bare);
+        assert_eq!(pdf_anchor(bare).unwrap().alias, None);
     }
 
     #[test]

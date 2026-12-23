@@ -26,7 +26,9 @@ fn open_href(target: &str, anchor: Option<&str>) -> String {
     let mut h = format!("accent://open/{}", percent_encode(target));
     if let Some(a) = anchor {
         h.push('#');
-        h.push_str(&esc_attr(a));
+        // A `%` of its own as `%25`, since a web view encodes none and `click` decodes the
+        // anchor: a quoted `50%` comes back as written.
+        h.push_str(&esc_attr(&a.replace('%', "%25")));
     }
     h
 }

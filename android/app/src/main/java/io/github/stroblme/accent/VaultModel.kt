@@ -860,7 +860,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         if (!shown.holds(ticket) || vault !== v) return@launch
         found.onFailure { return@launch fail("Cannot follow this link", it) }
         val at = pdfAnchor(target.substringAfter('#', ""))?.let {
-            PdfPlace(it.page.toInt(), selection = it.selection)
+            PdfPlace(it.page.toInt(), selection = it.selection, alias = it.alias)
         }
         val anchor = target.substringAfter('#', "").ifEmpty { null }
         when (val rel = found.getOrNull()) {
