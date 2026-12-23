@@ -136,7 +136,7 @@ fn is_port(digits: &str) -> bool {
 
 /// Add `part` of an address to `out`, percent-encoding what an address may not hold: a quote, a
 /// bracket and a backslash among it, so none can end the text the address is written into.
-fn encode(out: &mut String, part: &str) {
+pub(crate) fn encode(out: &mut String, part: &str) {
     for (i, c) in part.char_indices() {
         let kept = match c {
             '%' => (part.as_bytes().get(i + 1..i + 3))
@@ -772,7 +772,7 @@ fn without_tags(md: &str) -> String {
 
 /// `value` as one name in a path: what a path, a link or a file system reads as more than a name
 /// is a space, and no dot starts or ends it. Empty where nothing is left.
-fn segment(value: &str) -> String {
+pub(crate) fn segment(value: &str) -> String {
     let apart = |c: char| "/\\:*?\"<>|#^[]".contains(c) || c.is_control();
     let name = value.replace(apart, " ");
     // A conflict copy's name would be one of another note's.

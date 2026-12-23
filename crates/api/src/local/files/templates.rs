@@ -1,6 +1,8 @@
 //! Notes made from templates, their placeholders expanded and their cursor stops found, and the
 //! notes a template's `accent-target:` says it makes.
 
+use std::path::Path;
+
 use accent_core::path::{is_note, stem};
 use accent_core::{clip, template};
 
@@ -8,36 +10,76 @@ use super::{Local, Msg, named};
 use crate::paths::with_md;
 use crate::{FileKind, Result, fs};
 
+/// The text of the template `name` of the vault at `root`, whether that is a vault-relative path
+/// or a bare file name in the templates folder `dir`. Failing, it names both places it looked.
+pub(crate) fn read_template(root: &Path, dir: &str, name: &str) -> Result<String> {
+    let tried = template::candidates(dir, name);
+    for rel in &tried {
+        let path = Local::join(root, rel)?;
+        if path.is_file() {
+            let (text, _) = fs::read_note(&path).map_err(named(rel))?;
+            return Ok(text);
+        }
+    }
+    Err(accent_core::Error::NotFound(format!(
+        "the template {name} (looked at {})",
+        tried.join(" and ")
+    ))
+    .into())
+}
+
+/// The templates directly in the folder `dir` of the vault at `root` whose text `is` one asked
+/// for, by name and off the disk: the index may not have read one just made.
+pub(crate) fn templates_on_disk(
+    root: &Path,
+    dir: &str,
+    is: impl Fn(&str) -> bool,
+) -> Result<Vec<String>> {
+    let Ok(entries) = std::fs::read_dir(Local::join(root, dir)?) else {
+        return Ok(Vec::new());
+    };
+    let mut found: Vec<String> = (entries.flatten())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.') && is_note(name))
+        .map(|name| match dir {
+            "" => name,
+            dir => format!("{dir}/{name}"),
+        })
+        .filter(|t| read_template(root, dir, t).is_ok_and(|text| is(&text)))
+        .collect();
+    found.sort_by_cached_key(|rel| rel.to_lowercase());
+    Ok(found)
+}
+
+/// Where the note goes that the template `name` of this `text` makes now: its `accent-target:`,
+/// or `None` without one. Its dates are expanded as in the body; `{{title}}` is the template's
+/// name, because no note exists yet.
+pub(crate) fn target(name: &str, text: &str) -> Option<String> {
+    let target = template::parse(text).target?;
+    let (rel, _) = template::render(&target, &stem(name), chrono::Local::now().naive_local());
+    Some(with_md(&rel))
+}
+
+/// A template's `text` as the note called `title` gets it, and the byte offsets of its
+/// `{{cursor}}` stops.
+pub(crate) fn rendered(text: &str, title: &str) -> (String, Vec<usize>) {
+    // Through `parse` first: `accent-target:` is accent's directive, not the note's text.
+    let body = template::parse(text).body;
+    template::render(&body, title, chrono::Local::now().naive_local())
+}
+
 impl Local {
-    /// A template's text, whether it is named by a vault-relative path or by a bare file name in
-    /// the templates directory. Failing, it names both places it looked.
+    /// See [`read_template`].
     fn read_template(&self, name: &str) -> Result<String> {
         // The config lock is taken before the filesystem, never inside the index lock.
-        let tried = template::candidates(&self.config().templates_dir, name);
-        for rel in &tried {
-            let path = self.resolve(rel)?;
-            if path.is_file() {
-                let (text, _) = fs::read_note(&path).map_err(named(rel))?;
-                return Ok(text);
-            }
-        }
-        Err(accent_core::Error::NotFound(format!(
-            "the template {name} (looked at {})",
-            tried.join(" and ")
-        ))
-        .into())
+        read_template(&self.root, &self.config().templates_dir, name)
     }
 
     /// A template's text as a note called `title` would get it: the body with every placeholder
     /// expanded, and the byte offsets of its `{{cursor}}` stops. What Insert Template puts at
     /// the caret, and what [`create_note`](Self::create_note) writes.
     pub fn render_template(&self, template: &str, title: &str) -> Result<(String, Vec<usize>)> {
-        // Through `parse` first: `accent-target:` is accent's directive, not the note's text.
-        Ok(template::render(
-            &template::parse(&self.read_template(template)?).body,
-            title,
-            chrono::Local::now().naive_local(),
-        ))
+        Ok(rendered(&self.read_template(template)?, title))
     }
 
     /// Create a file with an optional template, returning its path and cursor
@@ -57,15 +99,9 @@ impl Local {
         Ok((rel, cursor))
     }
 
-    /// Render a template's `accent-target:`, or `None` if absent. Expand dates
-    /// as in the body; `{{title}}` uses the template name because no note exists yet.
+    /// See [`target`].
     pub fn template_target(&self, template: &str) -> Result<Option<String>> {
-        let Some(target) = template::parse(&self.read_template(template)?).target else {
-            return Ok(None);
-        };
-        let (rel, _) =
-            template::render(&target, &stem(template), chrono::Local::now().naive_local());
-        Ok(Some(with_md(&rel)))
+        Ok(target(template, &self.read_template(template)?))
     }
 
     /// Create the template's target or open it unchanged if already present,
@@ -106,24 +142,7 @@ impl Local {
 
     /// See [`Vault::clip_templates`](crate::Vault::clip_templates).
     pub fn clip_templates(&self) -> Result<Vec<String>> {
-        let dir = self.config().templates_dir;
-        let Ok(entries) = std::fs::read_dir(self.resolve(&dir)?) else {
-            return Ok(Vec::new());
-        };
-        let mut found: Vec<String> = (entries.flatten())
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| !name.starts_with('.') && is_note(name))
-            .map(|name| match dir.as_str() {
-                "" => name,
-                dir => format!("{dir}/{name}"),
-            })
-            .filter(|t| {
-                self.read_template(t)
-                    .is_ok_and(|text| clip::is_template(&text))
-            })
-            .collect();
-        found.sort_by_cached_key(|rel| rel.to_lowercase());
-        Ok(found)
+        templates_on_disk(&self.root, &self.config().templates_dir, clip::is_template)
     }
 
     /// See [`Vault::clipped`](crate::Vault::clipped).

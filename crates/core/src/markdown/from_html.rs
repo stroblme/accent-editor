@@ -1181,8 +1181,8 @@ After",
                 r"**b** \*x\* \_y\_ \~z\~ \`c\` a\b \\\*",
             ),
             (
-                "<p># a</p><p>&gt; b</p><p>- c</p><p>+ d</p><p>2) e</p><p>===</p><hr>",
-                "\\# a\n\n\\> b\n\n\\- c\n\n\\+ d\n\n2\\) e\n\n\\===\n\n---",
+                "<p># a</p><p>&gt; b</p><p>- c</p><p>+ d</p><p>2) e</p><p>===</p><p>* f</p><hr>",
+                "\\# a\n\n\\> b\n\n\\- c\n\n\\+ d\n\n2\\) e\n\n\\===\n\n\\* f\n\n---",
             ),
             ("<hr><p>after</p><hr>", "---\n\nafter\n\n---"),
         ] {

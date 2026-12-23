@@ -34,6 +34,7 @@ pub mod query;
 pub mod recolour;
 pub mod scope;
 pub mod search;
+pub mod share;
 pub mod shrink;
 pub mod synctex;
 pub mod template;

@@ -24,6 +24,8 @@ mod outside;
 mod pdf_text;
 
 pub(crate) use files::applied;
+#[cfg(feature = "android")]
+pub(crate) use files::templates;
 pub(crate) use ignored::{Ignored, Listing};
 pub(crate) use index::list_dir;
 pub use outside::OutsideRow;

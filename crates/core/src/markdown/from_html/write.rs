@@ -950,7 +950,7 @@ pub(crate) fn escape(out: &mut String, text: &str) {
         let escaped = match c {
             '`' | '[' | ']' => true,
             '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
-            '*' | '~' => !(space_before && space_after),
+            '*' | '~' => line_start || !(space_before && space_after),
             '_' => !(space_before && space_after) && !(word(prev) && word(next)),
             // pulldown-cmark closes a formula at a `$` after anything but a space, so with every
             // such `$` escaped none opens either, and a price (`$5 and $10`) keeps its own.

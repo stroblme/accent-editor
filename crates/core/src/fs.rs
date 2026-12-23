@@ -234,6 +234,16 @@ pub fn write_new(path: &Path, text: &str) -> Result<Etag> {
     write_with(path, Gate::Free, |tmp| tmp.write_all(text.as_bytes()))
 }
 
+/// Copy the file `from` to `to` atomically where nothing is, as [`write_new`] writes a note: a file
+/// made there meanwhile refuses the copy with [`Error::ChangedOnDisk`].
+pub fn copy_new(from: &Path, to: &Path) -> Result<Etag> {
+    let mut from = std::fs::File::open(from).map_err(|e| Error::io(from.display(), e))?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| Error::io(parent.display(), e))?;
+    }
+    write_with(to, Gate::Free, |tmp| io::copy(&mut from, tmp).map(drop))
+}
+
 /// A PDF saved as [`write_bytes`] saves one: the first `base_len` bytes of `base`, the file its
 /// document was read from, then `section`, the editing session's incremental update.
 ///

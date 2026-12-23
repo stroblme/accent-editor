@@ -6,7 +6,7 @@ use accent_core::attachment::free_path;
 use accent_core::clip::{self, Page};
 use accent_core::path::{basename, parent_dir};
 
-use crate::{Error, Result, Vault};
+use crate::{Error, Result, Vault, VaultConfig};
 
 /// What [`Vault::clip`] wrote.
 #[derive(Debug)]
@@ -28,49 +28,70 @@ impl Vault {
             Some(template) => Some(template.to_string()),
             None => self.clip_templates()?.into_iter().next(),
         };
-        let text = match &template {
-            Some(template) => self.read(template)?.0,
-            None => clip::template(&self.config().new_file_dir),
+        let template = match template {
+            Some(template) => Some((self.read(&template)?.0, template)),
+            None => None,
         };
-        let now = chrono::Local::now().naive_local();
-        let (Some(target), text, stops) = clip::note(&text, page, url, now) else {
-            let said = template.unwrap_or_default();
-            return Err(Core::Invalid(format!("{said} no longer has an accent-target:")).into());
-        };
-        let note = self.save_free(&target, &text)?;
-        let made = template.is_none().then(|| {
-            let config = self.config();
-            let name = match config.templates_dir.as_str() {
-                "" => clip::TEMPLATE_NAME.to_string(),
-                dir => format!("{dir}/{}", clip::TEMPLATE_NAME),
-            };
-            self.save_free(&name, &clip::template(&config.new_file_dir))
-        });
-        Ok(Clipped {
-            note,
-            stops,
-            template: made,
+        write(&self.config(), template, url, page, |rel, text| {
+            save_free(
+                rel,
+                |rel| self.exists(rel),
+                |rel| self.save_new(rel, text).map(drop),
+            )
         })
     }
+}
 
-    /// Write `text` at `rel`, or under the first free numbered name beside it, one taken while
-    /// the text was on its way included: where it went.
-    fn save_free(&self, rel: &str, text: &str) -> Result<String> {
-        for _ in 0..4 {
-            let free = free_path(parent_dir(rel), basename(rel), |rel| self.exists(rel));
-            match self.save_new(&free, text) {
-                Err(Error::Core(Core::ChangedOnDisk { .. })) => {}
-                done => return done.map(|_| free),
-            }
+/// [`Vault::clip`] through a template's text and its name, each note going where `save` puts it.
+pub(crate) fn write(
+    config: &VaultConfig,
+    template: Option<(String, String)>,
+    url: &str,
+    page: &Page,
+    save: impl Fn(&str, &str) -> Result<String>,
+) -> Result<Clipped> {
+    let ours = clip::template(&config.new_file_dir);
+    let text = template.as_ref().map_or(&ours, |(text, _)| text);
+    let now = chrono::Local::now().naive_local();
+    let (Some(target), text, stops) = clip::note(text, page, url, now) else {
+        let (_, said) = template.unwrap_or_default();
+        return Err(Core::Invalid(format!("{said} no longer has an accent-target:")).into());
+    };
+    let note = save(&target, &text)?;
+    let made = template.is_none().then(|| {
+        let name = match config.templates_dir.as_str() {
+            "" => clip::TEMPLATE_NAME.to_string(),
+            dir => format!("{dir}/{}", clip::TEMPLATE_NAME),
+        };
+        save(&name, &ours)
+    });
+    Ok(Clipped {
+        note,
+        stops,
+        template: made,
+    })
+}
+
+/// `save` at `rel`, or under the first numbered name beside it that is not `taken`, one taken
+/// while the file was on its way included: where it went.
+pub(crate) fn save_free(
+    rel: &str,
+    taken: impl Fn(&str) -> bool,
+    mut save: impl FnMut(&str) -> Result<()>,
+) -> Result<String> {
+    for _ in 0..4 {
+        let free = free_path(parent_dir(rel), basename(rel), &taken);
+        match save(&free) {
+            Err(Error::Core(Core::ChangedOnDisk { .. })) => {}
+            done => return done.map(|()| free),
         }
-        Err(Core::AlreadyExists(rel.to_string()).into())
     }
+    Err(Core::AlreadyExists(rel.to_string()).into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::VaultConfig;
     use crate::tests::{BUDGET, Fixture, poll_until};
 
     const URL: &str = "https://example.org/a_(page)?q=%22x%22";

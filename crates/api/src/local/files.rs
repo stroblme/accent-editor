@@ -5,7 +5,7 @@ mod conflicts;
 mod copy;
 mod links;
 mod replace;
-mod templates;
+pub(crate) mod templates;
 
 use crate::{Error, Result, locked};
 

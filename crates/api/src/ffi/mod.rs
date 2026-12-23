@@ -10,6 +10,7 @@ mod fuzzy;
 mod markdown;
 mod pdf;
 mod recolour;
+mod share;
 mod vault;
 
 pub use convert::*;
@@ -19,4 +20,5 @@ pub use fuzzy::{Ranker, fuzzy_rank};
 pub use markdown::{accent_file, analyze_utf16, base_uri, click, pdf_anchor};
 pub use pdf::{PdfSession, link_with_alias};
 pub use recolour::{is_animated, looks_like_document, recolour_image, recolour_svg, upright_image};
+pub use share::{Added, Place, Shared, SharedFile, To};
 pub use vault::Vault;
