@@ -1011,6 +1011,64 @@ fn an_arrow_ending_inside_its_own_label_places_neither() {
     assert_eq!(p.origin_of("q"), Point::default());
 }
 
+/// An arrow ending on a cell inside another arrow's label, or naming it as its port, is routed
+/// once that label is placed, whichever of the two the file has first, so what its own label
+/// holds is placed where the scene draws it.
+#[test]
+fn an_arrow_ending_inside_another_arrow_s_label_is_routed_after_it() {
+    let head = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="a" parent="1" vertex="1" style=""><mxGeometry x="0" y="0" width="40" height="40" as="geometry"/></mxCell>
+        <mxCell id="b" parent="1" vertex="1" style=""><mxGeometry x="200" y="0" width="40" height="40" as="geometry"/></mxCell>
+        <mxCell id="c" parent="1" vertex="1" style=""><mxGeometry x="114" y="200" width="20" height="20" as="geometry"/></mxCell>"#;
+    // e carries l, which holds q; f carries m, which holds y.
+    let e = r#"<mxCell id="e" parent="1" edge="1" source="a" target="b" style=""><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="l" parent="e" vertex="1" style=""><mxGeometry width="20" height="20" relative="1" as="geometry"/></mxCell>
+        <mxCell id="q" parent="l" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>"#;
+    let f = |ends: &str| {
+        format!(
+            r#"<mxCell id="f" parent="1" edge="1" {ends}><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="m" parent="f" vertex="1" style=""><mxGeometry width="20" height="20" relative="1" as="geometry"/></mxCell>
+        <mxCell id="y" parent="m" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>"#
+        )
+    };
+    let ends = [
+        r#"source="q" target="c" style="""#,
+        r#"source="c" target="b" style="targetPort=q;""#,
+    ];
+    for ends in ends {
+        for f_first in [false, true] {
+            let (e, f) = (e.to_string(), f(ends));
+            let body = if f_first { f + &e } else { e + &f };
+            let xml = format!("{head}{body}</root></mxGraphModel>");
+            let p = File::from_bytes(xml.as_bytes()).unwrap().pages.remove(0);
+            let y = crate::edit::Placed::of(&p).bounds("y");
+            let case = format!("{ends}, f first: {f_first}");
+            assert!(y.is_some(), "{case}");
+            assert_eq!(scene(&p).bounds_of("y"), y.map(|r| r.grow(0.5)), "{case}");
+            assert_eq!(p.absolute_rect("y"), y, "{case}");
+        }
+    }
+}
+
+/// Two arrows each ending inside the other's label have no order to be routed in: one is routed
+/// first with its end loose, which with no point of its own draws neither, and both still end.
+#[test]
+fn arrows_ending_inside_each_other_s_labels_still_end() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="e" parent="1" edge="1" source="y" style=""><mxGeometry relative="1" as="geometry"><mxPoint x="200" y="20" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="l" parent="e" vertex="1" style=""><mxGeometry width="20" height="20" relative="1" as="geometry"/></mxCell>
+        <mxCell id="q" parent="l" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>
+        <mxCell id="f" parent="1" edge="1" source="q" style=""><mxGeometry relative="1" as="geometry"><mxPoint x="200" y="200" as="targetPoint"/></mxGeometry></mxCell>
+        <mxCell id="m" parent="f" vertex="1" style=""><mxGeometry width="20" height="20" relative="1" as="geometry"/></mxCell>
+        <mxCell id="y" parent="m" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>
+        </root></mxGraphModel>"#;
+    let p = File::from_bytes(xml.as_bytes()).unwrap().pages.remove(0);
+    let (s, placed) = (scene(&p), crate::edit::Placed::of(&p));
+    for id in ["q", "y"] {
+        assert_eq!((s.bounds_of(id), placed.bounds(id)), (None, None), "{id}");
+    }
+}
+
 /// A chain of ports, each on a group with `transparentBounds=1` held by the port before, is
 /// placed in one walk up: a port's share measured through its group's place walked up again from
 /// that group, which doubled with each pair.

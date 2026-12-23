@@ -3,7 +3,7 @@
 //! them, as draw.io's `mxGraph.extendParent` grows one, and a group with `transparentBounds=1`
 //! keeps its geometry at 0,0,0,0 as draw.io does, its box being what it holds.
 
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use super::{remove_with_edges, translate};
 use crate::geom::{Point, Rect};
@@ -139,13 +139,32 @@ impl Placed {
         let mut seen = HashSet::new();
         // A vertex placed on an edge that holds cells, a label holding them, places them from
         // where the edge's route puts it, as the scene draws them: its edge, with its origin, is
-        // routed once everything else is placed, from the ends met by then.
-        // ponytail: an end inside another such label may be met after the edge is routed, which
-        // then leaves it loose; route the edges in the order their ends are placed if that matters.
+        // routed once everything else is placed, from the ends met by then. One with an end
+        // inside another such label waits, kept under that label's edge, until that edge is
+        // routed and the end placed; in a cycle of them each waits, and one goes with that end
+        // loose.
         let mut routed: Vec<(&Cell, Point)> = Vec::new();
+        let mut waiting: BTreeMap<&str, Vec<(&Cell, Point)>> = BTreeMap::new();
+        let mut done: HashSet<&str> = HashSet::new();
         let on_route = |edge: &Cell, c: &Cell| {
             let relative = c.geometry.as_ref().is_some_and(|g| g.relative);
             edge.edge && c.vertex && relative && page.children(&c.id).next().is_some()
+        };
+        // The edge not routed yet whose label holds an end, cell `id`, at any depth, and places
+        // it once routed. A label is no end itself, so the walk starts at its parent.
+        let placing = |id: &str, done: &HashSet<&str>| {
+            let mut cell = page.cell(id).and_then(|c| page.cell(c.parent.as_deref()?));
+            // Counted against a `parent` loop, as `Page::origin_of` counts.
+            for _ in 0..p.cells.len() {
+                let c = cell?;
+                let parent = c.parent.as_deref().and_then(|id| page.cell(id));
+                let unrouted = |e: &&Cell| on_route(e, c) && !done.contains(e.id.as_str());
+                if let Some(edge) = parent.filter(unrouted) {
+                    return Some(edge.id.as_str());
+                }
+                cell = parent;
+            }
+            None
         };
         loop {
             while let Some((cell, origin, parent)) = next.pop() {
@@ -192,9 +211,29 @@ impl Placed {
                 let rest = page.children(&cell.id).filter(|c| !on_route(cell, c));
                 next.extend(rest.map(|c| (c, inner, as_parent)));
             }
-            let Some((edge, origin)) = routed.pop() else {
-                break;
+            let (edge, origin) = match routed.pop() {
+                Some((edge, origin)) => {
+                    // The ports as written, which no named style sets.
+                    let (source, target) = (edge.source.as_deref(), edge.target.as_deref());
+                    let ports = [edge.style.get("sourcePort"), edge.style.get("targetPort")];
+                    let mut ends = [source, target].into_iter().chain(ports).flatten();
+                    if let Some(on) = ends.find_map(|id| placing(id, &done)) {
+                        waiting.entry(on).or_default().push((edge, origin));
+                        continue;
+                    }
+                    (edge, origin)
+                }
+                None => {
+                    let Some((_, mut stuck)) = waiting.pop_first() else {
+                        break;
+                    };
+                    let loose = stuck.pop().expect("an edge waits under each key kept");
+                    routed.extend(stuck);
+                    loose
+                }
             };
+            done.insert(edge.id.as_str());
+            routed.extend(waiting.remove(edge.id.as_str()).into_iter().flatten());
             let terminal = |id: Option<&str>| {
                 let cell = page.cell(id?)?;
                 Some(crate::route::Terminal::at(p, cell, *ends.get(&cell.id)?))
