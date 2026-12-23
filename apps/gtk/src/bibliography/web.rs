@@ -104,22 +104,22 @@ pub(super) fn encoded(text: &str) -> String {
 const DOI: &str = "doi.org";
 /// NCBI's citation exporter, for PubMed and PubMed Central.
 const NCBI: &str = "pmc.ncbi.nlm.nih.gov";
+/// Open Library, for books.
+const BOOKS: &str = "openlibrary.org";
 
 /// What `id` is, and whom [`metadata`] asks about it.
-pub(super) fn asked(id: &Identifier) -> (String, String) {
-    let what = match id {
-        Identifier::Doi(_) => "DOI",
-        Identifier::Arxiv { version: None, .. } => "arXiv number",
+pub(super) fn asked(id: &Identifier) -> (String, &'static str) {
+    let ncbi = "pmc.ncbi.nlm.nih.gov, then doi.org for its DOI";
+    let (what, whom) = match id {
+        Identifier::Doi(_) => ("DOI", DOI),
+        Identifier::Arxiv { version: None, .. } => ("arXiv number", DOI),
         Identifier::Arxiv {
             version: Some(version),
             ..
-        } => return (format!("arXiv number, version {version}"), DOI.into()),
-        Identifier::Pubmed(_) => "PubMed ID",
-        Identifier::Pmc(_) => "PubMed Central ID",
-    };
-    let whom = match id {
-        Identifier::Pubmed(_) | Identifier::Pmc(_) => format!("{NCBI}, then {DOI} for its DOI"),
-        _ => DOI.into(),
+        } => return (format!("arXiv number, version {version}"), DOI),
+        Identifier::Pubmed(_) => ("PubMed ID", ncbi),
+        Identifier::Pmc(_) => ("PubMed Central ID", ncbi),
+        Identifier::Isbn(_) => ("ISBN", BOOKS),
     };
     (what.into(), whom)
 }
@@ -138,6 +138,12 @@ pub(super) async fn metadata(id: &Identifier, cancel: &gio::Cancellable) -> Resu
         }
         Identifier::Pubmed(id) => by_pubmed("pubmed", id, cancel).await,
         Identifier::Pmc(id) => by_pubmed("pmc", id, cancel).await,
+        Identifier::Isbn(isbn) => {
+            let url =
+                format!("https://{BOOKS}/api/books?bibkeys=ISBN:{isbn}&format=json&jscmd=data");
+            let bytes = get(&session(), &url, "application/json", 2 << 20, cancel, None).await?;
+            bib::book(&String::from_utf8_lossy(&bytes), isbn).map_err(|e| e.to_string())
+        }
     }
 }
 
@@ -362,6 +368,32 @@ mod tests {
                 let counted = Bytes::default();
                 let bytes = context.block_on(pdf(&[url], &gio::Cancellable::new(), &counted));
                 assert!(bytes.unwrap().starts_with(b"%PDF-"));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "network: cargo test -p accent -- --ignored every_service"]
+    fn every_service_gives_one_entry() {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                for (typed, field, value) in [
+                    ("arXiv:1706.03762v5", "version", "5"),
+                    (
+                        "978-0-306-40615-7",
+                        "author",
+                        "George C. Clark and J. Bibb Cain",
+                    ),
+                    ("PMC3531190", "journal", "Nucleic Acids Research"),
+                    // A record without a DOI.
+                    ("20301295", "eprint", "20301295"),
+                ] {
+                    let id = Identifier::parse(typed).unwrap();
+                    let text = context.block_on(metadata(&id, &gio::Cancellable::new()));
+                    let bib = Library::parse(&text.unwrap()).unwrap();
+                    assert_eq!(bib.value(&bib.entries[0], field), value, "{}", bib.source);
+                }
             })
             .unwrap();
     }

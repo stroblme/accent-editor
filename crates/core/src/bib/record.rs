@@ -4,6 +4,7 @@ use super::{doi, invalid};
 use crate::Result;
 use crate::clip::line;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// The most of one value kept, and of an entry's names, the rest being BibTeX's `others`.
 const LONGEST: usize = 1000;
@@ -78,6 +79,78 @@ pub fn pubmed(json: &str) -> Result<Pubmed> {
             ),
         ],
     )?))
+}
+
+/// The entry of the book `isbn` in Open Library's answer `json`.
+pub fn book(json: &str, isbn: &str) -> Result<String> {
+    let books: Value = serde_json::from_str(json).map_err(|e| invalid(e.to_string()))?;
+    let book = &books[format!("ISBN:{isbn}")];
+    let text = |name: &str| plain(book[name].as_str().unwrap_or_default());
+    let named = |of: &str| {
+        let named = book[of].as_array().into_iter().flatten();
+        named.map(|one| plain(one["name"].as_str().unwrap_or_default()))
+    };
+    let (title, subtitle) = (text("title"), text("subtitle"));
+    if title.is_empty() {
+        return Err(invalid("Open Library has no such ISBN"));
+    }
+    // It lists some authors twice, under two records of one name.
+    let mut seen = HashSet::new();
+    let authors = named("authors").filter(|name| seen.insert(name_words(name)));
+    let date = text("publish_date");
+    let mut numbers = date.split(|c: char| !c.is_ascii_digit());
+    entry(
+        "book",
+        &[
+            (
+                "title",
+                match subtitle.is_empty() {
+                    true => title,
+                    false => format!("{title}: {subtitle}"),
+                },
+            ),
+            ("author", joined(authors.map(|name| junior_apart(&name)))),
+            ("publisher", named("publishers").next().unwrap_or_default()),
+            (
+                "address",
+                named("publish_places").next().unwrap_or_default(),
+            ),
+            (
+                "year",
+                numbers.find(|n| n.len() == 4).unwrap_or_default().into(),
+            ),
+            ("isbn", isbn.into()),
+        ],
+    )
+}
+
+/// What a name says of its generation, which one record of an author has and another leaves out.
+const JUNIOR: [&str; 4] = ["jr", "sr", "ii", "iii"];
+
+/// The words of `name` in any order and case, without a [`JUNIOR`].
+fn name_words(name: &str) -> Vec<String> {
+    let name = name.to_lowercase();
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    let mut words: Vec<String> = (words.filter(|w| !w.is_empty() && !JUNIOR.contains(w)))
+        .map(str::to_string)
+        .collect();
+    words.sort();
+    words
+}
+
+/// `George C. Clark Jr.` as BibTeX reads it, `Clark, Jr., George C.`.
+fn junior_apart(name: &str) -> String {
+    let words: Vec<&str> = name.split(' ').collect();
+    match &words[..] {
+        [given @ .., family, junior]
+            if !given.is_empty()
+                && !name.contains(',')
+                && JUNIOR.contains(&junior.trim_end_matches('.').to_lowercase().as_str()) =>
+        {
+            format!("{family}, {junior}, {}", given.join(" "))
+        }
+        _ => name.to_string(),
+    }
 }
 
 /// The BibTeX of one entry with those of `fields` that are not empty, each value already

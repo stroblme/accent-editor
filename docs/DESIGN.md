@@ -735,6 +735,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A DOI and an arXiv number are asked of doi.org, and nothing else is asked for a preprint's published version (user decision 2026-12-24).
   That DOI is every version's, so a number typed with its version gets a `version` field, which decides the PDF a download takes as well.
   A PubMed or PubMed Central ID is asked of NCBI's citation exporter, whose record names the DOI that doi.org is asked for, and a record without one becomes the entry itself (`bib::record`).
+  An ISBN is asked of Open Library, which needs no key (user decision 2026-12-24), and an author it lists twice under one name is written once.
   The review is the dialog's second page, and its back button returns to the input as it was typed.
   While the metadata comes, Review Reference greys with a spinner in its place, and a failure is said over the input.
   Refresh Metadata waits on a status bar line with a Stop, as a copy does, before its review opens, and a toast says when it was stopped.

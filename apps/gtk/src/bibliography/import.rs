@@ -10,7 +10,7 @@ impl App {
     /// `doi` and `pdf`.
     pub(crate) fn add_reference(self: &Rc<Self>, path: &str, doi: &str, pdf: &str) {
         let form = dialogs::form();
-        let input = field(&form, "DOI, arXiv number or PubMed ID", doi);
+        let input = field(&form, "DOI, arXiv number, ISBN or PubMed ID", doi);
         let read = gtk::Label::builder().wrap(true).xalign(0.0).build();
         read.add_css_class("dimmed");
         read.add_css_class("caption");
@@ -517,7 +517,7 @@ fn hint(input: &str) -> String {
         return String::new();
     }
     let Some(id) = Identifier::parse(input) else {
-        return "Not a DOI, arXiv number or PubMed ID".into();
+        return "Not a DOI, arXiv number, ISBN or PubMed ID".into();
     };
     let (what, host) = web::asked(&id);
     format!("{what}. Review Reference asks {host}.")

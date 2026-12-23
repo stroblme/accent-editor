@@ -13,6 +13,8 @@ pub enum Identifier {
     Pubmed(String),
     /// A PubMed Central ID, without its `PMC`.
     Pmc(String),
+    /// An ISBN of 10 or 13 characters, without its hyphens.
+    Isbn(String),
 }
 
 impl Identifier {
@@ -21,7 +23,9 @@ impl Identifier {
         if let Some((id, version)) = arxiv(input) {
             return Some(Self::Arxiv { id, version });
         }
-        doi(input).map(Self::Doi).or_else(|| ncbi(input))
+        (doi(input).map(Self::Doi))
+            .or_else(|| ncbi(input))
+            .or_else(|| isbn(input).map(Self::Isbn))
     }
 }
 
@@ -91,6 +95,38 @@ fn ncbi(input: &str) -> Option<Identifier> {
         Some(id) => number(id).map(Identifier::Pmc),
         None => number(id).map(Identifier::Pubmed),
     }
+}
+
+/// An ISBN whose check digit is right, bare or after `ISBN`, `ISBN-10` or `ISBN-13`.
+fn isbn(input: &str) -> Option<String> {
+    let input = input.trim().to_ascii_uppercase();
+    let number = input.strip_prefix("ISBN").map_or(input.as_str(), |rest| {
+        let kind = rest.strip_prefix("-10").or(rest.strip_prefix("-13"));
+        kind.unwrap_or(rest).trim_start_matches([':', ' '])
+    });
+    let number = number.replace(|c| matches!(c, '-' | ' ' | '\u{2010}'..='\u{2015}'), "");
+    let (last, digits) = number.as_bytes().split_last()?;
+    let sum = |weight: fn(usize) -> usize| -> Option<usize> {
+        let digit = |b: &u8| b.is_ascii_digit().then(|| usize::from(b - b'0'));
+        let last = match last {
+            b'X' if digits.len() == 9 => 10,
+            last => digit(last)?,
+        };
+        let weighed = digits.iter().enumerate();
+        weighed
+            .map(|(i, b)| Some(digit(b)? * weight(i)))
+            .sum::<Option<usize>>()
+            .map(|s| s + last)
+    };
+    let right = match digits.len() {
+        9 => sum(|i| 10 - i)? % 11 == 0,
+        12 => {
+            let book = number.starts_with("978") || number.starts_with("979");
+            book && sum(|i| 1 + i % 2 * 2)? % 10 == 0
+        }
+        _ => false,
+    };
+    right.then_some(number)
 }
 
 /// The host and path of a web address, without its `www.`, query and fragment.

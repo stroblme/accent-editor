@@ -8,7 +8,7 @@ mod transfer;
 pub use files::{Attachment, attachment_path, rebase_files};
 pub use identify::Identifier;
 pub use keys::{PATTERN, citation};
-pub use record::{Pubmed, pubmed};
+pub use record::{Pubmed, book, pubmed};
 
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};

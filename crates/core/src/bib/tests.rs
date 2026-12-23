@@ -125,6 +125,15 @@ fn an_identifier_is_known_by_its_shape() {
             "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC3531190/",
             Identifier::Pmc("3531190".into()),
         ),
+        (
+            "978-0-262-03384-8",
+            Identifier::Isbn("9780262033848".into()),
+        ),
+        (
+            "ISBN-13: 978 0 262 03384 8",
+            Identifier::Isbn("9780262033848".into()),
+        ),
+        ("isbn 0-8044-2957-x", Identifier::Isbn("080442957X".into())),
     ] {
         assert_eq!(Identifier::parse(input), Some(id), "{input}");
     }
@@ -135,6 +144,9 @@ fn an_identifier_is_known_by_its_shape() {
         "0123",
         "123456789",
         "https://pubmed.ncbi.nlm.nih.gov/",
+        "978-0-262-03384-7",
+        "0-8044-2957-1",
+        "X804429570",
     ] {
         assert_eq!(Identifier::parse(input), None, "{input}");
     }
@@ -185,6 +197,29 @@ fn a_pubmed_record_gives_its_doi_or_an_entry() {
         expected.map(|(name, value)| (name, value.to_string()))
     );
     assert!(pubmed("[]").is_err());
+}
+
+#[test]
+fn an_open_library_record_gives_a_book_naming_each_author_once() {
+    let json = r#"{"ISBN:9780306406157":{"title":"Error-correction coding","subtitle":"A primer",
+        "authors":[{"name":"George C. Clark"},{"name":"George C. Clark Jr."},{"name":"J. Bibb Cain III"}],
+        "publishers":[{"name":"Plenum Press"},{"name":"Other"}],"publish_places":[{"name":"New York"}],
+        "publish_date":"07-01-1981"}}"#;
+    let text = book(json, "9780306406157").unwrap();
+    let bib = Library::parse(&text).unwrap();
+    let entry = &bib.entries[0];
+    assert_eq!(entry.kind, "book");
+    for (name, value) in [
+        ("title", "Error-correction coding: A primer"),
+        ("author", "George C. Clark and Cain, III, J. Bibb"),
+        ("publisher", "Plenum Press"),
+        ("address", "New York"),
+        ("year", "1981"),
+        ("isbn", "9780306406157"),
+    ] {
+        assert_eq!(bib.value(entry, name), value);
+    }
+    assert!(book("{}", "9780306406157").is_err());
 }
 
 #[test]

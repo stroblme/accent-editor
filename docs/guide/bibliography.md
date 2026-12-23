@@ -7,8 +7,8 @@ Opening a `.bib` tab shows its source and selects it in the pane.
 
 ## Add and edit references
 
-Choose **Add Reference** to enter a DOI, an arXiv number or a PubMed ID, paste BibTeX, or fill in an entry manually.
-The address of the paper's page there works too, and the line under the field tells you which service will be asked.
+Choose **Add Reference** to enter a DOI, an arXiv number, an ISBN or a PubMed ID, paste BibTeX, or fill in an entry manually.
+The address of a paper's page on doi.org, arXiv or PubMed works too, and the line under the field tells you which service will be asked.
 Review the metadata before adding it.
 The **Download PDF** checkbox optionally tries to attach a PDF as the reference is added.
 A failed download keeps the reference, and **Attach PDF** can import a file downloaded elsewhere.
