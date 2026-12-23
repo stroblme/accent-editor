@@ -20,7 +20,7 @@ import json, os, re, shutil, statistics, subprocess, sys, tempfile, time
 # both tools index, never matches it.
 QUERIES = [
     {"query": "seeds", "what": "a function",
-     "holds": [r"\d+\tpub\(super\) fn seeds\(", r"graph::seeds\(&q\.names\)"]},
+     "holds": [r"\d+\tpub\(super\) fn seeds\(", r"graph::seeds\(&q\.names, false\)"]},
     {"query": "Edges::callers", "what": "a method",
      "holds": [r"\d+\t\s*fn callers\(&mut self", r"edges\.callers\(sym\)"]},
     {"query": "Saves", "what": "a trait", "subtypes": ["Tab", "NotebookTab", "DiagramTab"],

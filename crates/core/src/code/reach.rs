@@ -19,6 +19,11 @@ pub enum Reach {
     Dot(Option<String>),
 }
 
+/// What is made only to hold something else: `Rc::clone(&x)` is of `x`'s type.
+const HOLDERS: [&str; 9] = [
+    "Arc", "Box", "Cell", "Mutex", "Ok", "Rc", "RefCell", "Some", "Weak",
+];
+
 /// How the name at `at` in `masked` is reached, within the declaration `around` it.
 pub fn reach(masked: &str, at: Range<usize>, around: Range<usize>) -> Reach {
     let before = masked[..at.start].trim_end();
@@ -101,7 +106,7 @@ fn type_of(scope: &str, name: &str) -> Option<String> {
             let by = path
                 .split([':', '.'])
                 .find(|w| w.starts_with(char::is_uppercase));
-            return by.map(str::to_string);
+            return by.filter(|w| !HOLDERS.contains(w)).map(str::to_string);
         }
     }
     None
@@ -146,6 +151,10 @@ mod tests {
                 Reach::Dot(None),
             ),
             ("fn f(ix: &Index) { X { ix: ix.name() } }", on("&Index")),
+            (
+                "fn f() { let ix = Rc::clone(&x); ix.name() }",
+                Reach::Dot(None),
+            ),
             ("fun f(m: Model?) = m?.name()", on("Model?")),
             ("fun f() { val m = Model(app); m.name() }", on("Model")),
         ] {

@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::RangeInclusive;
 
-use accent_api::{CodeSymbol, Read};
+use accent_api::{CodeSymbol, Read, SymbolKind};
 use accent_core::code;
 use accent_core::markdown::LinkKind;
 use accent_core::note::Syntax;
@@ -15,7 +15,7 @@ use rmcp::schemars;
 use serde::Deserialize;
 
 use super::graph::{self, Seed};
-use super::names::{self, Named};
+use super::names::{self, Name, Named};
 use super::{Shared, fail, is_page_marker};
 
 /// Default answer budget and allowed bounds for a requested budget.
@@ -24,7 +24,7 @@ const BUDGET_MIN: usize = 4_000;
 const BUDGET_MAX: usize = 24_000;
 
 /// Maximum search terms taken from a question.
-const MAX_WORDS: usize = 8;
+const MAX_WORDS: usize = 16;
 /// Top-ranked files read for passages.
 const CANDIDATES: usize = 40;
 /// Passage length and maximum passages per card.
@@ -66,6 +66,11 @@ const STOP: &[&str] = &[
     "with", "would", "you",
 ];
 
+/// A declaration's keyword, which makes a name of the word after it: `fn form`.
+const KINDS: &[&str] = &[
+    "class", "const", "def", "enum", "fn", "fun", "func", "macro", "mod", "struct", "trait",
+];
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct ExploreArgs {
     /// What to explore: a question in plain words, names, vault paths, `[[links]]`, `#tags` or a
@@ -90,9 +95,8 @@ struct Query {
     words: Vec<String>,
     /// The files holding a quoted phrase, and the lines it is on.
     quoted: Vec<(String, Option<u32>)>,
-    /// The words written as code is, `Index::backlinks`, `links_from`, `Vault`, each with the
-    /// declarations it names.
-    names: Vec<(String, Vec<CodeSymbol>)>,
+    /// The words that name declarations: `Index::backlinks`, `links_from`, `Vault`.
+    names: Vec<Name>,
     /// What stands above the answer: names that name nothing, and other files of a name.
     said: Vec<String>,
 }
@@ -157,6 +161,16 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     }
 
     let (mut found, seeds) = rank(s, &q)?;
+    for name in q.names.iter().filter(|n| !n.weak) {
+        let others = (name.found.iter()).filter(|c| !seeds.iter().any(|s| graph::same(&s.sym, c)));
+        let others = others.map(|c| format!("{}:{}", c.rel_path, c.line));
+        if let Some(others) = few(others.collect()) {
+            out.push_str(&format!(
+                "`{}` is also declared at {others}.\n\n",
+                name.token
+            ));
+        }
+    }
     // The callers and callees of what the question names, shown in the files likeliest to get
     // a card.
     let carded: Vec<String> = found.iter().take(CARDED).map(|(r, _)| r.clone()).collect();
@@ -299,10 +313,14 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     }
     rest.push_str(text);
     let mut words = String::new();
+    let mut ticked: Vec<&str> = Vec::new();
     for (i, part) in rest.split('`').enumerate() {
         match i % 2 == 1 && is_file(s, part.trim()) {
             true => q.pin(part.trim().to_string()),
             false => words.extend([part, " "]),
+        }
+        if i % 2 == 1 {
+            ticked.push(part.trim().trim_end_matches("()"));
         }
     }
     let mut tokens: Vec<&str> = Vec::new();
@@ -324,11 +342,12 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         tokens.extend(bare.filter(|t| !t.is_empty()));
     }
     // A few words with nothing to say between them are names, however they are written; beside a
-    // phrase only the capitalised are, the others saying what it is.
+    // phrase only the capitalised are, the others saying what it is. In a list with a name written
+    // as code in it, a capitalised word is one too.
     let said = |t: &str| !STOP.contains(&t.to_lowercase().as_str());
-    let bag = tokens.iter().filter(|t| said(t)).count() <= 3
-        && (tokens.iter().all(|t| said(t))
-            || tokens.iter().enumerate().any(|(i, t)| codey(t, i == 0)));
+    let few_words = tokens.iter().filter(|t| said(t)).count() <= 3;
+    let listed = tokens.iter().all(|t| said(t));
+    let coded = tokens.iter().any(|t| codey(t));
     // The files that the tail of a path or a module's name is, and what names nothing.
     let mut files: Vec<(&str, Vec<String>)> = Vec::new();
     let (mut undeclared, mut unfound) = (Vec::new(), Vec::new());
@@ -348,18 +367,34 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                 continue;
             }
         }
-        let name = token
-            .chars()
-            .all(|c| c.is_alphanumeric() || "_:.".contains(c))
-            && (codey(token, i == 0)
-                || bag
-                    && said(token)
-                    && (q.quoted.is_empty() || token.starts_with(char::is_uppercase)));
-        if name && !q.names.iter().any(|(n, _)| n == token) {
-            // A name written as code is one the question expects to be declared.
-            let code = codey(token, true);
+        let before = i.checked_sub(1).map_or("", |i| tokens[i]);
+        let kind = KINDS.contains(&before);
+        // One written as code is expected to be declared.
+        let code = codey(token) || ticked.contains(&token);
+        let capital = token.starts_with(char::is_uppercase);
+        let strong =
+            code || listed && coded && capital || few_words && (listed || i > 0 && capital);
+        let name = (token.chars()).all(|c| c.is_alphanumeric() || "_:.".contains(c))
+            && (code
+                || kind
+                || capital && (i > 0 || listed)
+                || few_words && listed && q.quoted.is_empty());
+        if name && !q.names.iter().any(|n| n.token == token) {
             match names::find(s, token, code)? {
-                Named::Declared(found) => q.names.push((token.to_string(), found)),
+                Named::Declared(mut found) => {
+                    let of = found.iter().any(|c| is_kind(c.kind, before));
+                    if kind && of {
+                        found.retain(|c| is_kind(c.kind, before));
+                        q.words.retain(|w| w != before);
+                    }
+                    if code || capital || strong || kind && of {
+                        q.names.push(Name {
+                            token: token.to_string(),
+                            found,
+                            weak: !(strong || kind && of),
+                        });
+                    }
+                }
                 Named::Module(found) => {
                     files.push((token, found));
                     continue;
@@ -398,17 +433,61 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         };
         let (shown, others) = found.split_at(first.min(NAMED));
         shown.iter().for_each(|rel| q.pin(rel.clone()));
-        if !others.is_empty() {
-            let more = match others.len().saturating_sub(ALSO) {
-                0 => String::new(),
-                n => format!(" +{n}"),
-            };
-            let others: Vec<&str> = others.iter().take(ALSO).map(String::as_str).collect();
-            q.said
-                .push(format!("`{name}` is also `{}`{more}.", others.join("`, `")));
+        if let Some(others) = few(others.iter().map(|rel| format!("`{rel}`")).collect()) {
+            q.said.push(format!("`{name}` is also {others}."));
         }
     }
+    nearest_first(&mut q);
     Ok(q)
+}
+
+/// The first [`ALSO`] of `others` and how many more there are, `None` for none.
+fn few(mut others: Vec<String>) -> Option<String> {
+    let more = others.len().saturating_sub(ALSO);
+    others.truncate(ALSO);
+    let more = (more > 0).then(|| format!(" +{more}")).unwrap_or_default();
+    (!others.is_empty()).then(|| format!("{}{more}", others.join(", ")))
+}
+
+/// Put the declarations of each name nearest the rest of the question first: in or near the files
+/// it names and those of its other names, one that names few the most, and with its words in their
+/// path.
+fn nearest_first(q: &mut Query) {
+    let near = |i: usize, c: &CodeSymbol| -> f64 {
+        let to = |rel: &str| graph::closeness(rel, &c.rel_path);
+        let pins: f64 = q.pins.iter().map(|rel| to(rel)).sum();
+        let others = q.names.iter().enumerate().filter(|(j, _)| *j != i);
+        let others = others.map(|(_, n)| {
+            let nearest = n.found.iter().map(|o| to(&o.rel_path)).fold(0.0, f64::max);
+            nearest / n.found.len() as f64
+        });
+        let own = q.names[i].token.to_lowercase();
+        let path = c.rel_path.to_lowercase();
+        let words = q
+            .words
+            .iter()
+            .filter(|w| !own.contains(*w) && path.contains(*w));
+        pins + others.sum::<f64>() + 0.25 * words.count() as f64
+    };
+    let ranked: Vec<Vec<CodeSymbol>> = (q.names.iter().enumerate())
+        .map(|(i, name)| {
+            let mut found: Vec<(f64, &CodeSymbol)> =
+                name.found.iter().map(|c| (near(i, c), c)).collect();
+            found.sort_by(|a, b| b.0.total_cmp(&a.0));
+            found.into_iter().map(|(_, c)| c.clone()).collect()
+        })
+        .collect();
+    for (name, found) in q.names.iter_mut().zip(ranked) {
+        name.found = found;
+    }
+}
+
+/// Whether a declaration of `kind` is one the keyword `word` declares.
+fn is_kind(kind: SymbolKind, word: &str) -> bool {
+    match word {
+        "fn" | "def" | "fun" | "func" => kind.callable(),
+        _ => kind.label() == word,
+    }
 }
 
 /// Whether a word reads as a file's name, `web.rs` or `notes/plan.md`, rather than as a name in
@@ -433,13 +512,12 @@ fn holding(s: &Shared, phrase: &str) -> Result<Vec<(String, Option<u32>)>, Strin
 }
 
 /// Whether a term has code syntax, such as `links_from`, `Index::backlinks`, or `camelCase`.
-fn codey(token: &str, first: bool) -> bool {
+fn codey(token: &str) -> bool {
     let inner = |c: char| token.trim_end_matches(c).contains(c);
     token.contains('_')
         || token.contains("::")
         || inner('.')
         || token.chars().skip(1).any(char::is_uppercase)
-        || !first && token.starts_with(char::is_uppercase)
 }
 
 /// Whether `rel` names a vault file pinned by an explicit path.
@@ -457,10 +535,20 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         found.entry(rel.clone()).or_default().score += 100.0 - i as f64;
     }
     // A declaration named comes right after a file named.
-    let mut seeds = graph::seeds(&q.names);
+    let mut seeds = graph::seeds(&q.names, false);
     for (i, seed) in seeds.iter().enumerate() {
         let e = found.entry(seed.sym.rel_path.clone()).or_default();
         e.score += 50.0 - i as f64;
+        e.symbols.push(seed.sym.clone());
+    }
+    // A capitalised word of a sentence that many declarations are called says little of where the
+    // answer is.
+    let weak: Vec<Seed> = graph::seeds(&q.names, true);
+    for seed in &weak {
+        let of = |n: &&Name| n.found.iter().any(|c| graph::same(c, &seed.sym));
+        let shared = q.names.iter().find(of).map_or(1, |n| n.found.len());
+        let e = found.entry(seed.sym.rel_path.clone()).or_default();
+        e.score += 1.0 / shared as f64;
         e.symbols.push(seed.sym.clone());
     }
     // So do the declarations named by the question's words, `settle_index` for "settle the
@@ -474,7 +562,8 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         for (sym, held) in named.into_iter().filter(|(c, _)| shown(&c.rel_path)) {
             let e = found.entry(sym.rel_path.clone()).or_default();
             e.score += 2.0 * held as f64 / q.words.len() as f64;
-            if held >= 2 && unnamed && seeds.len() < WORD_SEEDS {
+            // A test's name is a sentence, which holds words of many a question.
+            if held >= 2 && unnamed && !sym.test && seeds.len() < WORD_SEEDS {
                 seeds.push(Seed { sym: sym.clone() });
             }
             e.symbols.push(sym);
@@ -561,6 +650,16 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
             .then_with(|| a.0.cmp(&b.0))
     });
     found.truncate(SHOWN);
+    // Such a word is followed where the rest of the question leads to its file as well.
+    for seed in weak {
+        let carded = found
+            .iter()
+            .take(CARDED)
+            .any(|(r, _)| *r == seed.sym.rel_path);
+        if carded && !seeds.iter().any(|s| graph::same(&s.sym, &seed.sym)) {
+            seeds.push(seed);
+        }
+    }
     Ok((found, seeds))
 }
 

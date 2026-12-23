@@ -12,7 +12,7 @@ use accent_core::code::{self, Lang};
 use accent_core::path;
 
 use super::explore::count;
-use super::names;
+use super::names::{self, Name};
 use super::precise::Precise;
 use super::{Shared, fail};
 
@@ -47,12 +47,16 @@ pub(super) struct Seed {
     pub sym: CodeSymbol,
 }
 
-/// The first declarations of each name, as many as are followed.
-pub(super) fn seeds(names: &[(String, Vec<CodeSymbol>)]) -> Vec<Seed> {
+/// The first declarations of each name, or of those that may be words where `weak`: one of each
+/// before a second of any, as many as are followed.
+pub(super) fn seeds(names: &[Name], weak: bool) -> Vec<Seed> {
     let mut out: Vec<Seed> = Vec::new();
-    for sym in names.iter().flat_map(|(_, found)| found.iter().take(DEFS)) {
-        if !out.iter().any(|o| same(&o.sym, sym)) {
-            out.push(Seed { sym: sym.clone() });
+    for i in 0..DEFS {
+        let named = names.iter().filter(|n| n.weak == weak);
+        for sym in named.filter_map(|n| n.found.get(i)) {
+            if !out.iter().any(|o| same(&o.sym, sym)) {
+                out.push(Seed { sym: sym.clone() });
+            }
         }
     }
     out.truncate(SEEDS);
@@ -106,11 +110,12 @@ pub(super) fn graph(
             .map(|o| o.sym.rel_path.as_str())
             .collect();
         let near = |m: &Mention| {
-            let near = others.iter().map(|o| closeness(o, &m.rel_path)).max();
-            std::cmp::Reverse(near)
+            let near = others.iter().map(|o| closeness(o, &m.rel_path));
+            near.fold(0.0, f64::max)
         };
-        uses.own.sort_by_key(near);
-        uses.maybe.sort_by_key(near);
+        for found in [&mut uses.own, &mut uses.maybe] {
+            found.sort_by(|a, b| near(b).total_cmp(&near(a)));
+        }
         let callers = &uses.own;
         // A type, a const or a trait is named rather than called.
         let word = match sym.kind.callable() {
@@ -275,9 +280,15 @@ impl Edges<'_> {
             let to = self.reached(m, within, &declared, lang)?;
             // Overloads and `cfg` twins are one.
             let twin = |d: &&CodeSymbol| d.rel_path == sym.rel_path && d.container == sym.container;
+            let path = matches!(m.reach, Reach::Path(_));
+            let alone = declared.iter().all(|d| twin(&d));
             match (to.iter().all(twin), to.iter().any(twin)) {
                 (true, true) => uses.own.push(m.clone()),
                 (false, true) => uses.maybe.push(m.clone()),
+                // A path renamed on the way, `use pdf::tab as pdftab`, to the one there is.
+                (true, false) if alone && path && !elsewhere(m, sym, lang) => {
+                    uses.own.push(m.clone());
+                }
                 // None of them, by a name or a type this cannot follow.
                 (true, false) if !elsewhere(m, sym, lang) => uses.maybe.push(m.clone()),
                 _ => {}
@@ -420,16 +431,16 @@ pub(super) fn label(sym: &CodeSymbol) -> String {
     }
 }
 
-/// How near two files are: how much of their paths they share, a file nearest to itself.
-pub(super) fn closeness(a: &str, b: &str) -> usize {
-    a.split('/')
-        .zip(b.split('/'))
-        .take_while(|(a, b)| a == b)
-        .count()
+/// How near two files are, 0 to 1: how much of the longer path they share, a file 1 to itself.
+pub(super) fn closeness(a: &str, b: &str) -> f64 {
+    let (x, y) = (a.split('/'), b.split('/'));
+    let shared = x.zip(y).take_while(|(x, y)| x == y).count();
+    let names = |path: &str| path.split('/').count();
+    shared as f64 / names(a).max(names(b)) as f64
 }
 
 /// Whether two rows identify the same declaration.
-fn same(a: &CodeSymbol, b: &CodeSymbol) -> bool {
+pub(super) fn same(a: &CodeSymbol, b: &CodeSymbol) -> bool {
     a.rel_path == b.rel_path && a.byte_start == b.byte_start
 }
 

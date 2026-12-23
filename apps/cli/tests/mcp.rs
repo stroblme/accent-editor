@@ -1238,6 +1238,55 @@ fn explore_tells_namesakes_apart() {
     c.close();
 }
 
+/// Of a name's declarations those nearest the question's other names come first and the rest are
+/// named, a keyword before a name says its kind, and a capitalised word of a longer question that
+/// is a declaration's name too does not outrank the file holding the other words.
+#[test]
+fn explore_takes_the_declaration_the_question_is_about() {
+    let scratch = Scratch::new("about");
+    let write = |rel: &str, text: &str| {
+        let path = scratch.dir.join("vault").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    for rel in ["a.rs", "b.rs", "c.rs"] {
+        write(
+            rel,
+            "pub struct Placed;\npub struct Open;\npub struct Form;\n",
+        );
+    }
+    write(
+        "draw/src/fit.rs",
+        "pub struct Placed;\n\npub fn port_place() {}\n\npub fn form() {}\n",
+    );
+    write(
+        "term/links.rs",
+        "// The context menu on an address: open the link, or copy it.\nfn menu() {}\n",
+    );
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+
+    let answer = said("Placed port_place");
+    let first = answer.lines().find(|l| l.starts_with("- `"));
+    let of = "- `Placed` struct (draw/src/fit.rs:1)";
+    assert!(first.is_some_and(|l| l.starts_with(of)), "{answer}");
+    assert!(
+        answer.contains("`Placed` is also declared at c.rs:1.\n"),
+        "{answer}"
+    );
+    let answer = said("fn form inside a content stream");
+    assert!(
+        answer.contains("- `form` fn (draw/src/fit.rs:5)"),
+        "{answer}"
+    );
+    assert!(!answer.contains("`Form` struct"), "{answer}");
+    let answer = said("context menu Open link copy address");
+    let first = answer.lines().find(|l| l.starts_with("### "));
+    assert_eq!(first, Some("### `term/links.rs` (2 lines)"), "{answer}");
+    c.close();
+}
+
 /// Use `build-aux/fake-lsp.py` to test precise language-server callers and a trait's
 /// implementations, and fallback when a server is unavailable, still loading or answers nothing.
 #[test]

@@ -18,6 +18,14 @@ const WRITTEN: usize = 1_000;
 /// The languages whose enums hold constants of their own.
 const ENUMS: [Lang; 5] = [Lang::Rust, Lang::Kotlin, Lang::Java, Lang::Script, Lang::C];
 
+/// A word of the question that names declarations.
+pub(super) struct Name {
+    pub token: String,
+    pub found: Vec<CodeSymbol>,
+    /// Whether it may be a word as well, `Open` in a sentence.
+    pub weak: bool,
+}
+
 /// What one name written as code is, `Index::backlinks`, `links_from`, `org::page`.
 pub(super) enum Named {
     Declared(Vec<CodeSymbol>),
