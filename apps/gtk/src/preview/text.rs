@@ -592,8 +592,9 @@ mod glyph {
 /// `<style>` or `<script>` show nothing; `<br>` breaks the line, and is an empty one alone in a
 /// block; a few tags style their text, and a `<span>` sets it in small capitals or, `display:
 /// block`, its line in the middle or at the right, as an ebook's note has them (`epub::style`);
-/// `<img>` is a picture, `<iframe>` and `<video>` a link to their source; every other tag is
-/// dropped and its content shown, a block-level one breaking the paragraph.
+/// `<a href>` is a link as Markdown's is, `<img>` a picture, in the size it asks for in whole
+/// pixels, `<iframe>` and `<video>` a link to their source; every other tag is dropped and its
+/// content shown, a block-level one breaking the paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Piece {
     Text(String),
@@ -603,8 +604,17 @@ pub(crate) enum Piece {
     Close(Style),
     Span(Option<Style>),
     CloseSpan,
-    Image { src: String, alt: String },
-    Link { href: String, label: String },
+    Image {
+        src: String,
+        alt: String,
+        size: figure::Asked,
+    },
+    Link {
+        href: String,
+        label: String,
+    },
+    OpenLink(String),
+    CloseLink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -689,7 +699,10 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
             ("img", false) => out.push(Piece::Image {
                 src: tag.attr("src").unwrap_or_default(),
                 alt: tag.attr("alt").unwrap_or_default(),
+                size: (tag.pixels("width"), tag.pixels("height")),
             }),
+            ("a", true) => out.push(Piece::CloseLink),
+            ("a", false) => out.extend(tag.attr("href").map(Piece::OpenLink)),
             ("iframe" | "video", false) => {
                 if let Some(src) = tag.attr("src") {
                     let label = src.trim_end_matches('/').rsplit('/').next().unwrap_or(&src);
@@ -764,26 +777,14 @@ struct HtmlTag {
 impl HtmlTag {
     /// The value of attribute `name`, quoted either way or bare, entities decoded.
     fn attr(&self, name: &str) -> Option<String> {
-        let lower = self.attrs.to_ascii_lowercase();
-        let mut from = 0;
-        while let Some(i) = lower[from..].find(name).map(|i| i + from) {
-            from = i + name.len();
-            let before = lower[..i].chars().next_back();
-            let after = lower[from..].trim_start();
-            if before.is_some_and(|c| !c.is_whitespace()) || !after.starts_with('=') {
-                continue;
-            }
-            let value = self.attrs[self.attrs.len() - after.len() + 1..].trim_start();
-            let value = match value.chars().next() {
-                Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or(""),
-                _ => value
-                    .split(|c: char| c.is_whitespace() || c == '>')
-                    .next()
-                    .unwrap_or(""),
-            };
-            return Some(decode(value));
-        }
-        None
+        let mut attrs = accent_drawio::html::attributes(&self.attrs).into_iter();
+        attrs.find(|(n, _)| n == name).map(|(_, value)| value)
+    }
+
+    /// The whole pixels attribute `name` gives; `None` for a share, a CSS length or nothing.
+    fn pixels(&self, name: &str) -> Option<u32> {
+        let pixels = self.attr(name)?.trim().parse().ok();
+        pixels.filter(|&n| n > 0)
     }
 }
 
@@ -939,6 +940,7 @@ pub(super) fn write(
         align: Vec::new(),
         html: None,
         spans: Vec::new(),
+        html_link: false,
         code: None,
         callout: String::new(),
         plate: markdown::is_plate(&laid.block),
@@ -1045,6 +1047,8 @@ pub(super) struct Writer<'a> {
     html: Option<String>,
     /// The raw HTML `<span>`s open, and the tag of each that sets something.
     spans: Vec<Option<gtk::TextTag>>,
+    /// Whether the link open is a raw HTML `<a>`'s, which its `</a>` ends.
+    html_link: bool,
     code: Option<(String, i32)>,
     /// The type of the callout whose title comes next.
     callout: String,
@@ -1145,6 +1149,8 @@ impl Writer<'_> {
     }
 
     pub fn open_link(&mut self, href: Href) {
+        // Links do not nest, as in a browser: a new one ends an `<a>`.
+        self.close_html_link();
         if let Some(cell) = self.cell() {
             cell.open_link(href.clone());
         }
@@ -1157,11 +1163,22 @@ impl Writer<'_> {
         if let Some(cell) = self.cell() {
             cell.close_link();
         }
-        self.pop();
+        // The last of them, which raw HTML may have left tags open after.
+        let link = &self.page.tags.link;
+        if let Some(i) = self.tags.iter().rposition(|t| t == link) {
+            self.tags.remove(i);
+        }
         if let Some((start, href)) = self.links.pop()
             && start < self.offset()
         {
             self.facts.links.push((start..self.offset(), href));
+        }
+    }
+
+    /// End the raw HTML `<a>` open, if one is.
+    fn close_html_link(&mut self) {
+        if std::mem::take(&mut self.html_link) {
+            self.close_link();
         }
     }
 
@@ -1315,12 +1332,21 @@ impl Writer<'_> {
                         self.tags.remove(i);
                     }
                 }
-                Piece::Image { src, alt } => figure::html_image(self, &src, &alt),
+                Piece::Image { src, alt, size } => figure::html_image(self, &src, &alt, size),
                 Piece::Link { href, label } => {
                     self.open_link(Href::Url(href));
                     self.text(&label);
                     self.close_link();
                 }
+                Piece::OpenLink(href) => {
+                    self.close_html_link();
+                    // One inside another link is that link's text.
+                    if self.links.is_empty() {
+                        self.open_link(Href::Url(href));
+                        self.html_link = true;
+                    }
+                }
+                Piece::CloseLink => self.close_html_link(),
             }
         }
     }
@@ -1439,6 +1465,18 @@ impl Writer<'_> {
     fn event(&mut self, event: &Event) {
         let page = self.page;
         let tags = &page.tags;
+        // An `<a>` left open ends with the text it is in.
+        if let Event::End(
+            TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::Item
+            | TagEnd::TableCell
+            | TagEnd::DefinitionListTitle
+            | TagEnd::DefinitionListDefinition,
+        ) = event
+        {
+            self.close_html_link();
+        }
         match event {
             Event::Start(Cm::Heading { level, id, .. }) => {
                 if let Some(id) = id {
@@ -1568,6 +1606,7 @@ impl Writer<'_> {
                     self.tag_line(&tags.run);
                 } else {
                     self.html(&html);
+                    self.close_html_link();
                 }
                 self.newline();
             }
@@ -1751,8 +1790,23 @@ mod tests {
             classify("<img alt='a cat' src=\"cat.png\"/>"),
             vec![Piece::Image {
                 src: "cat.png".into(),
-                alt: "a cat".into()
+                alt: "a cat".into(),
+                size: (None, None),
             }]
+        );
+        // The name in another's value is not the attribute.
+        let sized = "<img alt=\"a width=9\" src=a.png width=300 height='50%'>";
+        assert_eq!(
+            classify(sized),
+            vec![Piece::Image {
+                src: "a.png".into(),
+                alt: "a width=9".into(),
+                size: (Some(300), None),
+            }]
+        );
+        assert_eq!(
+            classify("<a title=\"href=b\" href='a&amp;b'>x</a><a name=y>"),
+            vec![Piece::OpenLink("a&b".into()), text("x"), Piece::CloseLink]
         );
         assert_eq!(
             classify("<iframe src=\"https://example.org/v/clip\"></iframe>"),

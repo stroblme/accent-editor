@@ -110,5 +110,18 @@ bench preview find cells ["1 of 2", "2 of 2", "1 of 2"] selected=Some("second") 
 bench preview code busy coloured=["fn", "u8", "1"]
 bench preview table rules end at its last column=true
 bench preview centred ["middle  logo ", "empty", "middle Title", "middle Docs and text", "middle  ", "empty", "edge After"]
+bench preview html "https://example.org/a" goes=Some("leave https://example.org/a") as_markdown=true
+bench preview html "other.md" goes=Some("open accent://file/other.md") as_markdown=true
+bench preview html "#top" goes=Some("scroll accent://file/#top") as_markdown=true
+bench preview html "../../outside.md" goes=Some("open ../../outside.md") as_markdown=true
+bench preview html "javascript:alert(1)" goes=Some("nowhere javascript:alert(1)") as_markdown=true
+bench preview html "JavaScript&#58;alert(1)" goes=Some("nowhere javascript:alert(1)") as_markdown=true
+bench preview html "data:text/html,x" goes=Some("nowhere data:text/html,x") as_markdown=true
+bench preview html "file:///etc/passwd" goes=Some("nowhere file:///etc/passwd") as_markdown=true
+bench preview html "accent://task/1" goes=Some("task accent://task/1") as_markdown=true
+bench preview html "accent://search/x" goes=Some("search accent://search/x") as_markdown=true
+bench preview html nesting [("open one", "leave https://example.org/open"), ("stray  end", "leave https://example.org/md"), ("crossed", "leave https://example.org/em"), ("￼", "leave https://example.org/logo")]
+bench preview html cells ["a", "b", "<a href=\"0\">cell</a>", "<a href=\"0\">open</a>"]
+bench preview html sizes [(48, 24), (48, 24), (30, 30), (96, 48), (96, 48), (96, 48)]
 bench preview panic page=Some(("Cannot Preview panic.md", "a panic the drill asked for."))
 bench preview panic retried back=true blocks=Some(1)

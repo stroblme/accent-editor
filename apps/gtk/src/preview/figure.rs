@@ -28,9 +28,14 @@ use std::sync::Arc;
 /// The side of the sign a picture that cannot be shown leaves, in pixels at zoom 1.
 const MISSING: f64 = 16.0;
 
+/// The width and the height raw HTML asks a picture to have, in pixels at zoom 1: one alone gives
+/// the other by the picture's shape.
+pub(crate) type Asked = (Option<u32>, Option<u32>);
+
 pub(super) fn image(w: &mut Writer, target: &str) {
     let uri = format!("accent://file/{}", percent_encode(target));
-    picture(w, &uri, target, format!("![[{target}]]"), "image");
+    let source = format!("![[{target}]]");
+    picture(w, &uri, target, source, "image", Asked::default());
 }
 
 /// A diagram's page, inside the link a click follows to that page.
@@ -45,7 +50,7 @@ pub(super) fn diagram(w: &mut Writer, target: &str, anchor: Option<&str>) {
     };
     let uri = format!("accent://file/{}{page}", percent_encode(target));
     w.open_link(Href::Open(href));
-    picture(w, &uri, target, source, "diagram");
+    picture(w, &uri, target, source, "diagram", Asked::default());
     w.close_link();
 }
 
@@ -53,14 +58,18 @@ pub(super) fn diagram(w: &mut Writer, target: &str, anchor: Option<&str>) {
 pub(super) fn markdown_image(w: &mut Writer, dest: &str, alt: &str) {
     let uri = resolved(w.page, dest);
     let name = if alt.is_empty() { dest } else { alt };
-    picture(w, &uri, name, format!("![{alt}]({dest})"), "image");
+    let source = format!("![{alt}]({dest})");
+    picture(w, &uri, name, source, "image", Asked::default());
 }
 
-pub(super) fn html_image(w: &mut Writer, src: &str, alt: &str) {
+pub(super) fn html_image(w: &mut Writer, src: &str, alt: &str, size: Asked) {
     let uri = resolved(w.page, src);
     let name = if alt.is_empty() { src } else { alt };
-    let source = format!("<img src=\"{src}\" alt=\"{alt}\">");
-    picture(w, &uri, name, source, "image");
+    let pixels =
+        |name: &str, n: Option<u32>| n.map_or(String::new(), |n| format!(" {name}=\"{n}\""));
+    let (width, height) = (pixels("width", size.0), pixels("height", size.1));
+    let source = format!("<img src=\"{src}\" alt=\"{alt}\"{width}{height}>");
+    picture(w, &uri, name, source, "image", size);
 }
 
 /// `dest` against the note's folder (`markdown::base_uri`).
@@ -80,7 +89,8 @@ pub(super) fn data(w: &mut Writer, mime: &str, data: &str) {
         ),
         _ => format!("data:{mime};base64,{data}"),
     };
-    shown(w, &uri, Object::new(format!("image {mime}"), String::new()));
+    let object = Object::new(format!("image {mime}"), String::new());
+    shown(w, &uri, object, Asked::default());
 }
 
 /// The bytes of a picture [`data`] names, and whether they are an SVG's.
@@ -89,9 +99,9 @@ fn carried(uri: &str) -> Option<(bool, Vec<u8>)> {
     Some((mime == "image/svg+xml", glib::base64_decode(data)))
 }
 
-/// The picture at `uri`, or, for one the vault does not hold (the web's), `name` dimmed. A table
-/// cell, which holds text, gets the name.
-fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
+/// The picture at `uri` in the size `asked`, or, for one the vault does not hold (the web's),
+/// `name` dimmed. A table cell, which holds text, gets the name.
+fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str, asked: Asked) {
     let page = w.page;
     if w.in_cell() || markdown::accent_file(uri).is_none() {
         w.push(&page.tags.figure);
@@ -99,13 +109,15 @@ fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
         w.pop();
         return;
     }
-    shown(w, uri, Object::new(format!("{kind} {name}"), source));
+    let object = Object::new(format!("{kind} {name}"), source);
+    shown(w, uri, object, asked);
 }
 
 /// The picture at `uri` in the text, read or shown as loaded.
-fn shown(w: &mut Writer, uri: &str, object: Object) {
+fn shown(w: &mut Writer, uri: &str, object: Object, asked: Asked) {
     let page = w.page;
     let figure = Figure::new(uri, page.ink.clone());
+    figure.imp().asked.set(asked);
     figure.fit(page.zoom.get(), room(page));
     page.figures.0.show(&figure, page);
     // A picture in a link is not underlined, as a browser underlines none.
@@ -662,9 +674,9 @@ impl Read {
 // ------------------------------------------------------------------------------------- figure
 
 glib::wrapper! {
-    /// A picture in the text: nothing while it is read, then the picture at its size times the
-    /// zoom, no larger than its [`room`], or a missing-image sign where there is none to show.
-    /// Nothing fades in (refresh T5).
+    /// A picture in the text: nothing while it is read, then the picture at its size, or at the one
+    /// raw HTML [`Asked`], times the zoom, no larger than its [`room`], or a missing-image sign
+    /// where there is none to show. Nothing fades in (refresh T5).
     pub struct Figure(ObjectSubclass<imp::Figure>) @implements gdk::Paintable;
 }
 
@@ -745,6 +757,7 @@ mod imp {
     pub struct Figure {
         pub(super) uri: OnceCell<String>,
         pub(super) ink: OnceCell<Rc<Ink>>,
+        pub(super) asked: Cell<Asked>,
         /// `None` while it is read.
         pub(super) loaded: RefCell<Option<Rc<Loaded>>>,
         /// The zoom and the picture's [`room`].
@@ -760,9 +773,13 @@ mod imp {
             }
         }
 
-        /// Its size on the page: the picture's times the zoom, shrunk to its room.
+        /// Its size on the page: the picture's, or the one asked for, times the zoom, shrunk to its
+        /// room.
+        // ponytail: an SVG asked larger than its own size is that drawing enlarged, soft on screen
+        // and sharp on paper; read it again at the size asked if that shows.
         fn size(&self) -> (i32, i32) {
-            let natural = match self.loaded.borrow().as_deref() {
+            let mut asked = self.asked.get();
+            let own = match self.loaded.borrow().as_deref() {
                 None => return (0, 0),
                 Some(Loaded {
                     shown: Some((_, p)),
@@ -774,7 +791,16 @@ mod imp {
                 Some(Loaded {
                     drawn: Some(drawn), ..
                 }) => (drawn.area.w, drawn.area.h),
-                Some(_) => (MISSING, MISSING),
+                Some(_) => {
+                    asked = Asked::default();
+                    (MISSING, MISSING)
+                }
+            };
+            let natural = match (asked.0.map(f64::from), asked.1.map(f64::from)) {
+                (Some(w), Some(h)) => (w, h),
+                (Some(w), None) => (w, own.1 * w / own.0),
+                (None, Some(h)) => (own.0 * h / own.1, h),
+                (None, None) => own,
             };
             let (zoom, (width, height)) = self.fit.get();
             let (w, h) = (natural.0 * zoom, natural.1 * zoom);

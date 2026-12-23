@@ -452,6 +452,7 @@ async fn render(app: &Rc<App>) {
     busy(&rendered).await;
     narrow(&rendered).await;
     centred(&rendered).await;
+    raw_html(&rendered).await;
     panicked(&rendered).await;
 }
 
@@ -482,6 +483,73 @@ async fn centred(rendered: &crate::rendered::Rendered) {
     glib::timeout_future(Duration::from_millis(500)).await;
     if let Some(preview) = rendered.preview().as_ref() {
         println!("bench preview centred {:?}", preview.starts());
+    }
+}
+
+/// Raw HTML's links and sized pictures. Where `<a href>` goes for each address, a hostile one too,
+/// and whether Markdown's link to it goes there; the links of a page with an `<a>` left open, a
+/// stray `</a>` and an `<a>` in a table; and each `<img>`'s size by its `width` and `height`.
+async fn raw_html(rendered: &crate::rendered::Rendered) {
+    const ADDRESSES: [&str; 10] = [
+        "https://example.org/a",
+        "other.md",
+        "#top",
+        "../../outside.md",
+        "javascript:alert(1)",
+        "JavaScript&#58;alert(1)",
+        "data:text/html,x",
+        "file:///etc/passwd",
+        "accent://task/1",
+        "accent://search/x",
+    ];
+    const NESTING: &str = "An <a href=\"https://example.org/open\">open **one**\n\n\
+        A [stray </a> end](https://example.org/md) here</a> and <a name=\"x\">no link</a>\n\n\
+        *<a href=\"https://example.org/em\">crossed*</a> after\n\n\
+        <p><a href='https://example.org/logo'><img src=\"preview-drill.png\" width=\"48\"></a></p>\n\n\
+        | a | b |\n|---|---|\n\
+        | <a href=\"https://example.org/cell\">cell</a> | <a href=\"https://example.org/x\">open |\n";
+    const SIZES: [&str; 6] = [
+        "width=\"48\"",
+        "height=24",
+        "width='30' height='30'",
+        "width=\"50%\"",
+        "width=\"3em\"",
+        "width=\"0\"",
+    ];
+    let show = async |text: &str| {
+        if let Some(preview) = rendered.preview().as_ref() {
+            preview.render("preview-drill-html.md", text);
+        }
+        glib::timeout_future(Duration::from_millis(500)).await;
+    };
+    let pairs = ADDRESSES.map(|a| format!("<a href=\"{a}\">html</a> and [markdown]({a})\n\n"));
+    show(&pairs.concat()).await;
+    if let Some(preview) = rendered.preview().as_ref() {
+        let links = preview.links();
+        for (i, address) in ADDRESSES.iter().enumerate() {
+            let to = |text: &str| {
+                let mut of = links.iter().filter(|(t, _)| t == text);
+                of.nth(i).map(|(_, route)| route.as_str())
+            };
+            let (html, markdown) = (to("html"), to("markdown"));
+            println!(
+                "bench preview html {address:?} goes={html:?} as_markdown={}",
+                html == markdown
+            );
+        }
+    }
+    show(NESTING).await;
+    if let Some(preview) = rendered.preview().as_ref() {
+        println!("bench preview html nesting {:?}", preview.links());
+        let cells = preview.cells();
+        let cells: Vec<&str> = cells.iter().map(|(markup, ..)| markup.as_str()).collect();
+        println!("bench preview html cells {cells:?}");
+    }
+    let sized = SIZES.map(|size| format!("<img src=\"preview-drill.png\" {size}>\n\n"));
+    show(&sized.concat()).await;
+    if let Some(preview) = rendered.preview().as_ref() {
+        let sizes: Vec<_> = preview.figures().0.iter().map(|f| f.size).collect();
+        println!("bench preview html sizes {sizes:?}");
     }
 }
 
