@@ -73,6 +73,7 @@ The `accent-target` line is only an instruction to Accent, so it does not appear
 Press `Ctrl+M` to open the rendered preview in a tab beside the note, or switch between that preview and its editor.
 Drag the preview into a split pane to read it alongside the editor.
 The preview follows your edits and lets you follow links and tags.
+Run **Toggle Book Layout** to read notes on a page set like a book's.
 Markdown callouts such as `> [!note] A useful detail` render as titled blocks.
 On the desktop, Mermaid fences show their source.
 Use a [`search` fence](search.md#saved-searches) to show live vault results in the preview.

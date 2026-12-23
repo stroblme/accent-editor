@@ -473,7 +473,8 @@ impl App {
             "pdf-move-page-down" => self.pdf_move_page(true),
             "pdf-fit-width" => self.with_pdf(|pdf| pdf.set_zoom(PdfZoom::FitWidth)),
             "pdf-fit-page" => self.with_pdf(|pdf| pdf.set_zoom(PdfZoom::FitPage)),
-            "minimap" => self.toggle_minimap(),
+            "minimap" => self.toggle_preference(|c| &mut c.minimap),
+            "book-layout" => self.toggle_preference(|c| &mut c.book_layout),
             // A preference, not this window's state: written, then put into effect in every
             // window the way a switch in Preferences is, which also moves each window's check mark.
             "show-hidden-files" => {

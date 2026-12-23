@@ -121,13 +121,13 @@ impl App {
         }
     }
 
-    /// A preview wired to the window: links, tags and images, the document zoom and column, and
+    /// A preview wired to the window: links, tags and images, the document zoom and page, and
     /// the wheel's zoom. `found` takes its find readout.
     pub(crate) fn new_preview(self: &Rc<Self>, found: impl Fn(&str) + 'static) -> preview::Preview {
         let preview = preview::Preview::new(&self.preview_wiring());
         preview.set_font(self.config.borrow().preview_font.as_deref());
         preview.set_zoom(self.zoom.get());
-        preview.set_column(&self.config.borrow());
+        preview.set_page(&self.config.borrow());
         // The preview follows the document zoom, so the wheel over it has to reach the same
         // setting the wheel over the editor does. Capture phase: this is the frame around the
         // page's scroller, which would scroll by a Ctrl+scroll first.

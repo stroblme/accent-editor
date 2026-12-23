@@ -15,7 +15,7 @@ mod typeset;
 use super::{Job, Paper, dest_name, html::written, page_setup};
 use crate::App;
 use crate::diagram::render::{bytes_of, say};
-use crate::preview::{Kind, Preview, Room, Wiring};
+use crate::preview::{self, Kind, Preview, Room, Wiring};
 use crate::work::Slices;
 use accent_core::note::Syntax;
 use accent_core::notebook::Notebook;
@@ -50,6 +50,13 @@ impl Sheet {
             width: (size.0 - left - right) / PDF_POINT,
             height: (size.1 - top - bottom) / PDF_POINT,
         }
+    }
+
+    /// The text as wide as a book's column in `font`, in the middle of the paper.
+    fn set_book(&mut self, font: Option<&str>) {
+        let width = preview::paper_measure(font).min(self.width);
+        self.margin.0 += (self.width - width) / 2.0;
+        self.width = width;
     }
 }
 
@@ -94,10 +101,11 @@ pub(super) struct Typeset {
     took: (f64, f64),
 }
 
-/// What a note is: its path in the vault and its text.
+/// What a note is: its path in the vault, its text and whether it is set as a book's page.
 pub(crate) struct Note<'a> {
     pub rel: &'a str,
     pub text: &'a str,
+    pub book: bool,
 }
 
 impl App {
@@ -158,22 +166,12 @@ impl App {
         paper: &Paper,
         job: &Job,
     ) -> Result<Vec<u8>, String> {
-        let (font, setup) = {
-            let config = self.config.borrow();
-            (config.preview_font.clone(), page_setup(&config))
-        };
+        let config = self.config.borrow().clone();
+        let (font, setup) = (config.preview_font.as_deref(), page_setup(&config));
         let slices = job.slices();
         let told = |done, total| job.pages(done, total);
         let wiring = self.preview_wiring();
-        pdf_of(
-            paper.source(),
-            &wiring,
-            font.as_deref(),
-            &setup,
-            &slices,
-            told,
-        )
-        .await
+        pdf_of(paper.source(&config), &wiring, font, &setup, &slices, told).await
     }
 }
 
@@ -211,7 +209,10 @@ pub(crate) async fn pdf(
     slices: &Slices,
     told: impl Fn(usize, usize),
 ) -> Result<Vec<u8>, String> {
-    let sheet = Sheet::of(setup);
+    let mut sheet = Sheet::of(setup);
+    if note.book {
+        sheet.set_book(font);
+    }
     let set = typeset(&note, wiring, font, &sheet, slices).await?;
     let pages = paginate::paginate(&set.groups, sheet.height);
     let title = title(&note).await;
@@ -284,7 +285,12 @@ async fn typeset(
     sheet: &Sheet,
     slices: &Slices,
 ) -> Result<Typeset, String> {
-    let put = |preview: &Preview| preview.render(note.rel, note.text);
+    let put = |preview: &Preview| {
+        if note.book {
+            preview.set_ebook();
+        }
+        preview.render(note.rel, note.text);
+    };
     typeset_sheet(put, wiring, font, sheet, slices).await
 }
 

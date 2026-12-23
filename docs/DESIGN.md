@@ -988,8 +988,14 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Page Up, Page Down, the arrows, Home and End scroll it, and Space and Shift+Space page.
 - Its page follows the editor's column rule (Typography): Column Width's share of the preview's own width over the same floor, gutters included, scaled by the zoom.
   Full-Width Preview, off by default, lets it fill the pane, for a note of wide tables (user decision 2026-10-14).
-  Either preference restyles the page in place rather than loading a new one.
+  Either preference restyles the page in place rather than loading a new one, and so does Book Layout.
   A table wider than the page scrolls sideways on its own, once its cells have wrapped as far as they can; the page never does.
+- **Book Layout sets the page as a book's** (user decision 2026-12-23), an ebook's page always and every note's under its switch in Preferences or Toggle Book Layout.
+  Its column is 68 characters of the Preview Font wide at its size, in the middle of the 45 to 75 a line of prose is read best at (Bringhurst), whatever Column Width and Full-Width Preview say, though never wider than the pane.
+  A paragraph under another starts 1.3 em in with no gap between the two, while the first after anything else starts at the edge, and lines stay ragged right in the user's own font.
+  Headings of the first three levels are titles, centred in the font's own weight with 2.4 em of room above and 1.2 em below, and a title under another keeps the room between them alone.
+  A paragraph of pictures alone is centred, while lists, quotes, code, tables and callouts look as they do in any note.
+  Print…, both exports and Open in Browser set the note as its preview is set, on paper in the middle of the sheet (`Tags::resize`, `export::css::book_css`).
 - An edit is rendered 300 ms after the last key by replacing only the blocks it changed, so the reading position, a selection, the find's place and a picture stay wherever their block did not change (the 207 KB bench note: 8–14 ms of the main thread an edit, about 100 ms as a new page, measured 2026-10-29).
   Another note goes in from the top by batches of 8 ms, so the window keeps drawing meanwhile; a new look recolours the page in place.
   A place asked for meanwhile, the caret's or a book's reading place, is jumped to from the batch that writes it with a page of text under it, the later batches going on below, since GTK keeps the view's first paragraph where it is as it measures the lines above, while with less under it GTK would hold the view to the end of the text so far, a page short (user decision 2026-12-19).
@@ -1421,6 +1427,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Light has none, so there Invert takes the file onto Dark's and always changes something (user decision 2026-12-19).
   Images covers the images a note shows too, Diagrams the canvas and a note's embeds; a switch redoes for those files what a theme change does.
 - Editor holds Preview Font under Document Font, each a font button with a Reset, and Full-Width Preview under Column Width, off, since the preview's page follows that width (Preview).
+  Book Layout under it, off too, sets every note's preview as a book's page, which has a column of its own, so Full-Width Preview is grey while it is on (user decision 2026-12-23).
   Paper Size under it, Automatic (the locale's paper, as GTK picks it), A4, Letter, Legal or A5, is what a note's PDF is laid out on and every printout is printed on, a diagram's too (user decision 2026-11-29).
 - Editor leads with Text Editor, which lists Accent and the terminal editors the login shell finds, marks a picked one it no longer finds as not found, and lists Custom Command while `config.toml` picks one, which only the file sets (Terminal).
   The shell is asked once a process, when the row is first shown or a window opens with a terminal editor picked, and never while Accent is picked and Preferences stays shut.
@@ -2975,7 +2982,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 
 ### Views
 
-- Toggle Preview `Ctrl+M` (a note's or a notebook's preview tab and back, Preview and Notebook), Toggle Minimap (unbound), Show Graph `Ctrl+Shift+M` (Graph), Presentation `F5`, which is Continue while a debug session runs (Debugging), and Laser Pointer `L` while presenting.
+- Toggle Preview `Ctrl+M` (a note's or a notebook's preview tab and back, Preview and Notebook), Toggle Minimap and Toggle Book Layout (both unbound), Show Graph `Ctrl+Shift+M` (Graph), Presentation `F5`, which is Continue while a debug session runs (Debugging), and Laser Pointer `L` while presenting.
 - Presentation hides the sidebar, the other panes, the tab bars and both header bars, and shows the note rendered.
   The presented pane stays where it is in the pane tree with the branches beside it hidden, so its find bar and its `Ctrl+Tab` card stay its own and every divider is where it was afterwards; the rendered note is the preview laid over the pane's tabs.
   A tab that draws its own document — a source file, a PDF, a diagram, a notebook, an image, a diff, a terminal, a note's preview tab — is presented as it is; a PDF shows one whole page at a time meanwhile, alone and centred (Zoom), and gets its zoom back afterwards.

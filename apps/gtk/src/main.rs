@@ -828,11 +828,12 @@ impl App {
         }
     }
 
-    /// Toggle the shared Minimap preference in every window, as Preferences does.
-    fn toggle_minimap(&self) {
+    /// Toggle a shared preference in every window, as its switch in Preferences does.
+    fn toggle_preference(&self, field: fn(&mut Config) -> &mut bool) {
         {
             let mut config = self.config.borrow_mut();
-            config.minimap = !config.minimap;
+            let on = field(&mut config);
+            *on = !*on;
         }
         self.config_changed();
     }
@@ -882,9 +883,9 @@ impl App {
 
     /// Put the config this window has just changed into effect in every open window, and write it
     /// a second later, so a run of ring picks is one write. The route for every surface that
-    /// writes a preference outside the dialog — Toggle Minimap, Show Hidden Files, a drawing ring
-    /// pick, a rebound chord, Leave Out of Search — so none of them is left acting on its own
-    /// window alone.
+    /// writes a preference outside the dialog — Toggle Minimap, Toggle Book Layout, Show Hidden
+    /// Files, a drawing ring pick, a rebound chord, Leave Out of Search — so none of them is left
+    /// acting on its own window alone.
     fn config_changed(&self) {
         let config = self.config.borrow().clone();
         if let Some(shell) = self.shell.upgrade() {
@@ -959,7 +960,7 @@ impl App {
         }
         self.each_preview(|p| {
             p.set_font(config.preview_font.as_deref());
-            p.set_column(config);
+            p.set_page(config);
         });
         if changed.font {
             for diff in self.diffs() {

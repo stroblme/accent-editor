@@ -5,7 +5,7 @@
 use super::atoms::{Macros, atoms};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
-use super::page::{Block, Footnote, Node, Side, footnotes, page};
+use super::page::{Block, Footnote, Node, Side, footnotes, is_plate, page};
 use crate::path::{parent_dir, resolve};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
 use pulldown_latex::{Event as LatexEvent, ParserError, Storage};
@@ -203,12 +203,16 @@ pub(crate) fn write(blocks: &[Block], mode: Mode) -> String {
     let mut line = 0;
     for (block, notes) in blocks.iter().zip(footnotes(blocks)) {
         let mut notes = notes.into_iter();
+        let plate = is_plate(block);
         for node in &block.nodes {
             if let Node::Line { at, .. } = node {
                 line = block.lines.start + at;
             }
             match footnote(node, &mut notes) {
                 Some(html) => events.push(Event::Html(html.into())),
+                None if plate && matches!(node, Node::Event(Event::Start(Cm::Paragraph))) => {
+                    events.push(Event::Html("<p class=\"plate\">".into()));
+                }
                 None => node_events(node, block.lines.start, line, mode, &mut kept, &mut events),
             }
         }
@@ -1171,7 +1175,7 @@ mod tests {
         assert!(alt.contains("alt=\"a x b\""), "{alt}");
         assert!(
             h.contains(
-                "<p><img src=\"accent://file/img%201.png\" alt=\"a\" /> \
+                "<p class=\"plate\"><img src=\"accent://file/img%201.png\" alt=\"a\" /> \
                  <img src=\"https://example.org/b.png\" alt=\"b\" /> \
                  <img src=\"accent://file/c.png\"> \
                  <img src=\"accent://file/d.drawio?page=P%202\"></p>"

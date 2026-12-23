@@ -111,6 +111,12 @@ fn paper_context(font: &str) -> pango::Context {
     context
 }
 
+/// How wide a book's column is on paper, in pixels, in `font` as [`Preview::sheet`] takes it.
+pub(crate) fn paper_measure(font: Option<&str>) -> f64 {
+    let font = font.map_or_else(crate::platform::document_font, str::to_string);
+    super::measure(&paper_context(&font), &font, super::font_px(&font, 1.0))
+}
+
 impl Preview {
     /// A sheet `width` pixels wide, its prose in `font` (Preferences' Preview Font, `None` the
     /// document font), wired to the window by `wiring`.

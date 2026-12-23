@@ -443,6 +443,42 @@ pub fn footnotes(blocks: &[Block<'_>]) -> Vec<Vec<Footnote>> {
         .collect()
 }
 
+/// Whether `block` is a paragraph of pictures and nothing else, which a book's page centres.
+pub fn is_plate(block: &Block) -> bool {
+    let mut nodes = (block.nodes.iter()).filter(|node| !matches!(node, Node::Line { .. }));
+    if !matches!(nodes.next(), Some(Node::Event(Event::Start(Cm::Paragraph)))) {
+        return false;
+    }
+    let (mut pictures, mut alt) = (0, false);
+    let alone = nodes.all(|node| match node {
+        Node::Image(_) | Node::Diagram { .. } => {
+            pictures += 1;
+            true
+        }
+        Node::Event(Event::Start(Cm::Image { .. })) => {
+            pictures += 1;
+            alt = true;
+            true
+        }
+        Node::Event(Event::End(TagEnd::Image)) => {
+            alt = false;
+            true
+        }
+        Node::Event(Event::Text(text)) => alt || text.trim().is_empty(),
+        Node::Event(
+            Event::Start(Cm::Link { .. })
+            | Event::End(TagEnd::Link | TagEnd::Paragraph)
+            | Event::SoftBreak
+            | Event::HardBreak,
+        )
+        | Node::WikiLink { .. }
+        | Node::Embed { .. }
+        | Node::LinkEnd => true,
+        _ => alt,
+    });
+    alone && pictures > 0
+}
+
 /// The TeX of every formula on `blocks`, for [`Macros::with`].
 pub(crate) fn formulas<'b>(blocks: &'b [Block<'_>]) -> Vec<&'b str> {
     let nodes = blocks.iter().flat_map(|b| &b.nodes);
@@ -850,6 +886,29 @@ mod tests {
             marks(&blocks[4]),
             [(0, None), (1, None), (2, None), (3, None)]
         );
+    }
+
+    /// Pictures alone are a plate, in a link and with words describing them too; one in a line of
+    /// text, in a list or beside a formula is none.
+    #[test]
+    fn a_paragraph_of_pictures_alone_is_a_plate() {
+        let plate = |src: &str| is_plate(&page(src, &Macros::default())[0]);
+        for src in [
+            "![a *cat*](c.png)",
+            "![[c.png]]\n![[d.drawio]]",
+            "[![](c.png)](x.md)",
+        ] {
+            assert!(plate(src), "{src}");
+        }
+        for src in [
+            "A ![](c.png)",
+            "- ![](c.png)",
+            "$x$ ![](c.png)",
+            "text",
+            "[[c]]",
+        ] {
+            assert!(!plate(src), "{src}");
+        }
     }
 
     /// A `search` fence is a saved search: its lines one query, its `limit=` held to 1..=100, its

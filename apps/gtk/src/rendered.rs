@@ -629,6 +629,7 @@ impl App {
                 history: Box::new(history),
             });
             if rendered.book().is_some() {
+                preview.set_ebook();
                 let (app, held) = (Rc::downgrade(self), Rc::downgrade(rendered));
                 preview.connect_scrolled(move || {
                     if let (Some(app), Some(rendered)) = (app.upgrade(), held.upgrade()) {

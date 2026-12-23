@@ -50,7 +50,7 @@ pub(super) fn insert(w: &mut Writer, tex: &str, mathml: &str, display: bool) {
     if display {
         w.newline();
         w.pop();
-        super::text::collapse_margin(page, &page.buffer.iter_at_offset(line));
+        super::text::adjoin(page, &page.buffer.iter_at_offset(line));
     }
 }
 

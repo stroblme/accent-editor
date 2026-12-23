@@ -4,7 +4,7 @@
 //! because a browser cannot read GTK's CSS variables; so the page, the editor and the preview
 //! agree.
 
-use crate::theme;
+use crate::{preview, theme};
 use accent_core::config::Config;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
@@ -58,12 +58,38 @@ pub(crate) fn cap_height(family: &str) -> Option<f64> {
 }
 
 /// The sheet an exported page carries in its file, in paper's colours and the Preview Font, the
-/// document font until one is chosen, so a printout looks like the preview.
-pub(crate) fn paper_css(config: &Config) -> String {
+/// document font until one is chosen, so a printout looks like the preview, and a `book`'s page
+/// where the preview is one.
+pub(crate) fn paper_css(config: &Config, book: bool) -> String {
     let (bg, fg) = theme::paper();
     let font = config.preview_font.clone();
     let font = font.unwrap_or_else(crate::platform::document_font);
-    stylesheet(fg, bg, &font, column(config).map(f64::from))
+    let css = stylesheet(fg, bg, &font, column(config).map(f64::from));
+    match book {
+        true => {
+            let (context, px) = (gtk::Label::new(None).pango_context(), 16.0);
+            css + &book_css(preview::measure(&context, &font, px) / px)
+        }
+        false => css,
+    }
+}
+
+/// What a book's page adds to [`theme_css`], its column `measure` ems wide: the preview's own
+/// (`preview::text::Tags::resize`), on paper too.
+fn book_css(measure: f64) -> String {
+    let (above, below) = preview::TITLE_ROOM;
+    let indent = preview::INDENT;
+    format!(
+        "/* A book's page. Its own paragraphs follow on one another, and the first after anything\n\
+            else is not indented. */\n\
+         body {{ max-width: calc({measure:.1}em + 96px); }}\n\
+         body > p + p {{ margin-top: 0; text-indent: {indent}em; }}\n\
+         body > p:has(+ p) {{ margin-bottom: 0; }}\n\
+         body > p.plate {{ margin: 0.8em 0; text-align: center; text-indent: 0; }}\n\
+         h1, h2, h3 {{ font-weight: inherit; text-align: center; margin: {above}em 0 {below}em; }}\n\
+         :is(h1, h2, h3) + :is(h1, h2, h3) {{ margin-top: 0; }}\n\
+         @media print {{ body {{ max-width: {measure:.1}em; }} }}\n"
+    )
 }
 
 /// The icons of the callouts in `body`, each type's as the preview draws it

@@ -23,9 +23,9 @@ pub(crate) use figure::Drawing;
 #[cfg(feature = "bench")]
 pub use figure::Probe;
 pub use saved::Search as SavedSearch;
-pub(crate) use sheet::{Draw, Kind, Para, Target};
+pub(crate) use sheet::{Draw, Kind, Para, Target, paper_measure};
 pub(crate) use table::{SheetCell, SheetTable, widths};
-pub(crate) use text::callout_icon;
+pub(crate) use text::{INDENT, TITLE_ROOM, callout_icon};
 pub(crate) use view::{Boxed, Decor, Line, Room, boxes};
 
 use crate::editor::{self, Flavour};
@@ -92,6 +92,16 @@ fn font_px(font: &str, zoom: f64) -> f64 {
         _ => 11.0,
     };
     pt * 96.0 / 72.0 * zoom
+}
+
+/// The width of a book's column in `font` at `px` pixels, where a font may draw its letters
+/// wider the smaller they are: 68 characters of it, in the middle of the 45 to 75 a line of prose
+/// is read best at (Bringhurst), as Pango averages them.
+pub(crate) fn measure(context: &gtk::pango::Context, font: &str, px: f64) -> f64 {
+    let mut font = gtk::pango::FontDescription::from_string(font);
+    font.set_absolute_size(px * f64::from(gtk::pango::SCALE));
+    let metrics = context.metrics(Some(&font), None);
+    68.0 * f64::from(metrics.approximate_char_width()) / f64::from(gtk::pango::SCALE)
 }
 
 /// A block of the page with the footnotes it shows, in order: equal ones show the same.
@@ -174,6 +184,9 @@ struct Page {
     pub zoom: Cell<f64>,
     /// The share of the view in percent, `None` under Full-Width Preview.
     column: Cell<Option<u32>>,
+    /// Whether it is set as a book's page: Preferences' Book Layout, or an ebook, always.
+    book: Cell<bool>,
+    ebook: Cell<bool>,
     /// Preferences' Preview Font, `None` the system's document font.
     prose_font: RefCell<Option<String>>,
     font: RefCell<Option<gtk::CssProvider>>,
@@ -354,6 +367,8 @@ impl Page {
             trimmed: Cell::new(false),
             zoom: Cell::new(1.0),
             column: Cell::new(None),
+            book: Cell::new(false),
+            ebook: Cell::new(false),
             prose_font: RefCell::default(),
             font: RefCell::default(),
             rises: RefCell::default(),
@@ -502,12 +517,21 @@ impl Preview {
         }
     }
 
-    /// The page's width as Preferences set it: the editor's Column Width, or the whole view.
-    pub fn set_column(&self, config: &Config) {
+    /// The page as Preferences set it: a book's, or as wide as the editor's Column Width or the
+    /// whole view.
+    pub fn set_page(&self, config: &Config) {
+        let page = &self.page;
         let column = crate::export::css::column(config);
-        if self.page.column.replace(column) != column {
-            self.page.set_clamp();
+        if page.column.replace(column) != column {
+            page.set_clamp();
         }
+        page.set_book(config.book_layout || page.ebook.get());
+    }
+
+    /// The page is an ebook's, so a book's whatever Preferences say.
+    pub fn set_ebook(&self) {
+        self.page.ebook.set(true);
+        self.page.set_book(true);
     }
 
     pub fn find(&self, text: &str, options: Options) {
@@ -667,12 +691,29 @@ impl Page {
         let Some(frame) = &self.frame else {
             return;
         };
-        let max = match self.column.get() {
-            Some(percent) => editor::column_max(frame.scroller.width(), percent, self.zoom.get()),
-            None => i32::MAX / 4,
+        let (max, tightening) = match self.column.get() {
+            _ if self.book.get() => {
+                let column = measure(&self.context(), &self.prose(), self.px.get());
+                // As many characters as fit up to the measure, so nothing is eased.
+                let margins = self.view.left_margin() + self.view.right_margin();
+                let max = column.round() as i32 + margins;
+                (max, max)
+            }
+            Some(percent) => {
+                let max = editor::column_max(frame.scroller.width(), percent, self.zoom.get());
+                (max, max * 3 / 4)
+            }
+            None => (i32::MAX / 4, i32::MAX / 4),
         };
         frame.clamp.set_maximum_size(max);
-        frame.clamp.set_tightening_threshold(max * 3 / 4);
+        frame.clamp.set_tightening_threshold(tightening);
+    }
+
+    /// Set it as a book's page or a note's, in place.
+    fn set_book(&self, book: bool) {
+        if self.book.replace(book) != book {
+            self.set_zoom(self.zoom.get());
+        }
     }
 
     /// The zoom, and the font and margins at it: a page of its own installs its font rule and
@@ -682,8 +723,7 @@ impl Page {
             crate::widgets::stop_coasting(&frame.scroller);
         }
         self.zoom.set(zoom);
-        let font = self.prose_font.borrow().clone();
-        let font = font.unwrap_or_else(crate::platform::document_font);
+        let font = self.prose();
         match self.frame {
             Some(_) => {
                 editor::set_margins(self.view.upcast_ref(), zoom);
@@ -699,13 +739,23 @@ impl Page {
         }
         editor::refont(&self.view);
         self.px.set(font_px(&font, zoom));
-        self.tags
-            .resize(self.px.get(), self.view.left_margin(), &self.context());
+        self.tags.resize(
+            self.px.get(),
+            self.view.left_margin(),
+            &self.context(),
+            self.book.get(),
+        );
         self.set_clamp();
         text::resize(self);
         table::set_width(self);
         figure::resize(self);
         formula::resize(self);
+    }
+
+    /// The prose's font and its size.
+    fn prose(&self) -> String {
+        let font = self.prose_font.borrow().clone();
+        font.unwrap_or_else(crate::platform::document_font)
     }
 
     /// What the tags measure their font in: a sheet's own context, else the view's.
@@ -998,9 +1048,12 @@ impl Page {
             .map(|laid| self.write(&mut start, laid, source))
             .collect();
         shown.splice(prefix..prefix, added);
-        if let Some(next) = shown.get(prefix + written) {
-            text::collapse_margin(self, &self.buffer.iter_at_mark(&next.mark));
-        }
+        let next = shown.get(prefix + written);
+        let end = self.buffer.end_iter();
+        text::adjoin(
+            self,
+            &next.map_or(end, |s| self.buffer.iter_at_mark(&s.mark)),
+        );
         // The blocks below keep their text but not their place in the note.
         for (s, n) in shown[prefix + written..].iter_mut().zip(new) {
             s.laid.block.lines = n.block.lines;

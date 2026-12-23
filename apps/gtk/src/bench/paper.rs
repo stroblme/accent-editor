@@ -291,7 +291,9 @@ async fn check(app: &Rc<App>, rel: &str, dir: &str) {
     };
     let font = app.config.borrow().preview_font.clone();
     let setup = crate::export::page_setup(&app.config.borrow());
-    let note = crate::export::paper::Note { rel, text: &text };
+    let book = app.config.borrow().book_layout;
+    let text = &text;
+    let note = crate::export::paper::Note { rel, text, book };
     let beat = super::native::Beat::start();
     let t = Instant::now();
     let made = crate::export::paper::record::recorded(

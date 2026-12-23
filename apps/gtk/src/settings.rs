@@ -530,12 +530,25 @@ fn editor_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
         (30.0, 100.0, 5.0),
         |c| &mut c.column_width,
     ));
-    group.add(&switch_row(
+    let full_width = switch_row(
         rows,
         "Full-Width Preview",
         Some("Use the full preview width"),
         |c| &mut c.full_width_preview,
-    ));
+    );
+    group.add(&full_width);
+    let book = switch_row(
+        rows,
+        "Book Layout",
+        Some("Preview notes in a narrow column with indented paragraphs"),
+        |c| &mut c.book_layout,
+    );
+    // A book's column has its own width.
+    book.bind_property("active", &full_width, "sensitive")
+        .invert_boolean()
+        .sync_create()
+        .build();
+    group.add(&book);
     group.add(&paper_size_row(rows));
     // Columns rather than a choice of 2/4/8: the number is what a tab character is worth on
     // screen, and a language whose house style is three of them is not ours to rule out.

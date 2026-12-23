@@ -310,12 +310,19 @@ fn note(
         let wiring = wiring(resolve, preamble);
         let (font, setup) = (config.preview_font.as_deref(), super::page_setup(&config));
         let slices = Slices::new();
-        let pdf = super::paper::pdf_of(paper.source(), &wiring, font, &setup, &slices, |_, _| {});
+        let pdf = super::paper::pdf_of(
+            paper.source(&config),
+            &wiring,
+            font,
+            &setup,
+            &slices,
+            |_, _| {},
+        );
         let bytes = glib::MainContext::default().block_on(pdf)?;
         return Ok((bytes, format!("{stem}.pdf")));
     }
     let offered = format!("{stem}.html");
-    let css = super::css::paper_css(&config);
+    let css = paper.css(&config);
     let web = HashSet::new();
     let page = page_of(paper, css, resolve, &preamble, &web, Csp::File);
     let html = glib::MainContext::default().block_on(page)?;

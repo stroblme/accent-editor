@@ -435,6 +435,7 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.python-environment", "Select Python Environment", &[]),
     ("win.view-mode", "Toggle Preview", &["<Primary>m"]),
     ("win.minimap", "Toggle Minimap", &[]),
+    ("win.book-layout", "Toggle Book Layout", &[]),
     ("win.graph", "Show Graph", &["<Primary><Shift>m"]),
     ("win.graph-all", "Show Whole Vault", &[]),
     ("win.graph-unresolved", "Show Unresolved Links", &[]),

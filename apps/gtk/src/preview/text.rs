@@ -4,7 +4,7 @@
 
 use super::{Laid, Page};
 use super::{figure, formula, saved, table};
-use accent_core::markdown::{Footnote, Node, Side};
+use accent_core::markdown::{self, Footnote, Node, Side};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
@@ -26,7 +26,14 @@ pub(super) struct Tags {
     pub para: gtk::TextTag,
     /// The line a block that shows nothing still takes, as thin as it goes.
     pub void: gtk::TextTag,
+    /// A paragraph of the page's own, in no other block, and one of pictures alone.
+    pub run: gtk::TextTag,
+    pub plate: gtk::TextTag,
     pub headings: [gtk::TextTag; 6],
+    /// A paragraph under another or a title under another, and a paragraph with another under it,
+    /// which a book's page sets apart otherwise than a note's ([`adjoin`]).
+    pub under: gtk::TextTag,
+    pub over: gtk::TextTag,
     pub em: gtk::TextTag,
     pub strong: gtk::TextTag,
     pub strike: gtk::TextTag,
@@ -82,6 +89,12 @@ pub(super) struct Tags {
 pub(super) const MONO: f64 = 0.92;
 /// The room inside a code block's box around its text, in pixels, as the stylesheet's `pre`.
 pub(super) const PAD: i32 = 12;
+/// How far a book's page indents a paragraph under another, in ems, as its stylesheet does.
+pub(crate) const INDENT: f64 = 1.3;
+/// The levels of heading a book's page sets as titles, centred with room around them, and that
+/// room above and below one, in ems of its own size.
+const TITLES: usize = 3;
+pub(crate) const TITLE_ROOM: (f64, f64) = (2.4, 1.2);
 
 impl Tags {
     pub(super) fn new(table: &gtk::TextTagTable) -> Tags {
@@ -104,12 +117,15 @@ impl Tags {
             gap: tag("gap"),
             para: tag("para"),
             void: set("void", &|t| t.set_scale(0.05)),
+            run: tag("run"),
+            plate: tag("plate"),
             headings: std::array::from_fn(|i| {
                 set(&format!("h{}", i + 1), &|t| {
                     t.set_scale(crate::highlight::HEADING_SCALES[i]);
-                    t.set_weight(700);
                 })
             }),
+            under: tag("under"),
+            over: tag("over"),
             em: set("em", &|t| t.set_style(pango::Style::Italic)),
             strong: set("strong", &|t| t.set_weight(700)),
             strike: set("strike", &|t| t.set_strikethrough(true)),
@@ -182,8 +198,9 @@ impl Tags {
     }
 
     /// The sizes measured in the font's pixels, `px` at the zoom, in the font of `context`, and
-    /// the page's gutter, which a tag's margin replaces rather than adds to.
-    pub(super) fn resize(&self, px: f64, gutter: i32, context: &pango::Context) {
+    /// the page's gutter, which a tag's margin replaces rather than adds to; on a `book`'s page
+    /// the paragraphs follow on one another without a gap, indented, and the titles are centred.
+    pub(super) fn resize(&self, px: f64, gutter: i32, context: &pango::Context, book: bool) {
         let em = |n: f64| (n * px).round() as i32;
         // The stylesheet's line height is a share of the font's size, Pango's of the font's
         // height, its ascent and descent (1.16 em in DejaVu Sans Mono): `css` em as Pango's.
@@ -209,9 +226,29 @@ impl Tags {
         }
         self.gap.set_pixels_below_lines(em(0.8));
         self.para.set_pixels_below_lines(em(0.8));
-        for (tag, scale) in self.headings.iter().zip(crate::highlight::HEADING_SCALES) {
-            tag.set_pixels_above_lines(em(1.2 * scale));
-            tag.set_pixels_below_lines(em(0.4 * scale));
+        for (i, tag) in self.headings.iter().enumerate() {
+            let title = book && i < TITLES;
+            let (above, below) = if title { TITLE_ROOM } else { (1.2, 0.4) };
+            let scale = crate::highlight::HEADING_SCALES[i];
+            tag.set_pixels_above_lines(em(above * scale));
+            tag.set_pixels_below_lines(em(below * scale));
+            tag.set_justification(gtk::Justification::Center);
+            tag.set_property("justification-set", title);
+            // A title keeps the font's own weight.
+            tag.set_weight(700);
+            tag.set_property("weight-set", !title);
+        }
+        self.under.set_indent(em(INDENT));
+        self.under.set_pixels_above_lines(0);
+        self.over.set_pixels_below_lines(0);
+        self.plate.set_justification(gtk::Justification::Center);
+        for (tag, set) in [
+            (&self.under, "indent-set"),
+            (&self.under, "pixels-above-lines-set"),
+            (&self.over, "pixels-below-lines-set"),
+            (&self.plate, "justification-set"),
+        ] {
+            tag.set_property(set, book);
         }
         let inset = gutter + PAD;
         // The stylesheet's `pre`: PAD inside its box and its font's 1 em outside, which takes the
@@ -859,6 +896,7 @@ pub(super) fn write(
         html: None,
         code: None,
         callout: String::new(),
+        plate: markdown::is_plate(&laid.block),
         line_start: true,
         line: 0,
         facts: Facts::default(),
@@ -881,22 +919,33 @@ pub(super) fn write(
     }
     let first = buffer.iter_at_offset(start);
     buffer.apply_tag(&page.tags.prose, &first, at);
+    adjoin(page, &first);
     crate::wrap::char_wrap(buffer.upcast_ref(), first.line(), at.line());
     (buffer.create_mark(None, &first, false), facts)
 }
 
-/// Take the margin above the line `at` starts, a display formula's, away where the line before
-/// is one too: a browser collapses the two margins into one. Again where a patch changed the
-/// block before.
-pub(super) fn collapse_margin(page: &Page, at: &gtk::TextIter) {
-    let display = &page.tags.display;
+/// Set the line `at` starts by the line before it, again where a patch changed that one. A
+/// display formula under another loses its margin above, as a browser collapses the two into one,
+/// and a paragraph under another and a title under another are told to a book's page.
+pub(super) fn adjoin(page: &Page, at: &gtk::TextIter) {
+    let tags = &page.tags;
     let mut before = *at;
-    let under = at.has_tag(display) && before.backward_line() && before.has_tag(display);
+    let second = before.backward_line();
+    let both = |is: &dyn Fn(&gtk::TextIter) -> bool| second && is(at) && is(&before);
+    let display = both(&|at| at.has_tag(&tags.display));
+    let run = both(&|at| at.has_tag(&tags.run) && !at.has_tag(&tags.display));
+    let titles = both(&|at| tags.headings[..TITLES].iter().any(|h| at.has_tag(h)));
     let mut end = *at;
     end.forward_line();
-    match under {
-        true => page.buffer.apply_tag(&page.tags.collapsed, at, &end),
-        false => page.buffer.remove_tag(&page.tags.collapsed, at, &end),
+    let set = |tag, on, from: &gtk::TextIter, to: &gtk::TextIter| match from.has_tag(tag) {
+        had if had == on => {}
+        true => page.buffer.remove_tag(tag, from, to),
+        false => page.buffer.apply_tag(tag, from, to),
+    };
+    set(&tags.collapsed, display, at, &end);
+    set(&tags.under, run || titles, at, &end);
+    if second {
+        set(&tags.over, run, &before, at);
     }
 }
 
@@ -946,6 +995,8 @@ pub(super) struct Writer<'a> {
     code: Option<(String, i32)>,
     /// The type of the callout whose title comes next.
     callout: String,
+    /// Whether the block is a paragraph of pictures alone.
+    plate: bool,
     line_start: bool,
     /// The line of the block the element last started is on ([`Node::Line`]).
     line: u32,
@@ -1400,8 +1451,14 @@ impl Writer<'_> {
             // The tags still open are the blocks the paragraph is in.
             Event::End(TagEnd::Paragraph) => {
                 self.newline();
-                if !self.tags.is_empty() {
-                    self.tag_line(&tags.para);
+                match (self.tags.is_empty(), self.plate) {
+                    (false, _) => self.tag_line(&tags.para),
+                    // The block is this paragraph, whose display formulas cut it into lines.
+                    (true, false) => {
+                        let start = self.page.buffer.iter_at_offset(self.start);
+                        self.page.buffer.apply_tag(&tags.run, &start, self.at);
+                    }
+                    (true, true) => self.tag_line(&tags.plate),
                 }
             }
             Event::End(TagEnd::BlockQuote(_)) if self.tags.last() == Some(&tags.callout) => {

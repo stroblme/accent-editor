@@ -16,6 +16,8 @@ use accent_core::notebook::Notebook;
 pub(crate) struct Paper {
     rel: String,
     body: Body,
+    /// Whether the note is an ebook's, which is set as a book whatever Preferences say.
+    ebook: bool,
 }
 
 enum Body {
@@ -40,12 +42,16 @@ impl Paper {
                 return Some(Paper {
                     rel: book.note(),
                     body,
+                    ebook: true,
                 });
             }
             _ => return None,
         };
-        let rel = doc.key();
-        Some(Paper { rel, body })
+        Some(Paper {
+            rel: doc.key(),
+            body,
+            ebook: false,
+        })
     }
 
     /// The note, markdown or org, or the notebook the file `rel` holds as `text`, `None` for any
@@ -61,8 +67,11 @@ impl Paper {
         } else {
             return None;
         };
-        let rel = rel.to_string();
-        Some(Ok(Paper { rel, body }))
+        Some(Ok(Paper {
+            rel: rel.to_string(),
+            body,
+            ebook: false,
+        }))
     }
 
     /// Where it is in the vault.
@@ -70,12 +79,24 @@ impl Paper {
         &self.rel
     }
 
+    /// Whether it is set as a book's page, as its preview is: an ebook, or a note under
+    /// Preferences' Book Layout.
+    fn book(&self, config: &Config) -> bool {
+        self.ebook || (config.book_layout && matches!(self.body, Body::Note(..)))
+    }
+
+    /// Its stylesheet as a page in a browser.
+    pub(crate) fn css(&self, config: &Config) -> String {
+        css::paper_css(config, self.book(config))
+    }
+
     /// What its paper is typeset from: a note's path and text, or a notebook and its path.
-    pub(crate) fn source(&self) -> Source<'_> {
+    pub(crate) fn source(&self, config: &Config) -> Source<'_> {
         match &self.body {
             Body::Note(_, text) => Source::Note(Note {
                 rel: &self.rel,
                 text,
+                book: self.book(config),
             }),
             Body::Notebook(nb) => Source::Notebook(&self.rel, nb),
         }
@@ -146,7 +167,7 @@ impl App {
 
 /// `paper` as one page, its pictures found in the window's vault.
 pub(crate) async fn page(app: &Rc<App>, paper: Paper, csp: Csp) -> Result<String, String> {
-    let css = css::paper_css(&app.config.borrow());
+    let css = paper.css(&app.config.borrow());
     let web = app.web_images.borrow().clone();
     page_of(paper, css, app.asset_resolver(), &app.preamble, &web, csp).await
 }

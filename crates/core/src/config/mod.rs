@@ -25,6 +25,7 @@ git_tint = false
 follow_links_into_windows = true
 column_width = 50
 full_width_preview = true
+book_layout = true
 paper_size = "a4"
 indent_width = 4
 indent_lists_with_tabs = true
@@ -246,6 +247,10 @@ pub struct Config {
     /// Let the preview's page fill its pane instead of taking [`Config::column_width`]'s share
     /// of it, for a note whose tables are wider than a column of prose. Off by default.
     pub full_width_preview: bool,
+    /// Set a note's preview, its printout and its exports as a book's page, as an ebook's always
+    /// is: a narrow column whatever the two widths above say, first-line indents in place of gaps
+    /// between paragraphs, and centred titles with room around them. Off by default.
+    pub book_layout: bool,
     /// The paper a note's PDF and every printout are laid out on (Preferences → Paper Size).
     pub paper_size: PaperSize,
     /// How many columns one indent is worth in a code tab: the width of a tab character, and of
@@ -481,6 +486,7 @@ impl Default for Config {
             follow_links_into_windows: false,
             column_width: 50,
             full_width_preview: false,
+            book_layout: false,
             paper_size: PaperSize::Automatic,
             indent_width: 4,
             indent_lists_with_tabs: false,
