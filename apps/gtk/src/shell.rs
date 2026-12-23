@@ -275,14 +275,18 @@ impl Shell {
         };
         let shell = Rc::downgrade(self);
         monitor.connect_changed(move |_, _, _, event| {
-            // The settled write and the rename an atomic save lands as, as for a tab's file: an
-            // in-place write is seen half done before that.
-            let settled = matches!(
-                event,
-                gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created
-            );
-            if let Some(shell) = shell.upgrade().filter(|_| settled) {
-                shell.config_file_changed();
+            let Some(shell) = shell.upgrade() else {
+                return;
+            };
+            match event {
+                // The settled write and the rename an atomic save lands as, as for a tab's file: an
+                // in-place write is seen half done before that.
+                gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created => {
+                    shell.config_file_changed()
+                }
+                // A limit it held is gone with it.
+                gio::FileMonitorEvent::Deleted => shell.show_broken_limits(),
+                _ => {}
             }
         });
         self.config_monitor.replace(Some(monitor));

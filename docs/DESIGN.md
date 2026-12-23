@@ -1469,6 +1469,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Only a file that fails to parse at startup is moved aside to `config.toml.broken`, and never over one there that names `agent_dirs`, which is the one trace of a limit, so the new file then stays where it is and is never written over (user decision 2026-12-23).
   The first window to open says so in the same toast.
   While such a file is there, a window of a vault on this machine with no limit of its own says so in a banner, "Agents are refused here, as config.toml.broken limits them but does not parse", whose Open shows the file in a tab after `config.toml`'s to carry the limit over, and the banner goes once the file is restored or deleted.
+  It comes as well once `config.toml` is deleted and a limit it held with it.
 
 ### Tooltips
 

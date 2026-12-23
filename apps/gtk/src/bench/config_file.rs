@@ -3,10 +3,11 @@
 //! second time. `=start`: so is one that did not parse as accent started and stayed where it is.
 //! `=aside`: a `config.toml.broken` naming `agent_dirs` raises the window's banner, whose button
 //! opens it beside `config.toml`, while the vault has no limit of its own, and the banner goes once
-//! the file is deleted and stays down for one that names none. `=remote`, on a vault at an `ssh://`
-//! address whose host never answers: the window, its Preferences and Select Python Environment read
-//! and write the address's entry, never the one of a vault on this machine at the host's path, and
-//! the recent vaults name it once, however a hand spelt it there.
+//! the file is deleted, stays down for one that names none and comes with `config.toml`, the
+//! vault's limit in it, deleted. `=remote`, on a vault at an `ssh://` address whose host never
+//! answers: the window, its Preferences and Select Python Environment read and write the address's
+//! entry, never the one of a vault on this machine at the host's path, and the recent vaults name
+//! it once, however a hand spelt it there.
 
 use super::*;
 
@@ -120,6 +121,10 @@ async fn aside(app: &Rc<App>) {
     println!("bench config aside plain shown={}", shown());
     let _ = std::fs::write(&aside, "agent_dirs = [");
     says("named", true).await;
+    limit(Some(Vec::new()));
+    says("limited_again", false).await;
+    let _ = std::fs::remove_file(accent_core::config::config_path());
+    says("config_deleted", true).await;
 }
 
 async fn remote(app: &Rc<App>) {

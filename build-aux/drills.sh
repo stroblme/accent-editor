@@ -483,7 +483,8 @@ drill_config() {
 }
 
 # A config.toml.broken naming agent_dirs raises a banner on a vault with no limit of its own, which
-# opens it beside config.toml and goes once it is deleted (DESIGN.md, MCP).
+# opens it beside config.toml and goes once it is deleted, and comes with config.toml, which holds
+# the vault's limit, deleted (DESIGN.md, MCP).
 drill_config_aside() {
 	mkdir -p "$XDG_CONFIG_HOME/accent"
 	echo 'spellcheck = true' >"$XDG_CONFIG_HOME/accent/config.toml"
@@ -496,7 +497,9 @@ drill_config_aside() {
 		'bench config aside unlimited shown=true' \
 		'bench config aside deleted shown=false' \
 		'bench config aside plain shown=false' \
-		'bench config aside named shown=true'
+		'bench config aside named shown=true' \
+		'bench config aside limited_again shown=false' \
+		'bench config aside config_deleted shown=true'
 }
 
 # A remote vault keys its settings by its address (DESIGN.md, Preferences), which the recent vaults
