@@ -1346,6 +1346,26 @@ fn explore_weighs_what_a_declaration_holds_of_the_question() {
     c.close();
 }
 
+/// An answer that has shown what the question is about ends there: a file holding little of it is
+/// pointed at.
+#[test]
+fn explore_points_at_what_holds_little_of_the_question() {
+    let scratch = Scratch::new("little");
+    let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
+    write("kiln.md", "the glaze runs at cone nine\n").unwrap();
+    write("cone.md", "a traffic cone\n").unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let said = c
+        .call("explore", json!({"query": "glaze of a kiln at cone nine"}))
+        .0
+        .remove(0);
+    assert!(said.contains("### `kiln.md`"), "{said}");
+    assert!(!said.contains("### `cone.md`"), "{said}");
+    assert!(said.contains("- `cone.md`"), "{said}");
+    c.close();
+}
+
 /// Of several declarations of a name, a use is the one's that its path, its receiver's type or
 /// the imports of its file say, and one that nothing says is counted apart; a test reached by the
 /// name alone is not claimed.

@@ -42,6 +42,10 @@ const SEEDS: usize = 8;
 const WORD_SEEDS: usize = 3;
 /// The share of the question a declaration holds to be followed as if the question named it.
 const DESCRIBED: f64 = 0.5;
+/// What of the best file's share a file holds at least to get a card.
+const THIN: f64 = 0.6;
+/// What a file named, by its path, a declaration, a phrase or its title, scores at least.
+const SURE: f64 = 10.0;
 /// Show sections up to this length in full; show longer sections around matching lines.
 const WHOLE: usize = 40;
 const AROUND: usize = 2;
@@ -146,6 +150,8 @@ type Ranked = Vec<(String, Found)>;
 #[derive(Default)]
 struct Found {
     score: f64,
+    /// The share of the question its best passage holds, 0 where no word found it.
+    best: f64,
     /// Lines holding a word.
     hits: usize,
     /// The 1-based lines of its best passages, the best first.
@@ -227,10 +233,15 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     // Cards in rank order while they fit beside a line for each of the files after them, which
     // the first card that does not fit leaves to that list.
     let cap = (budget / 4).max(2_000);
-    let mut rest = Vec::new();
+    let (mut rest, mut full) = (Vec::new(), false);
+    let best = found.iter().map(|(_, f)| f.best).fold(0.0, f64::max);
     for (i, (rel, f)) in found.iter().enumerate() {
         let room = budget.saturating_sub(out.len() + 80 * (found.len() - i - 1).min(10));
-        if rest.is_empty() && room >= 1_000 {
+        // One that holds little of the question beside the best is pointed at.
+        let followed = seeds.iter().any(|s| s.sym.rel_path == *rel);
+        let sure = f.score >= SURE || f.near > 0 || f.tagged || followed;
+        let thin = !sure && f.best < THIN * best;
+        if !full && !thin && room >= 1_000 {
             let whole = files_alone && i < q.pins.len();
             let cap = match whole {
                 true => room / (q.pins.len() - i),
@@ -244,6 +255,7 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
                 continue;
             }
         }
+        full |= !thin;
         rest.push((rel, f));
     }
     if !rest.is_empty() {
@@ -749,7 +761,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
             if shown(&rel) && (is && outlined(&rel) || candidates.contains(&rel)) {
                 let e = found.entry(rel.clone()).or_default();
                 // One that holds it as one text is likelier than one that holds its words.
-                e.score += if is && outlined(&rel) { 10.0 } else { 0.5 };
+                e.score += if is && outlined(&rel) { SURE } else { 0.5 };
                 e.title = title;
                 if !candidates.contains(&rel) {
                     candidates.push(rel);
@@ -930,6 +942,7 @@ fn passages(
             continue;
         };
         e.score += 2.0 * best;
+        e.best = best;
         e.hits = lines.iter().filter(|&&m| m != 0).count();
         let mut top: Vec<usize> = (0..lines.len())
             .filter(|&i| lines[i] != 0 && windows[i] >= 0.75 * best)

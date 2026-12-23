@@ -331,6 +331,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   So one common word never leads the answer, and a capitalised word of a sentence (`Open`), which may be a name as well, counts as the word it is.
   The best declarations that hold half of such a question are followed one step, to what calls them and what they call, but for one whose name is a plain word (`end`), which is written everywhere.
   A test or a drill counts half of what the code it tests does, unless the question asks for a test, a drill or a bench.
+  A file that holds much less of the question than the best one is pointed at in the closing list and gets no card, so an answer that has shown what was asked ends short.
   A note whose title is the question comes before everything its words find, as it does in a search.
   A path beside words asks them of that file first, so its declarations of those names stand whole on a card of up to three quarters of the answer, and other files take what is left.
   A card too small for every passage keeps the best ones and shows them in the file's order.

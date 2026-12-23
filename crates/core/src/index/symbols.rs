@@ -208,11 +208,13 @@ impl Index {
         limit: usize,
     ) -> Result<Vec<(CodeSymbol, usize)>> {
         let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+        // `settles` holds the `settle` of a name, `edit_config` no `edit`.
+        let ending = |end: &str| end.chars().all(char::is_alphabetic);
         let holds = |part: &str| {
             words.iter().position(|w| {
                 part == w
                     || w.len() >= 4 && part.starts_with(w.as_str())
-                    || part.len() >= 4 && w.starts_with(part)
+                    || part.len() >= 4 && w.strip_prefix(part).is_some_and(ending)
             })
         };
         // Every name is read, and the rest of a row for those that hold a word.
@@ -545,6 +547,12 @@ mod tests {
             .map(|(s, n)| (s.name, n))
             .collect();
         assert_eq!(found, [("settle_index".into(), 2), ("Worker".into(), 1)]);
+        // A name with something after it is another name, not the word with an ending.
+        assert!(
+            ix.symbols_by_words(&["worker_pool".into()], 10)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(super::name_parts("SettleAll_x2"), ["settle", "all", "x2"]);
     }
 
