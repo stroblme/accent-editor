@@ -587,6 +587,36 @@ fn calls_are_names_before_a_parenthesis() {
     assert_eq!(calls(&body), ["foo", "bar", "println"]);
 }
 
+/// What a string puts in is a use, and the string around it, a comment and an escape are none.
+#[test]
+fn what_a_string_puts_in_is_left_for_the_uses() {
+    for (lang, text, left) in [
+        (
+            Lang::Rust,
+            r#"f("{A}\0{b:?} {{C}} {} d") // {E}"#,
+            &["f", "A", "b"][..],
+        ),
+        (
+            Lang::Python,
+            r#"f(f"{A.b} {{C}} {d:>{W}}", "{E}") # {F}"#,
+            &["f", "f", "A", "b", "d", "W"],
+        ),
+        (
+            Lang::Kotlin,
+            r#"f("$a ${b(c)} \$D") // $E"#,
+            &["f", "a", "b", "c"],
+        ),
+        (Lang::Script, r#"f(`$a ${b(c)}`, "${D}")"#, &["f", "b", "c"]),
+    ] {
+        let masked = mask_uses(lang, text);
+        let words: Vec<&str> = (masked.split(|c: char| !c.is_alphanumeric()))
+            .filter(|w| !w.is_empty())
+            .collect();
+        assert_eq!(words, left, "{text}");
+        assert_eq!(masked.len(), text.len());
+    }
+}
+
 #[test]
 fn a_name_is_found_as_a_word_in_its_declaration() {
     let text =

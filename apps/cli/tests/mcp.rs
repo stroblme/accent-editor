@@ -1148,6 +1148,29 @@ fn explore_follows_code_by_name() {
     c.close();
 }
 
+/// A name a string puts in is used there.
+#[test]
+fn explore_reads_calls_and_uses_by_what_stands_around_them() {
+    let scratch = Scratch::new("around");
+    std::fs::write(
+        scratch.dir.join("vault/lib.rs"),
+        "const EDITION: u32 = 6;\n\nfn key(id: &str) -> String {\n    // {EDITION}\n    \
+         format!(\"{EDITION}/{id}\")\n}\n\nstruct Shelf;\n\nimpl Shelf {\n    fn len(&self) -> usize \
+         {\n        1\n    }\n    fn get(&self) -> usize {\n        2\n    }\n}\n\nfn matches() {}\n\n\
+         fn weigh(book: &str, shelf: &Shelf) -> bool {\n    let n = book.len() + pick().len();\n    \
+         matches!(n + shelf.get(), 1)\n}\n\nfn pick() -> String {\n    key(\"\")\n}\n",
+    )
+    .unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+    let answer = said("EDITION");
+    let row = "— 1 reference; no tests found within 3 caller hops\n  lib.rs:5 (key) \
+               format!(\"{EDITION}/{id}\")\n";
+    assert!(answer.contains(row), "{answer}");
+    c.close();
+}
+
 /// A name is found as an enum's constant, a module or a file by its own name or the tail of its
 /// path, and what names nothing is said to.
 #[test]

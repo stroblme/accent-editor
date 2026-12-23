@@ -247,6 +247,17 @@ fn line_starts(text: &str) -> Vec<usize> {
 /// `text` with every comment and string or character literal blanked to spaces, newlines and
 /// byte offsets kept: what the scanner reads, so that a `{` or a `fn` in one is not code.
 pub fn mask(lang: Lang, text: &str) -> String {
+    blank(lang, text, false)
+}
+
+/// [`mask`] with what a string puts in left standing, where the uses of a name are looked for:
+/// `{name}` of Rust's format strings, `{…}` of Python's f-strings, `$name` and `${…}` of Kotlin's
+/// and JavaScript's templates.
+pub fn mask_uses(lang: Lang, text: &str) -> String {
+    blank(lang, text, true)
+}
+
+fn blank(lang: Lang, text: &str, uses: bool) -> String {
     if lang == Lang::Typst {
         return typst::mask(text);
     }
@@ -293,6 +304,11 @@ pub fn mask(lang: Lang, text: &str) -> String {
                         *o = b' ';
                     }
                 }
+                if uses {
+                    for put in put_in(lang, text, i..end) {
+                        out[put.clone()].copy_from_slice(&b[put]);
+                    }
+                }
                 i = end;
             }
             None => {
@@ -305,6 +321,30 @@ pub fn mask(lang: Lang, text: &str) -> String {
         }
     }
     String::from_utf8(out).expect("whole characters were replaced by ASCII spaces")
+}
+
+/// Where the string or comment at `at` puts code in, none in a comment.
+fn put_in(lang: Lang, text: &str, at: Range<usize>) -> Vec<Range<usize>> {
+    static RUST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{\{|\{(\w+)[}:]").expect("a valid regex"));
+    static PYTHON: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\{\{|\{([^{}"']*)"#).expect("a valid regex"));
+    static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\\.|\$\{([^{}"'`]*)|\$([A-Za-z_]\w*)"#).expect("a valid regex")
+    });
+    let before = text[..at.start].trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let re = match (lang, text.as_bytes()[at.start]) {
+        (Lang::Rust, b'"' | b'r') => &RUST,
+        (Lang::Python, b'"' | b'\'') if text[before.len()..at.start].contains(['f', 'F']) => {
+            &PYTHON
+        }
+        (Lang::Kotlin, b'"') | (Lang::Script, b'`') => &TEMPLATE,
+        _ => return Vec::new(),
+    };
+    (re.captures_iter(&text[at.clone()]))
+        .filter_map(|c| c.get(1).or(c.get(2).filter(|_| lang == Lang::Kotlin)))
+        .map(|m| at.start + m.start()..at.start + m.end())
+        .collect()
 }
 
 fn is_ident(c: u8) -> bool {

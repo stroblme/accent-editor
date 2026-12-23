@@ -273,7 +273,7 @@ impl Index {
     }
 
     /// Where `name` is written in the code of `lang` the index holds, as a whole word outside
-    /// comments and strings — where it is called or named by its path alone when `calls`
+    /// comments and strings, one a string puts in (`{name}`) with them — where it is called or named by its path alone when `calls`
     /// ([`code::is_called`]) — each with the innermost declaration around it, by file; the
     /// declarations of `name` themselves left out. At most `limit`.
     ///
@@ -314,7 +314,7 @@ impl Index {
             if code::lang_of(&rel) != Some(lang) || !body.contains(name) {
                 continue;
             }
-            let masked = code::mask(lang, &body);
+            let masked = code::mask_uses(lang, &body);
             let at: Vec<std::ops::Range<usize>> = re
                 .find_iter(&masked)
                 .filter(|m| !calls || code::is_called(&masked, m.range()))

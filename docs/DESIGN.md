@@ -330,6 +330,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A path beside words asks them of that file first, so its declarations of those names stand whole on a card of up to three quarters of the answer, and other files take what is left.
   A card too small for every passage keeps the best ones and shows them in the file's order.
   By name, a function's callers are the places that call its name, or name it by its path, in its own language, so a variable or a parameter of that name is none. A type, a const or a trait counts every reference instead and lists what implements or extends it, which the scanner keeps as rows of their own (`SymbolKind::Impl`).
+  A name a string puts in is a use too, `{name}` in a Rust format string or an f-string, `${name}` in a Kotlin or JavaScript template.
   Where several declarations share the name, `code::reach` reads what stands before it, and a use is the declaration's whose type or module the path names, whose type the receiver is plainly given in the function around it, or whose file is the caller's own or the nearest it imports.
   A use that none of these places is counted apart, as one by the name alone, and listed after the declaration's own, since one count of them all would tell an agent more than the text says.
   A test is claimed only where every call on the way to it is surely the next declaration's own.
