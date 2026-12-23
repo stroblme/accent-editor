@@ -15,6 +15,11 @@ pub const PNG: [u8; 69] = [
 /// A zip of `entries`, each deflated unless it is the `mimetype` or a picture, as books store
 /// them.
 pub fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    archive(entries, false)
+}
+
+/// [`zip`]'s, or in ZIP64 (`wide`) with every size and offset in its 64-bit records.
+pub fn archive(entries: &[(&str, &[u8])], wide: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, bytes) in entries {
@@ -24,39 +29,63 @@ pub fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
             false => miniz_oxide::deflate::compress_to_vec(bytes, 6),
         };
         let method: u16 = if stored { 0 } else { 8 };
-        let offset = out.len() as u32;
-        let fields = |out: &mut Vec<u8>| {
+        let offset = out.len();
+        let mut extra = Vec::new();
+        if wide {
+            extra.extend_from_slice(&[1, 0, 24, 0]);
+            for n in [bytes.len(), data.len(), offset] {
+                extra.extend_from_slice(&(n as u64).to_le_bytes());
+            }
+        }
+        let number = |n: usize| (if wide { u32::MAX } else { n as u32 }).to_le_bytes();
+        let fields = |out: &mut Vec<u8>, extra: &[u8]| {
             out.extend_from_slice(&20u16.to_le_bytes()); // version needed
             out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 names
             out.extend_from_slice(&method.to_le_bytes());
             out.extend_from_slice(&[0; 4]); // time, date
             out.extend_from_slice(&crc32(bytes).to_le_bytes());
-            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(&number(data.len()));
+            out.extend_from_slice(&number(bytes.len()));
             out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes()); // extra
+            out.extend_from_slice(&(extra.len() as u16).to_le_bytes());
         };
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        fields(&mut out);
+        fields(&mut out, &[]);
         out.extend_from_slice(name.as_bytes());
         out.extend_from_slice(&data);
         central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes()); // version made by
-        fields(&mut central);
+        fields(&mut central, &extra);
         central.extend_from_slice(&[0; 6]); // comment, disk, internal attributes
         central.extend_from_slice(&[0; 4]); // external attributes
-        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(&number(offset));
         central.extend_from_slice(name.as_bytes());
+        central.extend_from_slice(&extra);
     }
-    let (at, size) = (out.len() as u32, central.len() as u32);
+    let (at, size) = (out.len(), central.len());
     out.extend_from_slice(&central);
+    if wide {
+        let end = out.len() as u64;
+        out.extend_from_slice(&0x0606_4b50u32.to_le_bytes());
+        out.extend_from_slice(&44u64.to_le_bytes()); // what follows of this record
+        out.extend_from_slice(&[45, 0, 45, 0]); // versions made by and needed
+        out.extend_from_slice(&[0; 8]); // disks
+        for n in [entries.len(), entries.len(), size, at] {
+            out.extend_from_slice(&(n as u64).to_le_bytes());
+        }
+        out.extend_from_slice(&0x0706_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[0; 4]); // its disk
+        out.extend_from_slice(&end.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes()); // disks in all
+    }
+    let number = |n: usize| (if wide { u32::MAX } else { n as u32 }).to_le_bytes();
     out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
     out.extend_from_slice(&[0; 4]); // disks
-    let count = (entries.len() as u16).to_le_bytes();
+    let count = (if wide { u16::MAX } else { entries.len() as u16 }).to_le_bytes();
     out.extend_from_slice(&count);
     out.extend_from_slice(&count);
-    out.extend_from_slice(&size.to_le_bytes());
-    out.extend_from_slice(&at.to_le_bytes());
+    out.extend_from_slice(&number(size));
+    out.extend_from_slice(&number(at));
     out.extend_from_slice(&0u16.to_le_bytes()); // comment
     out
 }

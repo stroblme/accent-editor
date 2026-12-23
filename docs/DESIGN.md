@@ -299,7 +299,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Its spine documents become one note, written one after another by the writer a formatted paste uses (`markdown::from_html`), each link to a chapter or a heading pointed at that heading's slug and every picture linked from a folder beside the note.
   An entry's name is only ever looked up and never becomes a path, and a picture is written under its own file name alone, and only where that name is a picture's, so a book writes nothing but pictures into its folder.
   An entry inflates to 64 MiB at most, a book's chapters to 64 MiB together and everything read from one book to 512 MiB.
-  A book in ZIP64 is refused for now, and so is one whose chapters `encryption.xml` names, which is DRM, while an obfuscated font is passed over.
+  ZIP64 is read as well, its 64-bit sizes and offsets held to the file's length as the plain ones are.
+  A book whose chapters `encryption.xml` names is refused as DRM, while an obfuscated font is passed over.
   Opening a book writes nothing into the vault, and its conversion goes to `~/.cache/accent/books` (`cacheDir/books` on Android) under the digest of the converter's version, the vault, the path and the book's stat, so a book opened again costs one stat and a remote one downloads nothing.
   A conversion is written under a `.part` name and renamed once whole, and the cache keeps to 1 GiB, the folders used longest ago going first and a book open in any window never.
   Convert to Note writes the same note into the vault beside the book, with front matter (Ebook).

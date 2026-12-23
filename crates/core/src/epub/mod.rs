@@ -473,12 +473,35 @@ mod tests {
     }
 
     #[test]
-    fn zip64_is_refused() {
-        let mut bytes = book();
-        let eocd = bytes.len() - 22;
-        bytes[eocd + 10..eocd + 12].copy_from_slice(&[0xff, 0xff]);
-        let e = open(&bytes).err().unwrap();
-        assert!(e.to_string().contains("ZIP64"), "{e}");
+    fn a_zip64_file_reads_and_its_wrong_numbers_are_refused() {
+        let entries: [(&str, &[u8]); 2] = [("a.txt", b"some text"), ("b.png", &PNG)];
+        let read = |bytes: &[u8]| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.zip");
+            std::fs::write(&path, bytes).unwrap();
+            let zip = zip::Archive::open(&path)?;
+            Ok::<_, Error>((zip.read("a.txt")?, zip.read("b.png")?))
+        };
+        let bytes = fixture::archive(&entries, true);
+        assert_eq!(read(&bytes).unwrap(), (b"some text".to_vec(), PNG.to_vec()));
+        let record = find(&bytes, &0x0606_4b50u32.to_le_bytes());
+        let central = find(&bytes, &0x0201_4b50u32.to_le_bytes());
+        // The entry count, the directory's size and place, the record's own place, the first
+        // entry's size, compressed size and place, each as large as it gets; and the extra
+        // field's own length.
+        let extra = central + 46 + "a.txt".len();
+        let mut wrong: Vec<usize> = [32, 40, 48, 64].map(|n| record + n).to_vec();
+        wrong.extend([4, 12, 20].map(|n| extra + n));
+        for at in wrong {
+            let mut bytes = bytes.clone();
+            bytes[at..at + 8].fill(0xff);
+            assert!(read(&bytes).is_err(), "byte {at}");
+        }
+        for (at, value) in [(extra + 2, 8), (extra, 7), (record, 0), (record + 56, 0)] {
+            let mut bytes = bytes.clone();
+            bytes[at] = value;
+            assert!(matches!(read(&bytes), Err(Error::Invalid(_))), "byte {at}");
+        }
     }
 
     #[test]
