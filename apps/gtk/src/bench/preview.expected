@@ -124,5 +124,6 @@ bench preview html nesting [("open one", "leave https://example.org/open"), ("st
 bench preview html cells ["a", "b", "<a href=\"0\">cell</a>", "<a href=\"0\">open</a>"]
 bench preview html sizes [(48, 24), (48, 24), (30, 30), (96, 48), (96, 48), (96, 48)]
 bench preview embed sizes [(48, 24), (30, 40), (96, 48), (96, 48), (48, 24), (96, 48), (96, 48)] diagram=Some(60) fits=true
+bench preview html svg size, pixels [((200, 100), (200, 100)), ((40, 20), (200, 100))]
 bench preview panic page=Some(("Cannot Preview panic.md", "a panic the drill asked for."))
 bench preview panic retried back=true blocks=Some(1)

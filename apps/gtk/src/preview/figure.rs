@@ -232,7 +232,9 @@ pub(super) fn resize(page: &Page) {
     }
     let loading = state.loading.borrow().clone();
     let again: Vec<String> = (state.loaded.borrow().iter())
-        .filter(|(uri, l)| l.outgrown(zoom, state.need.get()) && !loading.contains_key(*uri))
+        .filter(|(uri, l)| {
+            l.outgrown(|| state.zoom_of(uri, zoom), state.need.get()) && !loading.contains_key(*uri)
+        })
         .map(|(uri, _)| uri.clone())
         .collect();
     for uri in again {
@@ -266,7 +268,7 @@ struct Loaded {
     shown: Option<(look::Shown, gdk::Paintable)>,
     /// A sheet's diagram, painted as vectors in its place.
     drawn: Option<Rc<render::Drawn>>,
-    /// The zoom an SVG was drawn for.
+    /// The zoom an SVG was drawn for ([`State::zoom_of`]).
     zoom: f64,
 }
 
@@ -277,14 +279,14 @@ impl Loaded {
         original.is_some_and(|d| !d.serves(need))
     }
 
-    /// Whether it is read again for the page at `zoom` and `need`: drawn for another zoom (an
-    /// SVG, a diagram) or reduced for a narrower column (a raster).
-    fn outgrown(&self, zoom: f64, need: i32) -> bool {
+    /// Whether it is read again for `zoom` and `need`: drawn for another zoom (an SVG, a diagram)
+    /// or reduced for a narrower column (a raster).
+    fn outgrown(&self, zoom: impl FnOnce() -> f64, need: i32) -> bool {
         let drawn = self
             .shown
             .as_ref()
             .is_some_and(|(s, _)| s.original.is_none() && s.size.is_some());
-        (drawn && self.zoom != zoom.max(1.0)) || self.short_of(need)
+        (drawn && self.zoom != zoom()) || self.short_of(need)
     }
 }
 
@@ -419,11 +421,13 @@ impl State {
             figures.push(figure.downgrade());
         }
         let uri = figure.uri();
-        if let Some(loaded) = self.loaded.borrow().get(uri) {
+        let loaded = self.loaded.borrow().get(uri).cloned();
+        if let Some(loaded) = &loaded {
             figure.set_loaded(loaded.clone());
-            return;
         }
-        if !self.loading.borrow().contains_key(uri) {
+        let zoom = || self.zoom_of(uri, page.zoom.get());
+        let read = loaded.is_none_or(|l| l.outgrown(zoom, self.need.get()));
+        if read && !self.loading.borrow().contains_key(uri) {
             self.load(uri.to_string(), page, None);
         }
     }
@@ -442,6 +446,14 @@ impl State {
         self.loaded
             .borrow_mut()
             .retain(|uri, _| shown.contains(uri));
+    }
+
+    /// The zoom an SVG at `uri` is drawn for on a page at `zoom`: at least its own pixels, and as
+    /// many times its own size as the largest figure of it a note asks a size for shows it.
+    fn zoom_of(&self, uri: &str, zoom: f64) -> f64 {
+        let figures = self.live().into_iter().filter(|f| f.uri() == uri);
+        let times = figures.filter(|_| !self.sheet).map(|f| f.imp().times());
+        times.fold(zoom.max(1.0), f64::max)
     }
 
     /// Read `uri` for `page`'s note in the look now, from `original` where the file is decoded
@@ -466,6 +478,7 @@ impl State {
     /// How the screen reads `uri` for `page`.
     fn read(&self, uri: String, page: &Page) -> Read {
         Read {
+            zoom: self.zoom_of(&uri, page.zoom.get()),
             uri,
             note: page.note.borrow().0.clone(),
             resolve: self.resolve.clone(),
@@ -474,7 +487,6 @@ impl State {
             inverted: self.inverted.borrow().clone(),
             web: self.web.borrow().clone(),
             scale: page.view.scale_factor(),
-            zoom: page.zoom.get().max(1.0),
             fit: Some(self.need.get()),
         }
     }
@@ -552,7 +564,8 @@ impl State {
     }
 
     /// Show what the read of `ticket` found in every picture of `uri`, unless a later read
-    /// replaced it, and read again (`again`) a raster reduced for a column that grew meanwhile.
+    /// replaced it, and read again (`again`) a raster reduced for a column that grew meanwhile, or
+    /// an SVG a note asks to be larger than its own size, which only the read found.
     fn land(self: &Rc<Self>, ticket: u64, uri: String, loaded: Loaded, again: Read) {
         if self.loading.borrow().get(&uri) != Some(&ticket) {
             return;
@@ -564,8 +577,9 @@ impl State {
             figure.set_loaded(loaded.clone());
             figure.invalidate_size();
         }
-        if loaded.short_of(self.need.get()) {
-            self.queue(again, None);
+        let zoom = self.zoom_of(&uri, again.zoom);
+        if loaded.outgrown(|| zoom, self.need.get()) {
+            self.queue(Read { zoom, ..again }, None);
         }
         if let Some(landed) = self.landed.borrow().as_ref() {
             landed();
@@ -778,10 +792,24 @@ mod imp {
             }
         }
 
+        /// How many times its own size it is shown at the way it grows most, where a note asks for
+        /// a size; 0 where none does or nothing is loaded.
+        pub(super) fn times(&self) -> f64 {
+            let own = match self.loaded.borrow().as_deref() {
+                Some(Loaded {
+                    shown: Some((_, p)),
+                    ..
+                }) if self.asked.get() != Asked::default() => {
+                    (p.intrinsic_width(), p.intrinsic_height())
+                }
+                _ => return 0.0,
+            };
+            let (w, h) = self.size();
+            (f64::from(w) / f64::from(own.0)).max(f64::from(h) / f64::from(own.1))
+        }
+
         /// Its size on the page: the picture's, or the one asked for, times the zoom, shrunk to its
         /// room.
-        // ponytail: an SVG asked larger than its own size is that drawing enlarged, soft on screen
-        // and sharp on paper; read it again at the size asked if that shows.
         fn size(&self) -> (i32, i32) {
             let mut asked = self.asked.get();
             let own = match self.loaded.borrow().as_deref() {

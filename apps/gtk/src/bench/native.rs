@@ -289,7 +289,8 @@ pub(super) fn bench_preview(app: &Rc<App>, arg: &str) {
                 app.root().join("preview-drill.drawio"),
                 super::diagram::SAMPLE,
             )
-        });
+        })
+        .and_then(|_| std::fs::write(app.root().join("preview-drill.svg"), SVG));
     if let Err(e) =
         pictures.and_then(|_| std::fs::write(app.root().join(NOTE), format!("{FIXTURE}\n{filler}")))
     {
@@ -486,10 +487,14 @@ async fn centred(rendered: &crate::rendered::Rendered) {
     }
 }
 
+/// A picture smaller than it is asked to be shown.
+const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>\
+    <circle cx='20' cy='10' r='9'/></svg>";
+
 /// Raw HTML's links and sized pictures. Where `<a href>` goes for each address, a hostile one too,
 /// and whether Markdown's link to it goes there; the links of a page with an `<a>` left open, a
-/// stray `</a>` and an `<a>` in a table; and each `<img>`'s size by its `width` and `height`, and
-/// each embed's by what follows its bar.
+/// stray `</a>` and an `<a>` in a table; each `<img>`'s size by its `width` and `height`, and each
+/// embed's by what follows its bar; and the pixels an SVG is drawn at, shown larger than it is.
 async fn raw_html(rendered: &crate::rendered::Rendered) {
     const ADDRESSES: [&str; 10] = [
         "https://example.org/a",
@@ -575,6 +580,12 @@ async fn raw_html(rendered: &crate::rendered::Rendered) {
             last.last()
                 .is_some_and(|&(w, h)| (97..99_999).contains(&w) && (w - 2 * h).abs() <= 1)
         );
+    }
+    show("<img src=\"preview-drill.svg\" width=\"200\">\n\n![[preview-drill.svg]]\n").await;
+    if let Some(preview) = rendered.preview().as_ref() {
+        let figures = preview.figures().0;
+        let drawn: Vec<_> = figures.iter().map(|f| (f.size, f.pixels)).collect();
+        println!("bench preview html svg size, pixels {drawn:?}");
     }
 }
 
