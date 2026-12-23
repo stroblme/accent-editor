@@ -199,6 +199,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A cancel never waits behind such a request, which held the window's main thread for the whole of a 16 MiB save when a dropped request's cancel went out on it, and one that finds the writer busy goes after it from the heartbeat's thread.
 - **Remote session**: stays on this machine, keyed by the `ssh://` address — where the windows and tabs were is a fact about the desk, not about the files.
   So does its entry in `config.toml`, the This Vault rows and the Python picked, read and written through `Vault::key` alone, so a remote vault's settings never mix with those of a vault here at the host's path.
+  An address a hand wrote into `recent_vaults` in another spelling (`SSH://`, a trailing `/`) takes the key's as it opens.
 - **Git**: shell out to the `git` binary (Zed's choice) — least code, and hooks and credential helpers work.
   The repositories are the vault root's plus every indexed directory holding a `.git` entry — a stat per directory the index already lists, not a second walk.
   The vault worker watches each `.git` (`packed-refs` with it), its `refs`, and every folder under `refs/heads` and `refs/remotes` — a push moves a remote-tracking ref and nothing else, `feature/x`'s a folder down — on both backends (`Event::GitChanged`), the one mechanism that also works on a host.

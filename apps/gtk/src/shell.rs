@@ -611,6 +611,21 @@ impl Shell {
         root: PathBuf,
         note: Option<String>,
     ) {
+        // A recent vault's address may be as a hand spelt it (`SSH://`, a trailing slash), and goes
+        // by the spelling of `Vault::key` from here on, in the recent list too.
+        let root = match ssh::parse(&root.to_string_lossy()) {
+            Ok(url) => {
+                let address = PathBuf::from(url.to_string());
+                if address != root {
+                    self.config
+                        .borrow_mut()
+                        .recent_vaults
+                        .retain(|p| *p != root);
+                }
+                address
+            }
+            Err(_) => root,
+        };
         if let Some(app) = self.app_for(&root) {
             app.window.present();
             if let Some(note) = note {

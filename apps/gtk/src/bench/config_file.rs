@@ -5,7 +5,8 @@
 //! opens it beside `config.toml`, while the vault has no limit of its own, and the banner goes once
 //! the file is deleted and stays down for one that names none. `=remote`, on a vault at an `ssh://`
 //! address whose host never answers: the window, its Preferences and Select Python Environment read
-//! and write the address's entry, never the one of a vault on this machine at the host's path.
+//! and write the address's entry, never the one of a vault on this machine at the host's path, and
+//! the recent vaults name it once, however a hand spelt it there.
 
 use super::*;
 
@@ -127,7 +128,11 @@ async fn remote(app: &Rc<App>) {
     };
     let (key, root) = (vault.key().to_path_buf(), vault.root());
     let templates = || vault.config().templates_dir;
-    println!("bench config remote opened templates={:?}", templates());
+    println!(
+        "bench config remote opened templates={:?} recent={:?}",
+        templates(),
+        app.config.borrow().recent_vaults
+    );
     // Any change to a vault's entry puts the window's into effect again (`App::apply_config`).
     let mut entry = app.config.borrow().vault(&key);
     entry.new_file_dir = "Inbox".into();
