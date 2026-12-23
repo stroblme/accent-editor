@@ -319,16 +319,18 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Several words in double quotes are one literal phrase to it, as they are to `search_notes`, so the files holding it come right after the paths and declarations a question names, and none of its words is taken for a declaration's name.
   A phrase no shown file holds is read as its words.
   A name in a question is a declaration, with what is written before it either the type holding it or the modules it is in (`accent_pdf::content::form`), then an enum's constant (`FileType::Other`), then a module (`org::page`).
-  The index keeps no row for a constant, since explore finds it in the bodies of the enums that write the name and an index of every constant would only grow.
+  The index keeps no row for a constant, since explore finds it in the body of an enum that writes the name.
   A file's name or the tail of its path finds the file as its whole path does, and of several files so named those holding the most of the question's other words are shown and the rest named.
   Of a name's declarations the three nearest the question's other names, files and words are followed and the rest named with their lines, and a keyword before a name keeps those of its kind (`fn form`).
   A capitalised word of a sentence may be a word as well as a name (`Open`), so it says little of where the answer is and is followed only where the rest of the question leads to its file.
+  A path beside words asks them of that file first, so its declarations of those names stand whole on a card of up to three quarters of the answer, and other files take what is left.
+  A card too small for every passage keeps the best ones and shows them in the file's order.
   By name, a function's callers are the places that call its name, or name it by its path, in its own language, so a variable or a parameter of that name is none. A type, a const or a trait counts every reference instead and lists what implements or extends it, which the scanner keeps as rows of their own (`SymbolKind::Impl`).
   Where several declarations share the name, `code::reach` reads what stands before it, and a use is the declaration's whose type or module the path names, whose type the receiver is plainly given in the function around it, or whose file is the caller's own or the nearest it imports.
-  A use none of these places is counted apart as one by the name alone and listed after the declaration's own, since a count that took every namesake's calls told an agent more than the text says.
+  A use that none of these places is counted apart, as one by the name alone, and listed after the declaration's own, since one count of them all would tell an agent more than the text says.
   A test is claimed only where every call on the way to it is surely the next declaration's own.
   `precise` asks the server what implements a trait instead (`textDocument/implementation`, rust-analyzer's `impl` blocks without the subtraits), and the scanner's rows stand, marked as by name, only where it answers nothing.
-  Each seed quotes its first call sites with their caller and line, and as many as half the answer holds where the question asks for them (`who calls links_from`) or names one or two declarations and nothing else, and the closing list points at the declarations and headings to explore next, leaving out the code and text files the question's words found outside any.
+  Each seed quotes its first call sites with their caller and line, and as many as half the answer holds where the question asks for them (`who calls links_from`) or names one or two declarations and nothing else, and the closing list points at the declarations, sections and headings to explore next, leaving out the code and text files the question's words found outside any.
   An org file's title (`list_dir`), outline, heading sections (`read_note`, `patch_note`) and anchors (`resolve_link`) are read as org writes them, through `note::Syntax` as the index reads them.
   A section `read_note` gives lists in `same_heading` the others of its heading's name, each with its line and the slug that reads it.
   `patch_note`'s whole-file `prepend` goes below a note's frontmatter, or below the `#+KEYWORD:` lines and drawers opening an org file.

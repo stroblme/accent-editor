@@ -1311,6 +1311,48 @@ fn explore_lists_the_callers_asked_for() {
     c.close();
 }
 
+/// A path beside words asks them of that file first: its declarations of those names stand whole,
+/// however long. A long note shows its best passage before a weaker one above it.
+#[test]
+fn explore_asks_the_words_of_the_file_named_first() {
+    let scratch = Scratch::new("path-words");
+    let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
+    let body = |n: usize| "    step();\n".repeat(n);
+    let filler: String = (0..40)
+        .map(|i| format!("fn filler_{i}() {{\n{}}}\n\n", body(20)))
+        .collect();
+    let long = |name: &str| format!("fn {name}() {{\n{}}} // end of {name}\n\n", body(90));
+    let model = format!("{filler}{}{}", long("refresh"), long("open"));
+    write("model.rs", &model).unwrap();
+    write("other.rs", "fn open_refresh() {}\n\nfn indexing() {}\n").unwrap();
+    let words = "sample ".repeat(80);
+    let section = |of: &str| format!("{words}\n").repeat(45) + of + "\n";
+    let note = format!(
+        "# Weak\n{}# Best\n{}",
+        section("the kiln and the glaze").repeat(6),
+        section("a glaze runs in the kiln at cone nine")
+    );
+    write("note.md", &note).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+    let answer = said("model.rs open the refresh while indexing");
+    let first = answer.lines().find(|l| l.starts_with("### "));
+    assert!(
+        first.is_some_and(|l| l.starts_with("### `model.rs`")),
+        "{answer}"
+    );
+    let whole = answer.lines().filter(|l| l.ends_with("    step();"));
+    assert!(whole.count() >= 180, "{answer}");
+    assert!(!answer.contains("Blast radius"), "{answer}");
+    let answer = said("where does glaze run in a kiln at cone nine");
+    assert!(
+        answer.contains("\ta glaze runs in the kiln at cone nine\n"),
+        "{answer}"
+    );
+    c.close();
+}
+
 /// Use `build-aux/fake-lsp.py` to test precise language-server callers and a trait's
 /// implementations, and fallback when a server is unavailable, still loading or answers nothing.
 #[test]

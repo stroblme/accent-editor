@@ -42,8 +42,10 @@ const WHOLE: usize = 40;
 const AROUND: usize = 2;
 /// Lines shown for unmatched files and the head of long declarations.
 const HEAD: usize = 8;
-/// Show declarations up to this length in full, including up to [`DOC`] preceding lines.
+/// Show declarations up to this length in full, longer in a file the question asks its words of,
+/// including up to [`DOC`] preceding lines.
 const SYMBOL: usize = 60;
+const SYMBOL_ASKED: usize = 200;
 const DOC: usize = 12;
 /// Initial limits for outline lines, links, backlinks, and tags on each card.
 const LIST: usize = 8;
@@ -88,7 +90,8 @@ const USES: &[&str] = &[
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct ExploreArgs {
     /// What to explore: a question in plain words, names, vault paths, `[[links]]`, `#tags` or a
-    /// `"quoted phrase"`, found as one literal text, in any mix.
+    /// `"quoted phrase"`, found as one literal text, in any mix. A path beside words asks them of
+    /// that file first, and `who calls name` lists its callers.
     query: String,
     /// Most characters to answer with: 16000 when left out, 4000 to 24000.
     max_chars: Option<usize>,
@@ -135,12 +138,14 @@ struct Found {
     score: f64,
     /// Lines holding a word.
     hits: usize,
-    /// The 1-based lines of its best passages.
-    lines: BTreeSet<usize>,
+    /// The 1-based lines of its best passages, the best first.
+    lines: Vec<usize>,
     /// Byte offsets of the headings holding one.
     headings: Vec<usize>,
     /// Number of top files linked to or from this file, when at least two.
     near: usize,
+    /// Whether the question names it beside other words, which are then asked of it first.
+    asked: bool,
     /// Whether a tag the question names is on it.
     tagged: bool,
     title: Option<String>,
@@ -208,6 +213,7 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     }
     out.push_str(&format!("{}, best first.\n\n", count(found.len(), "file")));
     out.push_str(&graph.summary);
+    let asked = found.iter().filter(|(_, f)| f.asked).count();
     // Cards in rank order while they fit beside a line for each of the files after them, which
     // the first card that does not fit leaves to that list.
     let cap = (budget / 4).max(2_000);
@@ -218,6 +224,8 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
             let whole = files_alone && i < q.pins.len();
             let cap = match whole {
                 true => room / (q.pins.len() - i),
+                // What the question asks of a file it names comes before what others hold.
+                false if f.asked => cap.max(3 * budget / 4 / asked).min(room),
                 false => cap.min(room),
             };
             let card = card(s, rel, f, cap, whole)?;
@@ -271,7 +279,7 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
 }
 
 /// Where to look next in a file no card shows, each with its line: the declarations the question
-/// reaches or its words are found in, then the headings holding its words.
+/// reaches or its words are found in, or the sections, then the headings holding its words.
 fn pointers(s: &Shared, rel: &str, f: &Found) -> Result<Vec<String>, String> {
     let declared = match code::lang_of(rel) {
         Some(_) => s.vault.file_symbols(rel).map_err(fail)?,
@@ -289,17 +297,37 @@ fn pointers(s: &Shared, rel: &str, f: &Found) -> Result<Vec<String>, String> {
             out.push(at);
         }
     }
+    out.extend(sections(s, rel, &f.lines));
     let heads = s.lines(f.headings.iter().map(|&b| (rel.to_string(), b)));
     for (_, line, text) in heads {
-        out.push(format!(
-            "{}:{line}",
-            text.trim_start_matches(['#', '*']).trim()
-        ));
+        let name = text.trim_start_matches(['#', '*']).trim();
+        let named = |o: &String| o.rsplit_once(':').is_some_and(|(n, _)| n == name);
+        if !out.iter().any(named) {
+            out.push(format!("{name}:{line}"));
+        }
     }
     let more = out.len().saturating_sub(POINTERS);
     out.truncate(POINTERS);
     out.extend((more > 0).then(|| format!("+{more}")));
     Ok(out)
+}
+
+/// The sections of a note `lines` are in, each once with the first of them in it.
+fn sections(s: &Shared, rel: &str, lines: &[usize]) -> Vec<String> {
+    let text = match outlined(rel) && !lines.is_empty() {
+        true => s.text(rel).map(|t| t.text).unwrap_or_default(),
+        false => return Vec::new(),
+    };
+    let headings = Syntax::of(rel).analyze(&text).headings;
+    let starts: Vec<usize> = (headings.iter())
+        .map(|h| text[..h.range.start].matches('\n').count() + 1)
+        .collect();
+    let mut seen = HashSet::new();
+    (lines.iter())
+        .filter_map(|n| Some((starts.partition_point(|at| at <= n).checked_sub(1)?, n)))
+        .filter(|(i, _)| seen.insert(*i))
+        .map(|(i, n)| format!("{}:{n}", headings[i].text))
+        .collect()
 }
 
 /// Parse explicit paths, `[[links]]`, and `#tags`; search the remaining significant words.
@@ -576,7 +604,17 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     let mut shown = |rel: &str| *cache.entry(rel.to_string()).or_insert_with(|| s.shown(rel));
 
     for (i, rel) in q.pins.iter().enumerate() {
-        found.entry(rel.clone()).or_default().score += 100.0 - i as f64;
+        let e = found.entry(rel.clone()).or_default();
+        e.score += 100.0 - i as f64;
+        e.asked = !q.words.is_empty();
+        if e.asked && code::lang_of(rel).is_some() {
+            // Its declarations the words name, in the words' order.
+            let declared = s.vault.file_symbols(rel).map_err(fail)?;
+            for word in &q.words {
+                let named = declared.iter().filter(|c| c.name.to_lowercase() == *word);
+                e.symbols.extend(named.cloned());
+            }
+        }
     }
     // A declaration named comes right after a file named.
     let mut seeds = graph::seeds(&q.names, false);
@@ -599,7 +637,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     // index"; one named by two words or more is followed as one the question names, where it
     // names or quotes nothing.
     if !q.words.is_empty() {
-        let unnamed = q.names.is_empty() && q.quoted.is_empty();
+        let unnamed = q.names.is_empty() && q.quoted.is_empty() && q.pins.is_empty();
         let single = q.words.iter().filter(|w| !w.contains(' '));
         let single: Vec<String> = single.cloned().collect();
         let named = s.vault.symbols_by_words(&single, 12).map_err(fail)?;
@@ -903,8 +941,9 @@ fn card(s: &Shared, rel: &str, f: &Found, cap: usize, whole: bool) -> Result<Str
     list(&mut out, "Links out", links.collect(), max);
     backlinks(s, rel, &mut out, max)?;
 
-    let mut lines = f.lines.clone();
-    lines.extend(f.headings.iter().map(|&b| line_of(b)));
+    let mut ranked = f.lines.clone();
+    ranked.extend(f.headings.iter().map(|&b| line_of(b)));
+    let lines: BTreeSet<usize> = ranked.iter().copied().collect();
     let all: Vec<&str> = text.lines().collect();
     let fence = "`".repeat(longest_tick_run(&text).max(2) + 1);
     let cut = format!("... (cut: read_note `{rel}` for the rest)\n");
@@ -912,10 +951,14 @@ fn card(s: &Shared, rel: &str, f: &Found, cap: usize, whole: bool) -> Result<Str
     #[allow(clippy::single_range_in_vec_init)]
     let ranges = match (whole, symbols.is_empty()) {
         (true, _) => vec![1..=all.len().max(1)],
-        (false, true) => shown_lines(all.len(), &heads, &lines),
-        (false, false) => {
+        (false, none) => {
             let room = cap.saturating_sub(out.len() + 2 * fence.len() + cut.len() + 20);
-            fitting(code_lines(&all, &symbols, &f.symbols, &lines), &all, room)
+            let long = if f.asked { SYMBOL_ASKED } else { SYMBOL };
+            let ranges = match none {
+                true => shown_lines(all.len(), &heads, &ranked),
+                false => code_lines(&all, &symbols, &f.symbols, &lines, long),
+            };
+            fitting(ranges, &all, &lines, room)
         }
     };
     let lang = match (note, source_view) {
@@ -1003,9 +1046,9 @@ fn list(out: &mut String, title: &str, rows: Vec<String>, max: usize) {
     }
 }
 
-/// Choose 1-based line ranges around matches, showing short sections whole and long
+/// Choose 1-based line ranges around matches in their order, showing short sections whole and long
 /// sections around matches. Show the file head when nothing matches.
-fn shown_lines(len: usize, heads: &[usize], found: &BTreeSet<usize>) -> Vec<RangeInclusive<usize>> {
+fn shown_lines(len: usize, heads: &[usize], found: &[usize]) -> Vec<RangeInclusive<usize>> {
     if len == 0 {
         return Vec::new();
     }
@@ -1016,26 +1059,27 @@ fn shown_lines(len: usize, heads: &[usize], found: &BTreeSet<usize>) -> Vec<Rang
         match end - start < WHOLE {
             true => ranges.push(start..=end),
             false => {
-                ranges.push(start..=start);
                 ranges.push(n.saturating_sub(AROUND).max(start)..=(n + AROUND).min(end));
+                ranges.push(start..=start);
             }
         }
     }
     if ranges.is_empty() {
         ranges.push(1..=len.min(HEAD));
     }
-    merge(ranges)
+    ranges
 }
 
 /// Choose 1-based ranges for named declarations and matches, including preceding docs and
 /// attributes, in the order they matter: the declarations `show` names first, in its order, then
-/// those the matches are in, then the matches outside any. Abbreviate long declarations and
-/// show context for unmatched lines.
+/// those the matches are in, then the matches outside any. Abbreviate declarations of more than
+/// `long` lines and show context for unmatched lines.
 fn code_lines(
     all: &[&str],
     symbols: &[CodeSymbol],
     show: &[CodeSymbol],
     found: &BTreeSet<usize>,
+    long: usize,
 ) -> Vec<RangeInclusive<usize>> {
     let len = all.len();
     let mut ranges: Vec<RangeInclusive<usize>> = Vec::new();
@@ -1059,7 +1103,7 @@ fn code_lines(
         while start > 1 && start + DOC > line && is_preamble(all[start - 2]) {
             start -= 1;
         }
-        if end - start < SYMBOL {
+        if end - start < long {
             ranges.push(start..=end);
             continue;
         }
@@ -1077,20 +1121,29 @@ fn code_lines(
 }
 
 /// `ranges` in their order while their lines fit `room` characters together, the first whatever
-/// its length, merged into line order.
+/// its length, merged into line order; a line `found` is shown longer.
 fn fitting(
     ranges: Vec<RangeInclusive<usize>>,
     all: &[&str],
+    found: &BTreeSet<usize>,
     room: usize,
 ) -> Vec<RangeInclusive<usize>> {
     // A line costs its number, a tab and a newline beside its text; a run, its gap line.
     let cost = |r: &RangeInclusive<usize>| -> usize {
-        let lines = r.clone().filter_map(|n| all.get(n - 1));
-        lines.map(|l| l.len().min(LINE) + 8).sum::<usize>() + 14
+        let lines = r.clone().filter_map(|n| Some((n, all.get(n - 1)?)));
+        let shown = |n| if found.contains(&n) { FOUND_LINE } else { LINE };
+        let lines = lines.map(|(n, l)| l.len().min(shown(n)) + 8);
+        lines.sum::<usize>() + 14
     };
     let mut used = 0;
-    let mut kept = Vec::new();
+    let mut kept: Vec<RangeInclusive<usize>> = Vec::new();
     for r in ranges {
+        if kept
+            .iter()
+            .any(|k| k.contains(r.start()) && k.contains(r.end()))
+        {
+            continue;
+        }
         let c = cost(&r);
         if kept.is_empty() || used + c <= room {
             used += c;
@@ -1143,11 +1196,10 @@ mod tests {
     // A section's lines are a range, and a list of one of them is what some cases expect.
     #[allow(clippy::single_range_in_vec_init)]
     fn sections_are_shown_whole_or_around_the_line() {
-        let found: BTreeSet<usize> = [5, 6].into();
-        assert_eq!(shown_lines(20, &[1, 4, 10], &found), [4..=9]);
-        let found: BTreeSet<usize> = [60].into();
-        assert_eq!(shown_lines(100, &[1, 2], &found), [2..=2, 58..=62]);
-        assert_eq!(shown_lines(30, &[], &BTreeSet::new()), [1..=HEAD]);
+        let shown = |len, heads: &[usize], found: &[usize]| merge(shown_lines(len, heads, found));
+        assert_eq!(shown(20, &[1, 4, 10], &[6, 5]), [4..=9]);
+        assert_eq!(shown(100, &[1, 2], &[60]), [2..=2, 58..=62]);
+        assert_eq!(shown(30, &[], &[]), [1..=HEAD]);
     }
 
     /// A small card keeps the ranges that matter most, the first whatever the lines above it.
@@ -1155,7 +1207,7 @@ mod tests {
     fn a_small_card_keeps_the_first_range() {
         let all = vec!["x"; 20];
         assert_eq!(
-            fitting(vec![10..=12, 1..=3, 5..=5], &all, 70),
+            fitting(vec![10..=12, 1..=3, 5..=5], &all, &BTreeSet::new(), 70),
             [5..=5, 10..=12]
         );
     }

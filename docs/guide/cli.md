@@ -52,8 +52,9 @@ Diagram rendering also needs the Accent app and a graphical display where the se
 ## Explore and read files
 
 Ask `explore` about names, paths, words, `[[links]]` or `#tags` to get ranked source excerpts with line numbers, outlines, links and call paths.
-Its default code relationships match names within the same language.
-It quotes call sites and lists implementations or subtypes where the scanner finds them.
+A path beside your words asks them of that file first, and `who calls load_page` lists every caller it finds.
+Its default code relationships match names within the same language, and a call that may belong to another declaration of the name is listed apart.
+It also lists implementations or subtypes where the scanner finds them.
 Set `precise` to request a language server's call hierarchy and a trait's implementations when available.
 
 Comparing the same method with [CodeGraph](https://github.com/colbymchenry/codegraph) on seven questions about this repository yields following benchmark results:
