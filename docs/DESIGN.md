@@ -324,6 +324,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A phrase no shown file holds is read as its words.
   A name in a question is a declaration, with what is written before it either the type holding it or the modules it is in (`accent_pdf::content::form`), then an enum's constant (`FileType::Other`), then a module (`org::page`).
   The index keeps no row for a constant, since explore finds it in the body of an enum that writes the name.
+  A name nothing declares, a field, an environment variable or a method a macro writes out, is answered with the lines it is written on, a field with its type, and only one the vault holds nowhere is said not to be declared.
   A file's name or the tail of its path finds the file as its whole path does, and of several files so named those holding the most of the question's other words are shown and the rest named.
   Of a name's declarations the three nearest the question's other names, files and words are followed and the rest named with their lines, and a keyword before a name keeps those of its kind (`fn form`).
   A capitalised word of a sentence may be a word as well as a name (`Open`), so it says little of where the answer is and is followed only where the rest of the question leads to its file.

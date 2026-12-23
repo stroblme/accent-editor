@@ -408,6 +408,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     // The files that the tail of a path or a module's name is, and what names nothing.
     let mut files: Vec<(&str, Vec<String>)> = Vec::new();
     let (mut undeclared, mut unfound) = (Vec::new(), Vec::new());
+    let mut written: Vec<(String, Option<u32>)> = Vec::new();
     let mut plain = false;
     for (i, &token) in tokens.iter().enumerate() {
         if asked && (USES.contains(&token) || !said(token)) {
@@ -461,7 +462,41 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                     continue;
                 }
                 Named::Nothing if named_file(token) => unfound.push(token),
-                Named::Nothing if code => undeclared.push(token),
+                Named::Nothing if code => {
+                    let at = names::written(s, token, |text| {
+                        let mut files: Vec<String> = Vec::new();
+                        for (rel, _) in holding(s, text)? {
+                            if !files.contains(&rel) {
+                                files.push(rel);
+                            }
+                        }
+                        Ok(files)
+                    })?;
+                    // `a.rs:1,12, b.rs:7`.
+                    let mut places: Vec<String> = Vec::new();
+                    for (i, w) in at.iter().enumerate() {
+                        match (places.last_mut(), &w.of) {
+                            (_, Some(ty)) => {
+                                places.push(format!("a field of `{ty}` at {}:{}", w.rel, w.line));
+                            }
+                            (Some(last), _) if at[i - 1].rel == w.rel => {
+                                last.push_str(&format!(",{}", w.line));
+                            }
+                            _ => places.push(format!("{}:{}", w.rel, w.line)),
+                        }
+                    }
+                    let field = at.iter().any(|w| w.of.is_some());
+                    let is = if field {
+                        ""
+                    } else {
+                        "no declaration, and is written at "
+                    };
+                    match few(places) {
+                        Some(places) => q.said.push(format!("`{token}` is {is}{places}.")),
+                        None => undeclared.push(token),
+                    }
+                    written.extend(at.into_iter().map(|w| (w.rel, Some(w.line))));
+                }
                 Named::Nothing => {}
             }
         } else if token.contains('/') && named_file(token) {
@@ -487,6 +522,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     if q.uses {
         q.words.retain(|w| !USES.contains(&w.as_str()));
     }
+    q.quoted.extend(written);
     for (what, names) in [
         ("Nothing is declared as", undeclared),
         ("No file is called", unfound),

@@ -158,20 +158,93 @@ fn follows(before: &[&str], path: &[&str]) -> bool {
 /// none: `Event::FileChanged` for `FileChanged`.
 fn constants(s: &Shared, before: &[&str], name: &str) -> Result<Vec<CodeSymbol>, String> {
     let mut enums: Vec<CodeSymbol> = Vec::new();
-    match before.split_last() {
-        Some((ty, before)) => {
-            enums = s.vault.find_symbols(ty, DECLARED).map_err(fail)?;
-            enums.retain(|e| e.name == *ty && under(before, &e.rel_path));
-        }
-        None if name.starts_with(char::is_uppercase) => {
+    match before {
+        [_, ..] => enums = types(s, before)?,
+        [] if name.starts_with(char::is_uppercase) => {
             for lang in ENUMS {
                 let found = s.vault.mentions(name, lang, false, WRITTEN).map_err(fail)?;
                 enums.extend(found.into_iter().filter_map(|m| m.symbol));
             }
         }
-        None => {}
+        [] => {}
     }
     Ok(entries(s, enums.iter(), name))
+}
+
+/// The types the path `before` a name ends in.
+fn types(s: &Shared, before: &[&str]) -> Result<Vec<CodeSymbol>, String> {
+    let Some((ty, before)) = before.split_last() else {
+        return Ok(Vec::new());
+    };
+    let mut found = s.vault.find_symbols(ty, DECLARED).map_err(fail)?;
+    found.retain(|c| c.name == *ty && under(before, &c.rel_path) && s.shown(&c.rel_path));
+    Ok(found)
+}
+
+/// Where a name nothing declares is written, and the type it is a field of there.
+pub(super) struct Written {
+    pub rel: String,
+    pub line: u32,
+    pub of: Option<String>,
+}
+
+/// Where `name` is written, which nothing declares: in the code of the files declaring the type
+/// before it, what a macro writes out among them, and else as one text in any of `holding`'s
+/// files. A field is told by the `:` after it in its type's body, and leaves out the other places.
+pub(super) fn written(
+    s: &Shared,
+    name: &str,
+    holding: impl Fn(&str) -> Result<Vec<String>, String>,
+) -> Result<Vec<Written>, String> {
+    let parts: Vec<&str> = name.split([':', '.']).filter(|p| !p.is_empty()).collect();
+    let (bare, before) = parts.split_last().unwrap_or((&name, &[]));
+    let mut files: Vec<String> = Vec::new();
+    for ty in types(s, before)? {
+        if !files.contains(&ty.rel_path) {
+            files.push(ty.rel_path);
+        }
+    }
+    let typed = !files.is_empty();
+    if !typed {
+        files = holding(name)?;
+    }
+    let text = if typed { bare } else { name };
+    let mut out: Vec<Written> = Vec::new();
+    for rel in files {
+        let Ok(body) = s.text(&rel).map(|t| t.text) else {
+            continue;
+        };
+        let lang = code::lang_of(&rel);
+        let declared = s.vault.file_symbols(&rel).map_err(fail)?;
+        let body = match lang.filter(|_| typed) {
+            Some(lang) => code::mask_uses(lang, &body),
+            None => body,
+        };
+        for (line, row) in (1..).zip(body.lines()) {
+            let ident = |c: char| c.is_alphanumeric() || c == '_';
+            let Some(after) = row.match_indices(text).find_map(|(i, _)| {
+                let after = &row[i + text.len()..];
+                (!row[..i].ends_with(ident) && !after.starts_with(ident)).then_some(after)
+            }) else {
+                continue;
+            };
+            let inner = declared
+                .iter()
+                .filter(|c| c.line <= line && line <= c.end_line);
+            let of = inner.min_by_key(|c| c.end_line - c.line).filter(|c| {
+                matches!(c.kind, SymbolKind::Struct | SymbolKind::Class)
+                    && after.trim_start().starts_with(':')
+                    && !after.trim_start().starts_with("::")
+                    && before.last().is_none_or(|ty| c.name == *ty)
+            });
+            let (rel, of) = (rel.clone(), of.map(|c| c.name.clone()));
+            out.push(Written { rel, line, of });
+        }
+    }
+    if out.iter().any(|w| w.of.is_some()) {
+        out.retain(|w| w.of.is_some());
+    }
+    Ok(out)
 }
 
 /// The constants called `name` of the enums among `symbols`.

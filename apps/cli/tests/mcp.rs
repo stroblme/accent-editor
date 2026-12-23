@@ -1226,6 +1226,43 @@ fn explore_finds_constants_modules_and_files_by_name() {
     c.close();
 }
 
+/// A name nothing declares is said to be the field, the text or the line of a macro it is, and one
+/// that is nowhere is not.
+#[test]
+fn explore_says_where_a_name_nothing_declares_is_written() {
+    let scratch = Scratch::new("written");
+    std::fs::write(
+        scratch.dir.join("vault/lib.rs"),
+        "pub struct App {\n    /// The copies.\n    pub(crate) fetching: u8,\n}\n\nimpl App {\n    \
+         fn go(&self) -> u8 {\n        let App { fetching: n } = self;\n        *n\n    }\n}\n\n\
+         methods! {\n    find_all(query: str);\n}\n\nfn drill() {\n    \
+         std::env::var(\"APP_DRILL\");\n}\n",
+    )
+    .unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    for (query, is) in [
+        (
+            "App::fetching",
+            "`App::fetching` is a field of `App` at lib.rs:3.\n",
+        ),
+        (
+            "App::find_all",
+            "`App::find_all` is no declaration, and is written at lib.rs:14.\n",
+        ),
+        (
+            "APP_DRILL",
+            "`APP_DRILL` is no declaration, and is written at lib.rs:18.\n",
+        ),
+        ("App::copies", "Nothing is declared as `App::copies`.\n"),
+    ] {
+        let said = c.call("explore", json!({ "query": query })).0.remove(0);
+        assert!(said.contains(is), "{is:?} not in {said}");
+        assert!(said.contains("### `lib.rs`"), "{said}");
+    }
+    c.close();
+}
+
 /// Of several declarations of a name, a use is the one's that its path, its receiver's type or
 /// the imports of its file say, and one that nothing says is counted apart; a test reached by the
 /// name alone is not claimed.
