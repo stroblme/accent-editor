@@ -48,12 +48,13 @@ impl Holder {
         Some(holder)
     }
 
+    /// Until the holder takes connections, which it does only after its socket's file is there.
     fn await_socket(&self) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.socket().exists() {
+        while UnixStream::connect(self.socket()).is_err() {
             assert!(
                 Instant::now() < deadline,
-                "the holder never made its socket"
+                "the holder never took a connection"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
