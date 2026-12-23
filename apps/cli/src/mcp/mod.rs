@@ -14,8 +14,12 @@ use accent_core::scope::Scope;
 use accent_core::template;
 use anyhow::{Result, bail};
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, ServiceExt, tool_handler};
+use rmcp::model::{
+    CallToolResult, ContentBlock, Implementation, InitializeRequestParams, InitializeResult,
+    ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, ServiceExt, tool_handler};
 use serde_json::Value;
 
 mod explore;
@@ -43,17 +47,10 @@ const INSTRUCTIONS: &str = "The notes of one accent vault: markdown files linked
 /// Serve the vault at `root`, its index at `db`, until stdin closes; `read_only` leaves out the
 /// tools that write.
 pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<()> {
-    // Before `Config::load`, which reads a broken file as no config at all.
-    // Jobs and terminals read what the files show, which is the scope alone in a sandbox.
-    let scope = Scope::load(root)?;
-    let real = root.canonicalize()?;
-    if allow_jobs && scope.as_ref().is_some_and(|s| !s.sealed(&real)) {
-        bail!(
-            "--allow-jobs is refused while agent_dirs limits what an agent sees of {}, outside \
-             `accent-cli sandbox`: a job or a terminal reads the whole vault",
-            root.display()
-        );
-    }
+    let scope = match scope(root, allow_jobs) {
+        Ok(scope) => scope,
+        Err(why) => refuse(why),
+    };
     let cfg = Config::load().local_vault(root);
     let (vault, events) = Vault::open_at(root, db, cfg)?;
     let ready = Arc::new(Ready::default());
@@ -101,6 +98,45 @@ pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<
     // blocks on the runtime and so must not happen on one of its threads.
     drop(shared);
     served
+}
+
+/// The scope to serve `root` with, or why the server must not start at all.
+fn scope(root: &Path, allow_jobs: bool) -> Result<Option<Scope>> {
+    // Before `Config::load`, which reads a broken file as no config at all.
+    let scope = Scope::checked(root)?;
+    // Jobs and terminals read what the files show, which is the scope alone in a sandbox.
+    let real = root.canonicalize()?;
+    if allow_jobs && scope.as_ref().is_some_and(|s| !s.sealed(&real)) {
+        bail!(
+            "--allow-jobs is refused while agent_dirs limits what an agent sees of {}, outside \
+             `accent-cli sandbox`: a job or a terminal reads the whole vault",
+            root.display()
+        );
+    }
+    Ok(scope)
+}
+
+/// Say `why` the server does not start on stderr, at once for whoever runs it by hand, and as the
+/// answer to the client's `initialize`, which a client shows where it says a server failed.
+fn refuse(why: anyhow::Error) -> ! {
+    eprintln!("Error: {why:#}");
+    let refused = Refused(format!("{why:#}"));
+    // Whatever it ends with, a client gone or never asking, the reason is said.
+    let _ = accent_lsp::runtime().block_on(async { refused.serve(rmcp::transport::stdio()).await });
+    std::process::exit(1)
+}
+
+/// A server that starts no session: its answer to `initialize` is why.
+struct Refused(String);
+
+impl ServerHandler for Refused {
+    async fn initialize(
+        &self,
+        _: InitializeRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, rmcp::ErrorData> {
+        Err(rmcp::ErrorData::internal_error(self.0.clone(), None))
+    }
 }
 
 /// Whether the initial index walk has completed.

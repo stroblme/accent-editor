@@ -119,6 +119,26 @@ impl App {
         let file = Scope::limits(root.as_deref().unwrap_or(Path::new("/")))?;
         Ok(root.is_some_and(|root| file || self.config.borrow().vault(&root).agent_dirs.is_some()))
     }
+
+    /// Raise the banner while an agent is refused this vault, one on this machine, for a
+    /// `config.toml` accent moved aside that names `agent_dirs`, by the files as the MCP server
+    /// reads them (`Scope::checked`). A remote vault's host reads its own.
+    pub(crate) fn show_broken_limit(&self) {
+        let root = self.vault().filter(|v| !v.is_remote()).map(|v| v.root());
+        let refused = accent_core::config::broken_limits()
+            && root.is_some_and(|root| Scope::checked(&root).is_err());
+        self.broken_limit.set_revealed(refused);
+    }
+
+    /// The banner's Open: the file moved aside in a tab after `config.toml`'s, so its limit can be
+    /// carried over by hand.
+    pub(crate) fn open_broken_config(self: &Rc<Self>) {
+        let config = accent_core::config::config_path();
+        if config.is_file() {
+            self.open_path(&config.to_string_lossy());
+        }
+        self.open_path(&accent_core::config::broken_path().to_string_lossy());
+    }
 }
 
 #[cfg(test)]

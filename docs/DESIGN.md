@@ -344,6 +344,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A path is checked as written before any file is looked at, then where a symlink takes it, so a hidden file answers as a missing one does, whether it is there or not, and the folders on the way to a listed one show nothing but that way.
   A hidden template is a missing template, and a link from a shown note to a hidden one reads as a link to a missing note.
   `--allow-jobs` is refused while a scope is set, since a job or a held terminal reads the whole vault, and a `config.toml` that does not parse stops the server instead of serving the vault unscoped.
+  So does one accent has moved aside (Preferences) while it names `agent_dirs` and the vault has no limit of its own, the rule Run Sandboxed holds to (`Scope::checked`), and the server says why on stderr and in its answer to `initialize`, which a client shows where it says the server failed (user decision 2026-12-23).
   What the scope does not hide is a shown note's text naming a hidden note in a link, and `missing_notes` leaving out a link whose target is hidden.
   An empty list shows the agent nothing, and only a vault without `agent_dirs` is unscoped.
   A list written under a link to the vault holds for it too.
@@ -1070,7 +1071,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   So a limit set here runs the command sandboxed or not at all, failing with the reason in its tab where bubblewrap does not run or where `accent-cli` reads another file without the limit, as the Flatpak's does on the host.
   A remote vault's host decides by its own `config.toml`, which `attach --sandbox-if-limited` reads there once, before it asks the holder for the command.
   A `config.toml` that does not parse is never taken for no limit and runs nothing, the app saying so in a toast and the host in the tab.
-  Neither is one accent has moved aside for that (Preferences), as long as it names `agent_dirs` and the vault has no limit now, since nobody can read whose they are (`Scope::limits`).
+  Neither is one accent has moved aside for that (Preferences), as long as it names `agent_dirs` and the vault has no limit now, since nobody can read whose they are (`Scope::checked`).
   The tab closes when the command exits 0; any other end keeps it, its output and a last line saying how (`[Exited with code 1]`, a signal being 128 and its number, as a shell reports one), until its ×.
   Only the first attach starts the command: a reconnect or a restored session takes it up only while it runs (`attach --existing`), so one that ended while no window held it is dropped, never started again, its tab closing at once, behind another too. The session marks its shell with the command's name (`ShellPlace::command`).
   An attach whose holder goes away mid-run takes the command up the same way, so a holder killed with it leaves the tab saying `[Exited with code 254]` rather than running it twice.
@@ -1453,7 +1454,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   accent's own write changes only the keys it changed, through `toml_edit` (user decision 2026-10-28), so the file's comments, order and formatting stay as the user wrote them; a key at its default the file leaves out stays out, and a key the config does not hold (a retired one) goes.
   An open Preferences dialog has its rows set to what was taken in, as Restore Defaults does, and a row set so writes nothing back.
 - A file that does not parse is neither taken in nor written over: a toast and a log line say so once for each break, a file put back as accent last wrote it being mended, accent keeps its running settings, and what changes meanwhile is written once the file parses again, or lost if accent quits first.
-  Only a file that fails to parse at startup is moved aside to `config.toml.broken`.
+  Only a file that fails to parse at startup is moved aside to `config.toml.broken`, and never over one there that names `agent_dirs`, which is the one trace of a limit, so the new file then stays where it is and is never written over (user decision 2026-12-23).
+  While such a file is there, a window of a vault on this machine with no limit of its own says so in a banner, "Agents are refused here, as config.toml.broken limits them but does not parse", whose Open shows the file in a tab after `config.toml`'s to carry the limit over, and the banner goes once the file is restored or deleted.
 
 ### Tooltips
 
@@ -3115,6 +3117,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   Its toast offers Undo, which writes back what each file held unless it changed since, naming the file it left alone (or counting them, where several were); there is one undo, the last rewrite's, and none past 64 MB of rewritten files, which the question says.
   So a rewrite's toast takes the place of the one before it, whose Undo would now undo the newer rewrite.
 - A remote vault that stops answering is a banner across the window, every tab being affected and the state lasting.
+  So is a limit nobody can read, a `config.toml.broken` naming `agent_dirs` over a vault with no limit of its own (Preferences).
   So is a vault whose worker is gone ("This vault is no longer watched or indexed", Reload Window; Reopen on Android), no restart in place: a panic that recurs on the same file would loop. A reconnect takes it down, its new server being a new worker.
   A link that was up comes back on its own: the banner counts down to each attempt ("Lost the connection to host · Reconnecting in 8 s") after 1, 2, 4, 8 and 16 s, then every 30 s, each with `BatchMode=yes`, so it never raises a passphrase dialog over the reader's work.
   Its button, Reconnect Now, is the one attempt that may ask.

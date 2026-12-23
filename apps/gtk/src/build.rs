@@ -90,6 +90,12 @@ pub fn build_window(
         .button_label("Reload Window")
         .action_name("win.reload-window")
         .build();
+    // Hidden until a `config.toml` moved aside names `agent_dirs` while this vault has no limit
+    // of its own (`App::show_broken_limit`).
+    let broken_limit = adw::Banner::builder()
+        .title("Agents are refused here, as config.toml.broken limits them but does not parse")
+        .button_label("Open")
+        .build();
     // Hidden until the first `Progress`, so a warm start that never reports one never shows it.
     // Going visible costs the content 4 px once, at the moment indexing ends; a `GtkRevealer`
     // would slide it away instead if that ever reads as a jump.
@@ -231,6 +237,7 @@ pub fn build_window(
     toolbar.add_top_bar(&header);
     toolbar.add_top_bar(&connection);
     toolbar.add_top_bar(&unwatched);
+    toolbar.add_top_bar(&broken_limit);
     // A bottom bar rather than a row inside the content: presentation mode takes it away with the
     // header for one line, and the find bar and the terminal panel stack above it.
     toolbar.add_bottom_bar(statusbar.widget());
@@ -292,6 +299,7 @@ pub fn build_window(
         #[cfg(feature = "bench")]
         toasted: Cell::new(0),
         unwatched,
+        broken_limit,
         retry: reconnect::Retry::new(connection),
         connect,
         corpus: RefCell::new(Corpus::default()),
@@ -399,6 +407,12 @@ pub fn build_window(
         app,
         move || app.reconnect_now()
     ));
+    app.broken_limit.connect_button_clicked(glib::clone!(
+        #[weak(rename_to = app)]
+        app,
+        move |_| app.open_broken_config()
+    ));
+    app.show_broken_limit();
 
     wire_pane(&app, &first);
 

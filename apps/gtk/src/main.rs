@@ -231,6 +231,7 @@ fn main() -> glib::ExitCode {
         config: Rc::new(RefCell::new(config)),
         config_write: RefCell::new(None),
         config_monitor: RefCell::new(None),
+        aside_monitor: RefCell::new(None),
         config_broken: Cell::new(false),
         windows: RefCell::new(Vec::new()),
         start: glib::WeakRef::new(),
@@ -318,6 +319,9 @@ struct App {
     toasted: Cell<usize>,
     /// Persistent banner once the vault's worker is gone, offering Reload Window.
     unwatched: adw::Banner,
+    /// Persistent banner while agents are refused the vault for a limit nobody can read
+    /// ([`App::show_broken_limit`]).
+    broken_limit: adw::Banner,
     /// The banner a remote vault that stops answering puts up, and the automatic reconnect it
     /// counts down to.
     retry: reconnect::Retry,

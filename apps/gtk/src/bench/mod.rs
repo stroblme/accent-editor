@@ -312,7 +312,8 @@ use user_commands::bench_commands;
 ///   XTEST; `open` then `back`: on one scratch state, only a command still running comes back;
 ///   `prefs`: Preferences → Commands. Its shells are real: a scratch `HOME`, as for `HOLD`.
 /// - `ACCENT_BENCH_CONFIG=reread`: a `config.toml` that stops parsing is told once, and again
-///   after it went back to what accent wrote and broke once more (`config_file::bench_config`).
+///   after it went back to what accent wrote and broke once more; `aside`: the banner a
+///   `config.toml.broken` naming `agent_dirs` raises (`config_file::bench_config`).
 /// - `ACCENT_BENCH_EDITOR=prefs`: Preferences → Text Editor lists the editors the login shell
 ///   finds; `open`: files opened, ended and replaced in a terminal editor's tabs; `keys`: the
 ///   chords a terminal editor keeps, through XTEST; `accent`: Open in Accent's Editor and when

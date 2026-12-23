@@ -4,7 +4,7 @@
 use std::io::ErrorKind;
 use std::path::{Component, Path};
 
-use crate::config::{Config, broken_path, config_path, vault_hash};
+use crate::config::{Config, broken_limits, broken_path, config_path, vault_hash};
 use crate::{Error, Result};
 
 /// The vault-relative folders an agent is shown, each with all it holds.
@@ -50,25 +50,24 @@ impl Scope {
         Ok(dirs.map(|dirs| Scope::new(&dirs)))
     }
 
-    /// Whether [`load`](Self::load) finds a scope, for a caller about to run an agent plainly
-    /// where there is none. So a file accent has moved aside because it did not parse is an error
-    /// too while it names `agent_dirs`: whose they are, nobody can read.
-    pub fn limits(root: &Path) -> Result<bool> {
-        if Scope::load(root)?.is_some() {
-            return Ok(true);
-        }
-        let aside = broken_path();
-        let named = match std::fs::read(&aside) {
-            Ok(text) => String::from_utf8_lossy(&text).contains("agent_dirs"),
-            Err(e) => e.kind() != ErrorKind::NotFound,
-        };
-        match named {
-            true => Err(Error::Config(format!(
+    /// [`load`](Self::load), for a caller about to show an agent the whole vault where there is no
+    /// scope. So a file accent has moved aside because it did not parse is an error too while it
+    /// names `agent_dirs` ([`broken_limits`]): whose they are, nobody can read.
+    pub fn checked(root: &Path) -> Result<Option<Scope>> {
+        let scope = Scope::load(root)?;
+        if scope.is_none() && broken_limits() {
+            return Err(Error::Config(format!(
                 "{} sets agent_dirs but does not parse, restore or delete it",
-                aside.display()
-            ))),
-            false => Ok(false),
+                broken_path().display()
+            )));
         }
+        Ok(scope)
+    }
+
+    /// Whether [`checked`](Self::checked) finds a scope, for a caller about to run an agent
+    /// plainly where there is none.
+    pub fn limits(root: &Path) -> Result<bool> {
+        Ok(Scope::checked(root)?.is_some())
     }
 
     /// [`load`](Self::load), or the error that refuses to start without it.

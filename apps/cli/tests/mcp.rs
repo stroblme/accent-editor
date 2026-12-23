@@ -1866,42 +1866,93 @@ fn a_scope_shows_its_folders_alone_and_hides_the_rest_as_missing() {
     c.close();
 }
 
+/// Start the server, ask `initialize` and close stdin: what it said on stderr and its answer, or
+/// `None` where it ended well.
+fn refusal(scratch: &Scratch, args: &[&str]) -> Option<(String, Value)> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_accent-cli"))
+        .arg("mcp")
+        .arg("--vault")
+        .arg(scratch.dir.join("vault"))
+        .arg("--db")
+        .arg(scratch.dir.join("index.db"))
+        .args(args)
+        .env("XDG_CONFIG_HOME", scratch.dir.join("config"))
+        .env("XDG_CACHE_HOME", scratch.dir.join("cache"))
+        .env("XDG_STATE_HOME", scratch.dir.join("state"))
+        .env("TMPDIR", &scratch.tmp)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                                "clientInfo": {"name": "test", "version": "0"}}});
+    writeln!(child.stdin.take().unwrap(), "{ask}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let answer = (stdout.lines().next())
+        .and_then(|line| serde_json::from_str(line).ok())
+        .unwrap_or(Value::Null);
+    (!out.status.success()).then(|| (String::from_utf8_lossy(&out.stderr).into_owned(), answer))
+}
+
+/// Whether `answer` is an error whose message holds `text`.
+fn refused_for(answer: &Value, text: &str) -> bool {
+    answer["error"]["message"]
+        .as_str()
+        .is_some_and(|m| m.contains(text))
+}
+
 #[test]
 fn a_scoped_vault_refuses_jobs_and_a_config_it_cannot_read() {
     let scratch = Scratch::new("scope-refusals");
-    let refused = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_accent-cli"))
-            .arg("mcp")
-            .arg("--vault")
-            .arg(scratch.dir.join("vault"))
-            .arg("--db")
-            .arg(scratch.dir.join("index.db"))
-            .args(args)
-            .env("XDG_CONFIG_HOME", scratch.dir.join("config"))
-            .env("XDG_CACHE_HOME", scratch.dir.join("cache"))
-            .env("XDG_STATE_HOME", scratch.dir.join("state"))
-            .env("TMPDIR", &scratch.tmp)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        (!out.status.success()).then(|| String::from_utf8_lossy(&out.stderr).into_owned())
-    };
     scope(&scratch, r#"["Templates"]"#);
-    let why = refused(&["--allow-jobs"]).expect("jobs were served in a scoped vault");
+    let (why, answer) =
+        refusal(&scratch, &["--allow-jobs"]).expect("jobs were served in a scoped vault");
     assert!(why.contains("--allow-jobs is refused"), "{why}");
+    assert!(refused_for(&answer, "--allow-jobs is refused"), "{answer}");
     std::fs::write(
         scratch.dir.join("config/accent/config.toml"),
         "agent_dirs = [",
     )
     .unwrap();
-    assert!(
-        refused(&[]).is_some(),
-        "a config that does not parse served the whole vault"
-    );
+    let (why, answer) =
+        refusal(&scratch, &[]).expect("a config that does not parse served the whole vault");
+    assert!(why.contains("config.toml"), "{why}");
+    assert!(refused_for(&answer, "config.toml"), "{answer}");
     assert!(
         scratch.exists("config/accent/config.toml"),
         "the config was moved aside"
     );
+}
+
+/// A `config.toml` accent moved aside that names `agent_dirs` refuses a vault without a limit of
+/// its own, as Run Sandboxed does, saying why on stderr and in the answer to `initialize`; a vault
+/// with its own limit is served by it, and a file moved aside that names none refuses nothing.
+#[test]
+fn a_limit_moved_aside_refuses_an_unscoped_vault() {
+    let scratch = Scratch::new("scope-aside");
+    let aside = scratch.dir.join("config/accent/config.toml.broken");
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::write(&aside, "agent_dirs = [\"Public\"\n").unwrap();
+    let (why, answer) = refusal(&scratch, &[]).expect("an unscoped vault was served");
+    assert!(why.contains("config.toml.broken"), "{why}");
+    assert!(refused_for(&answer, "config.toml.broken"), "{answer}");
+
+    scope(&scratch, r#"["Templates"]"#);
+    let mut c = Client::start(&scratch, &[]);
+    let init = c.initialize();
+    let said = init["result"]["instructions"].as_str().unwrap_or_default();
+    assert!(said.ends_with("not there for it: Templates."), "{init}");
+    c.close();
+
+    std::fs::remove_file(scratch.dir.join("config/accent/config.toml")).unwrap();
+    std::fs::write(&aside, "recent_vaults = [").unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    let init = c.initialize();
+    assert!(init["result"]["instructions"].is_string(), "{init}");
+    c.close();
 }
 
 #[test]

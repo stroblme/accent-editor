@@ -13,6 +13,9 @@ pub struct Shell {
     /// Watches `config.toml` for someone else's edits ([`Shell::watch_config`]); kept only so it
     /// lives as long as the shell.
     pub config_monitor: RefCell<Option<gio::FileMonitor>>,
+    /// Watches `config.toml.broken`, whose limit the windows' banners follow
+    /// (`App::show_broken_limit`).
+    pub aside_monitor: RefCell<Option<gio::FileMonitor>>,
     /// Suppress repeated invalid-config messages until the file parses again.
     pub config_broken: Cell<bool>,
     /// Sole strong window-state references; `forget` releases vaults and workers after close.
@@ -251,6 +254,20 @@ impl Shell {
 
     /// Watch external config edits; [`Config::reread`] distinguishes echoes of accent's own writes.
     pub fn watch_config(self: &Rc<Self>) {
+        // Every event of `config.toml.broken`, its going included.
+        let aside = gio::File::for_path(accent_core::config::broken_path());
+        match aside.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+            Ok(monitor) => {
+                let shell = Rc::downgrade(self);
+                monitor.connect_changed(move |_, _, _, _| {
+                    if let Some(shell) = shell.upgrade() {
+                        shell.show_broken_limits();
+                    }
+                });
+                self.aside_monitor.replace(Some(monitor));
+            }
+            Err(e) => tracing::warn!("cannot watch config.toml.broken: {e}"),
+        }
         let file = gio::File::for_path(accent_core::config::config_path());
         let monitor = match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
             Ok(monitor) => monitor,
@@ -274,6 +291,8 @@ impl Shell {
     /// Merge valid external config with pending local edits and apply only changes.
     /// Report invalid input once, retain current settings and suspend writes until it parses.
     fn config_file_changed(self: &Rc<Self>) {
+        // Whatever the file holds now, accent's own write included.
+        self.show_broken_limits();
         let reread = self.config.borrow().reread();
         match reread {
             // Back to what accent last wrote, which parses: a second break is told again.
@@ -313,6 +332,13 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// Every window's banner for a limit nobody can read, after either file changed
+    /// (`App::show_broken_limit`).
+    fn show_broken_limits(&self) {
+        let apps: Vec<Rc<App>> = self.windows.borrow().clone();
+        apps.iter().for_each(|app| app.show_broken_limit());
     }
 
     /// Close the vault window and present the start screen first.

@@ -476,6 +476,23 @@ drill_config() {
 		'bench config broken_again broken=true toasts=2'
 }
 
+# A config.toml.broken naming agent_dirs raises a banner on a vault with no limit of its own, which
+# opens it beside config.toml and goes once it is deleted (DESIGN.md, MCP).
+drill_config_aside() {
+	mkdir -p "$XDG_CONFIG_HOME/accent"
+	echo 'spellcheck = true' >"$XDG_CONFIG_HOME/accent/config.toml"
+	printf '[vaults."%s"]\nagent_dirs = ["Public"\n' "$vault" >"$XDG_CONFIG_HOME/accent/config.toml.broken"
+	launch 60 ACCENT_BENCH_CONFIG=aside >"$dir/aside"
+	has "$dir/aside" \
+		'bench config aside start shown=true' \
+		'bench config aside opened ["config.toml", "config.toml.broken"]' \
+		'bench config aside limited shown=false' \
+		'bench config aside unlimited shown=true' \
+		'bench config aside deleted shown=false' \
+		'bench config aside plain shown=false' \
+		'bench config aside named shown=true'
+}
+
 # Its shells are real, so under a scratch HOME, and its editor is build-aux/fake-editor.sh alone,
 # linked in as `nano` and `kak` ahead of the system's on the login shell's PATH.
 drill_editor() {

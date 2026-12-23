@@ -342,6 +342,35 @@ fn broken_config_file_is_default_and_kept_aside_for_the_next_save() {
     );
 }
 
+/// A second start on a file that does not parse leaves the one moved aside alone while it names
+/// `agent_dirs`, the second staying where it is and never written over; without them it moves
+/// aside as the first did.
+#[test]
+fn a_limit_moved_aside_outlives_a_second_broken_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    with_xdg(tmp.path(), || {
+        let (p, aside) = (config_path(), broken_path());
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let limit = "[vaults.\"/v\"]\nagent_dirs = [\"Public\"\n";
+        std::fs::write(&p, limit).unwrap();
+        Config::load();
+        assert_eq!(read(&aside), limit);
+        std::fs::write(&p, "recent_vaults = [ oops").unwrap();
+        assert!(
+            !Config::load().save().unwrap(),
+            "the second file was written over"
+        );
+        assert_eq!(read(&aside), limit, "the limit moved aside was lost");
+        assert_eq!(read(&p), "recent_vaults = [ oops");
+
+        std::fs::write(&aside, "spellcheck = [").unwrap();
+        Config::load();
+        assert_eq!(read(&aside), "recent_vaults = [ oops");
+        assert!(!p.exists());
+    });
+}
+
 #[test]
 fn only_a_parsing_change_of_someone_elses_is_taken_in() {
     let p = Path::new("config.toml");

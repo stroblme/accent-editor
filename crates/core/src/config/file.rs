@@ -9,7 +9,9 @@ impl Config {
     /// Load defaults on a missing or broken config so hand-edit errors cannot prevent startup.
     ///
     /// An invalid file is first moved to `config.toml.broken`, preserving preferences for repair
-    /// before a later save writes defaults.
+    /// before a later save writes defaults. Not over a file there that names `agent_dirs`
+    /// ([`broken_limits`]), the one trace of a limit: then it stays where it is, and
+    /// [`save`](Self::save) refuses to write over a file it has not read.
     pub fn load() -> Config {
         let path = config_path();
         let text = std::fs::read_to_string(&path);
@@ -23,8 +25,14 @@ impl Config {
                 c
             }
             Err(e) => {
-                if path.exists() {
-                    let aside = broken_path();
+                let aside = broken_path();
+                if path.exists() && broken_limits() {
+                    tracing::warn!(
+                        "{}: {e}; using defaults, the file stays where it is, as {} names agent_dirs",
+                        path.display(),
+                        aside.display()
+                    );
+                } else if path.exists() {
                     match std::fs::rename(&path, &aside) {
                         Ok(()) => tracing::warn!(
                             "{}: {e}; using defaults, the file is kept as {}",
@@ -483,6 +491,16 @@ pub fn config_path() -> PathBuf {
 /// Where a `config.toml` that did not parse as accent started is kept ([`Config::load`]).
 pub fn broken_path() -> PathBuf {
     config_path().with_extension("toml.broken")
+}
+
+/// Whether the file at [`broken_path`] names `agent_dirs`, whose vaults nobody can read, so that
+/// an agent is refused a vault without a limit of its own (`Scope::checked`). One that is there but
+/// cannot be read counts.
+pub fn broken_limits() -> bool {
+    match std::fs::read(broken_path()) {
+        Ok(text) => String::from_utf8_lossy(&text).contains("agent_dirs"),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 pub fn state_path(root: &Path) -> PathBuf {
