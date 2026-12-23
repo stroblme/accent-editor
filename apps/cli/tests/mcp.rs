@@ -873,6 +873,37 @@ fn search_qualifiers_read_only_the_links_of_files_it_shows() {
     c.close();
 }
 
+/// A list of rows the limit cut says so, as one the per-file cap cut does on its last row, and a
+/// section names the others of its heading's name.
+#[test]
+fn an_answer_that_leaves_something_out_says_so() {
+    let scratch = Scratch::new("cut");
+    let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
+    write("many.md", &"medlar\n".repeat(7)).unwrap();
+    write("twice.md", "# Notes\nfirst\n# Else\n# Notes\nsecond\n").unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let (said, _) = c.call("search_notes", json!({"query": "medlar"}));
+    let rows: Value = serde_json::from_str(&said[0]).unwrap();
+    assert_eq!(
+        (said.len(), &rows[0]["more"]),
+        (1, &Value::Null),
+        "{said:?}"
+    );
+    assert_eq!(rows.as_array().unwrap().last().unwrap()["more"], 2);
+    let (said, _) = c.call("search_notes", json!({"query": "medlar", "limit": 2}));
+    assert!(said[1].contains("the limit of 2 rows"), "{said:?}");
+
+    let (said, _) = c.call("read_note", json!({"path": "twice.md", "heading": "Notes"}));
+    let head: Value = serde_json::from_str(&said[0]).unwrap();
+    assert_eq!(said[1], "first\n");
+    assert_eq!(
+        head["same_heading"],
+        json!([{"line": 4, "heading": "notes-1"}])
+    );
+    c.close();
+}
+
 /// Explore ranks linked notes, returns whole cards for explicit paths, and respects its budget.
 #[test]
 fn explore_ranks_by_links_and_answers_a_path_with_its_card() {

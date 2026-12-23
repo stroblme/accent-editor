@@ -311,6 +311,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Its tools include `explore`, reads, `render_diagram` and etag-checked writes; `--read-only` omits mutation tools.
   `search_notes` gives a PDF's rows a 1-based `page` and no line, one a page, and `accent-cli search` writes one as `paper.pdf#page=12`.
   Both read the Search pane's query language (Architecture, A query is one text and qualifiers), its grammar in the tool's description, and a qualifier they cannot read is the tool's error. Qualifiers alone give rows with no line and an empty snippet.
+  `search_notes` says in a second text when its `limit` left rows out, and a file's last row counts in `more` the occurrences past the few it lists, so an agent never takes a cut list for a whole one.
   `read_note` and `explore` read a PDF as the text the index holds of it, each page under a `--- page N ---` line (1-based), without an etag; a PDF it holds none of, scanned or not read yet, says so.
   `--allow-jobs` opts into detached direct-argv jobs and held PTY terminals: start, list, cursor read and stop, plus literal terminal input. A shell command needs explicit `sh -lc`. Finished jobs remain for seven days; each job keeps a rolling 16 MiB output tail with byte offsets and a gap when earlier output was dropped. In read-only mode only list and read are available. A GTK terminal appears only after its Share with MCP action and may be revoked; this gates Accent's terminal tools, not arbitrary same-user host commands.
   MCP returns a host-local `attach --existing --vault` command for a detached terminal; it never starts a replacement and is omitted while a terminal is attached elsewhere. Holder lifetime follows the host's login-session policy, so final logout can end shells on some hosts.
@@ -321,6 +322,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `precise` asks the server what implements a trait instead (`textDocument/implementation`, rust-analyzer's `impl` blocks without the subtraits), and the scanner's rows stand, marked as by name, only where it answers nothing.
   Each seed quotes its first call sites with their caller and line, and the closing list points at the declarations and headings to explore next, leaving out the code and text files the question's words found outside any.
   An org file's title (`list_dir`), outline, heading sections (`read_note`, `patch_note`) and anchors (`resolve_link`) are read as org writes them, through `note::Syntax` as the index reads them.
+  A section `read_note` gives lists in `same_heading` the others of its heading's name, each with its line and the slug that reads it.
   `patch_note`'s whole-file `prepend` goes below a note's frontmatter, or below the `#+KEYWORD:` lines and drawers opening an org file.
   An `.ipynb` read returns indexed cell sources by default, without a write etag; `read_note` with `view: "raw"` returns its editable JSON and etag for `write_note`.
   Return partial index or language-server answers with an explicit reason when a cold walk, missing server or timeout prevents a full answer.

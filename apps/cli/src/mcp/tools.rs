@@ -315,8 +315,9 @@ impl Server {
     /// Full-text search over the vault's indexed files for one text, its files best first. Each
     /// row is one occurrence of it: the file, its title, the 1-based line, and a snippet with the
     /// occurrence marked between « and ». A PDF's rows are its pages instead, one a page holding a
-    /// match, with the 1-based `page` and no line. A qualifier that cannot be read is an error
-    /// saying what it takes.
+    /// match, with the 1-based `page` and no line. A file lists its first few, `more` on its last
+    /// row counting the others, and a second text says so where the limit left rows out. A
+    /// qualifier that cannot be read is an error saying what it takes.
     #[tool(annotations(read_only_hint = true))]
     async fn search_notes(
         &self,
@@ -334,11 +335,14 @@ impl Server {
                 .into_iter()
                 .filter(|rel| !s.shown(rel))
                 .collect();
-            let hits = s.first_shown(
-                limit,
+            // One more than is listed says whether the limit cut any.
+            let mut hits = s.first_shown(
+                limit + 1,
                 |n| s.vault.search_hiding(&a.query, n, ignored, &hidden).map_err(fail),
                 |h| &h.rel_path,
             )?;
+            let cut = hits.len() > limit;
+            hits.truncate(limit);
             let rows: Vec<Value> = hits
                 .into_iter()
                 .map(|h| {
@@ -346,10 +350,21 @@ impl Server {
                     if let Some(page) = h.page {
                         row["page"] = json!(page);
                     }
+                    if h.more > 0 {
+                        row["more"] = json!(h.more);
+                    }
                     row
                 })
                 .collect();
-            Ok(answer(json!(rows), partial))
+            let mut said = answer(json!(rows), partial);
+            if cut {
+                said.content.push(ContentBlock::text(format!(
+                    "Cut at the limit of {}, there are more: raise `limit` (100 at most) or narrow \
+                     the query.",
+                    explore::count(limit, "row")
+                )));
+            }
+            Ok(said)
         })
         .await
     }
@@ -357,7 +372,9 @@ impl Server {
     /// Read file text or one heading section, with an etag for writing. An `.ipynb` defaults to
     /// indexed cell sources without a write etag; `view: "raw"` returns editable JSON and its
     /// etag. A PDF returns its indexed text, each page under a `--- page N ---` line, without
-    /// an etag. Images return image data and other binaries return their size.
+    /// an etag. Images return image data and other binaries return their size. `same_heading`
+    /// lists the other sections of the heading's name, each with its line and the slug that
+    /// reads it.
     #[tool(annotations(read_only_hint = true))]
     async fn read_note(
         &self,
@@ -388,11 +405,15 @@ impl Server {
                             (Cow::Owned(text), true)
                         }
                     };
+                    let mut others = Vec::new();
                     let text = match &a.heading {
                         Some(_) if sources => {
                             return Err("heading is unavailable in notebook sources".into());
                         }
-                        Some(heading) => &text[section(&rel, &text, heading)?],
+                        Some(heading) => {
+                            others = namesakes(&rel, &text, heading);
+                            &text[section(&rel, &text, heading)?]
+                        }
                         None => text.as_ref(),
                     };
                     if text.len() as u64 > MAX_OUT {
@@ -413,6 +434,9 @@ impl Server {
                     if t.lossy {
                         // Written back, the replacement characters would replace the bytes.
                         head["lossy"] = json!(true);
+                    }
+                    if !others.is_empty() {
+                        head["same_heading"] = json!(others);
                     }
                     Ok(CallToolResult::success(vec![
                         ContentBlock::text(head.to_string()),
@@ -1034,6 +1058,20 @@ fn section(rel: &str, text: &str, heading: &str) -> Result<Range<usize>, String>
         let names: Vec<&str> = headings.iter().map(|h| h.text.as_str()).collect();
         format!("no heading {heading:?}; the headings are {names:?}")
     })
+}
+
+/// The other headings of `rel` written as the one `heading` names is, each with its 1-based line
+/// and the slug that reads its section.
+fn namesakes(rel: &str, text: &str, heading: &str) -> Vec<Value> {
+    let headings = Syntax::of(rel).analyze(text).headings;
+    let Some(read) = markdown::heading_for(&headings, heading) else {
+        return Vec::new();
+    };
+    let slugs = markdown::slugs(headings.iter().map(|h| h.text.as_str()));
+    (headings.iter().zip(slugs))
+        .filter(|(h, _)| h.text == read.text && h.range != read.range)
+        .map(|(h, slug)| json!({"line": line_at(text, h.range.start).0, "heading": slug}))
+        .collect()
 }
 
 #[cfg(test)]
