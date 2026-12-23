@@ -93,6 +93,64 @@ Their side
 /// query is made one that cannot be read; the note itself is never one of its rows. Between the
 /// last two, its link to a search's results, as Android writes Show Results, is followed: the
 /// Search pane's query and rows. Writes its notes: a scratch vault.
+/// A note's preview read after the vault's `preamble.sty`, there as the vault opens, rendered
+/// again as the file is saved from a tab, written over from outside, goes and comes: how many of
+/// the note's formulas each
+/// step draws, the one naming the preamble's macro shown as its source without it, and how many
+/// its editor warns of.
+async fn preamble(app: &Rc<App>) {
+    const NOTE: &str = "preamble-drill.md";
+    use accent_core::markdown::PREAMBLE;
+    let path = app.root().join(PREAMBLE);
+    if let Err(e) = std::fs::write(app.root().join(NOTE), "# Preamble\n\n$\\R^n$ and $x$\n") {
+        return println!("bench preview preamble wrote=false {e}");
+    }
+    // Once the index has it.
+    glib::timeout_future(Duration::from_millis(2500)).await;
+    app.open_path(NOTE);
+    super::preview::beside(app).await;
+    let Some(rendered) = settled(app).await else {
+        return println!("bench preview preamble none");
+    };
+    let drawn = async |step: &str, want: usize| {
+        let count = || {
+            rendered
+                .preview()
+                .as_ref()
+                .map_or(0, |p| p.formulas().len())
+        };
+        let note = app.open_tabs().into_iter().find(|t| t.rel() == NOTE);
+        let warned = || note.as_ref().map_or(0, |t| t.diagnostics().len());
+        let t = Instant::now();
+        while (count(), warned()) != (want, 2 - want) && t.elapsed() < Duration::from_secs(5) {
+            glib::timeout_future(Duration::from_millis(50)).await;
+        }
+        println!(
+            "bench preview preamble step={step} drawn={} warned={}",
+            count(),
+            warned()
+        );
+    };
+    // The vault's own, there before it opened.
+    drawn("opened", 2).await;
+    app.open_path(PREAMBLE);
+    let t = Instant::now();
+    while app.active().is_none_or(|t| t.rel() != PREAMBLE) && t.elapsed() < Duration::from_secs(5) {
+        glib::timeout_future(Duration::from_millis(50)).await;
+    }
+    if let Some(tab) = app.active().filter(|t| t.rel() == PREAMBLE) {
+        tab.set_text("% \\newcommand{\\R}{\\mathbb{R}}\n");
+        let _ = app.write_tab(&tab, None);
+    }
+    drawn("saved", 1).await;
+    let _ = std::fs::write(&path, "\\def\\R{\\mathbb{R}}\n");
+    drawn("written", 2).await;
+    let _ = std::fs::remove_file(&path);
+    drawn("deleted", 1).await;
+    let _ = std::fs::write(&path, "\\newcommand{\\R}{\\mathbb{R}}\n");
+    drawn("created", 2).await;
+}
+
 async fn saved(app: &Rc<App>) {
     const HOST: &str = "saved-drill.md";
     const LINK: &str = "accent://search/%23drillsaved%20-path%3Afirst";
@@ -183,6 +241,15 @@ pub(super) fn bench_preview(app: &Rc<App>, arg: &str) {
         let app = app.clone();
         glib::spawn_future_local(async move {
             super::tasks::run(&app).await;
+            bench_quit(&app);
+        });
+        return;
+    }
+    if arg == "preamble" {
+        scratch_only(app, "ACCENT_BENCH_PREVIEW=preamble");
+        let app = app.clone();
+        glib::spawn_future_local(async move {
+            preamble(&app).await;
             bench_quit(&app);
         });
         return;
@@ -641,10 +708,12 @@ async fn time(app: &Rc<App>, rel: &str) {
         }
     };
     let page_ms = {
-        let (rel, text) = (rel.to_string(), text.clone());
+        let (rel, text, preamble) = (rel.to_string(), text.clone(), app.preamble.get());
         let t = Instant::now();
         crate::work::off_thread("page", move || {
-            accent_core::note::Syntax::of(&rel).page(&text).len()
+            accent_core::note::Syntax::of(&rel)
+                .page(&text, &preamble)
+                .len()
         })
         .await;
         ms_since(t)

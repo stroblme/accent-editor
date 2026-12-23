@@ -283,7 +283,7 @@ use user_commands::bench_commands;
 ///   each picture's menu and Copy Image.
 /// - `ACCENT_BENCH_ANIMATION=1`: an animated GIF playing in the preview and its tab, and its
 ///   timer stopped where hidden (`animation::bench_animation`).
-/// - `ACCENT_BENCH_PREVIEW=render`: the preview's page of a note it writes, against `preview.expected`; `saved`: a saved search's rows as the vault changes and a link to a search's results followed into the Search pane (a scratch vault); `tasks`: each kind of task box clicked through XTEST, beside its note, alone and presented (a scratch vault, `tasks::run`); `time:<rel>`: its render, patch and scroll
+/// - `ACCENT_BENCH_PREVIEW=render`: the preview's page of a note it writes, against `preview.expected`; `saved`: a saved search's rows as the vault changes and a link to a search's results followed into the Search pane (a scratch vault); `preamble`: the page read after the vault's `preamble.sty`, there as it opens, and rendered again as the file is saved from a tab, written over, goes and comes (a scratch vault holding one); `tasks`: each kind of task box clicked through XTEST, beside its note, alone and presented (a scratch vault, `tasks::run`); `time:<rel>`: its render, patch and scroll
 ///   costs (`native::bench_preview`).
 /// - `ACCENT_BENCH_EBOOK=open`: an ebook written into a scratch vault and read in its tab, its
 ///   Outline, pictures and links, a link to a heading followed through XTEST, the vault left as it

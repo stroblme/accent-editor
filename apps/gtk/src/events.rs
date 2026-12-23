@@ -246,6 +246,7 @@ impl App {
             }
             _ => {}
         }
+        self.follow_preamble(&event);
         if let Some(panel) = self.bibliography.get() {
             panel.follow(&event);
             if panel.changed_by(&event) {

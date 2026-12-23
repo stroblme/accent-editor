@@ -19,7 +19,7 @@ mod table;
 mod task;
 mod uri;
 
-pub use atoms::declarations;
+pub use atoms::{Macros, PREAMBLE};
 /// What an org page's header and a notebook's cells are read for definitions with.
 pub(crate) use atoms::{definitions, may_define};
 pub use blocks::{BlockId, block_ids};
@@ -30,7 +30,7 @@ pub(crate) use from_html::{Syntax, convert, ebook_page, heading};
 pub use from_html::{formatted, from_html, link_destination};
 pub use frontmatter::is_tag_char;
 /// What an org page is built and written with (`crate::org`).
-pub(crate) use html::{Mode, math_error, to_html_file_after, write};
+pub(crate) use html::{Mode, formulas_in, math_error, write};
 pub use html::{math_errors, mathml, to_html, to_html_file};
 /// What org's file links share with a markdown link's path (`crate::org`).
 pub(crate) use links::{Moved, path_key};
@@ -39,8 +39,8 @@ pub use links::{
     path_keys, path_link_keys, pdf_anchor, percent_decode, percent_encode, repage_links,
     rewrite_moved, section, section_end, section_in, slugs, strip_ext,
 };
-pub use page::{Block, Node, Side, declare, page};
-pub(crate) use page::{Part, cut, formulas, math, parts};
+pub use page::{Block, Node, Side, page};
+pub(crate) use page::{Part, cut, declare, formulas, parts};
 /// What an org table shares with a pipe table's layout (`crate::org`).
 pub(crate) use table::{Align, Cell, Rules, Table, split};
 pub use table::{TableEdit, TableKey, in_table, table_key};
@@ -509,7 +509,7 @@ mod tests {
                     "in {t:?}"
                 );
             }
-            let _ = to_html(t);
+            let _ = to_html(t, &Macros::default());
         }
     }
 
@@ -586,7 +586,7 @@ mod tests {
         let doc = "- [ ] \\\n\t-";
         assert_eq!(doc.len(), 10);
         analyze(doc);
-        to_html(doc);
+        to_html(doc, &Macros::default());
     }
 
     #[test]

@@ -21,11 +21,13 @@ pub fn is_file(src: &str) -> bool {
 }
 
 /// Where the diagram `key` (a vault path, or an absolute one outside a vault) reads the pictures
-/// it names by a path, each found once until its file changes.
+/// it names by a path, each found once until its file changes, and the vault's `preamble` its
+/// labels' formulas are read after.
 #[derive(Clone)]
 pub struct Files {
     resolve: Arc<Resolve>,
     key: Arc<str>,
+    preamble: crate::math::Preamble,
     /// By the path as written: the file's key and its copy on this machine, `None` for one that
     /// is not there.
     found: Arc<Mutex<Found>>,
@@ -49,11 +51,12 @@ pub type ReadAt = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 type Found = HashMap<String, Option<(String, PathBuf)>>;
 
 impl Files {
-    /// Read through the vault's `resolve` (`App::asset_resolver`).
-    pub fn new(resolve: Arc<Resolve>, key: &str) -> Files {
+    /// Read through the vault's `resolve` (`App::asset_resolver`), after its `preamble`.
+    pub fn new(resolve: Arc<Resolve>, key: &str, preamble: crate::math::Preamble) -> Files {
         Files {
             resolve,
             key: key.into(),
+            preamble,
             found: Arc::default(),
             at: None,
         }
@@ -63,8 +66,14 @@ impl Files {
     pub fn at(&self, at: &At) -> Files {
         Files {
             at: Some(at.clone()),
-            ..Files::new(self.resolve.clone(), &at.key)
+            ..Files::new(self.resolve.clone(), &at.key, self.preamble.clone())
         }
+    }
+
+    /// The macros of the vault's `preamble.sty`, which the labels' formulas are read after: none
+    /// for a diagram outside the vault.
+    pub fn macros(&self) -> accent_core::markdown::Macros {
+        self.preamble.for_key(&self.key)
     }
 
     /// The revision the pictures are read at, `None` for today's files: what tells a version's
@@ -75,7 +84,7 @@ impl Files {
 
     /// The same vault's pictures for the diagram now at `key`.
     pub fn moved(&self, key: &str) -> Files {
-        Files::new(self.resolve.clone(), key)
+        Files::new(self.resolve.clone(), key, self.preamble.clone())
     }
 
     /// The diagram's key, which tells its pictures from another diagram's of the same name.
@@ -243,7 +252,7 @@ mod tests {
         let resolve: Arc<Resolve> = Arc::new(move |rel: &str| {
             Some((rel.to_string(), root.join(rel))).filter(|f| f.1.is_file())
         });
-        let files = Files::new(resolve, "d/x.drawio");
+        let files = Files::new(resolve, "d/x.drawio", Default::default());
         let mime = |src: &str| files.read(src).map(|(mime, _)| mime);
         assert_eq!(mime("pics/a.png").as_deref(), Some("image/png"));
         assert_eq!(mime("./pics/../pics/a.png").as_deref(), Some("image/png"));
@@ -253,7 +262,11 @@ mod tests {
         assert_eq!(mime("img/lib/clip_art/a.png"), None);
         // Outside a vault, the diagram's own folder is as far as it reads.
         let loose = vault.path().join("d/x.drawio");
-        let files = Files::new(Arc::new(|_: &str| None), loose.to_str().unwrap());
+        let files = Files::new(
+            Arc::new(|_: &str| None),
+            loose.to_str().unwrap(),
+            Default::default(),
+        );
         assert_eq!(
             files.read("pics/a.png").map(|r| r.0).as_deref(),
             Some("image/png")
@@ -263,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_version_reads_its_pictures_beside_the_diagram_at_its_revision() {
-        let files = Files::new(Arc::new(|_: &str| None), "d/x.drawio");
+        let files = Files::new(Arc::new(|_: &str| None), "d/x.drawio", Default::default());
         let at = At {
             key: "old/x.drawio".into(),
             rev: "HEAD~1".into(),
@@ -289,7 +302,7 @@ mod tests {
         let resolve: Arc<Resolve> = Arc::new(move |rel: &str| {
             Some((rel.to_string(), root.join(rel))).filter(|f| f.1.is_file())
         });
-        let files = Files::new(resolve, "d/x.drawio");
+        let files = Files::new(resolve, "d/x.drawio", Default::default());
         assert!(files.read("pics/a.png").is_some() && files.read("pics/b.png").is_none());
         let named = |rel, added| files.naming(rel, added);
         // A file changed or gone, or its folder gone, names the picture found at it.

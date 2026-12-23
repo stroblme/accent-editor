@@ -1143,7 +1143,7 @@ async fn declare_big_drill(app: &Rc<App>) {
     let mut notebook = tab.snapshot();
     let t = Instant::now();
     for _ in 0..100 {
-        std::hint::black_box(notebook.declarations());
+        std::hint::black_box(notebook.macros(&Default::default()));
     }
     let read_us = ms_since(t) * 10.0;
     let text = format!(

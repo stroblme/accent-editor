@@ -277,6 +277,8 @@ struct State {
     /// Whether the page is a sheet, whose pictures are read for paper.
     sheet: bool,
     resolve: Arc<Resolve>,
+    /// The vault's preamble, which a diagram's labels are read after.
+    preamble: crate::math::Preamble,
     inverted: Keys,
     web: Keys,
     /// The look the pictures were last drawn in.
@@ -302,13 +304,15 @@ struct State {
 
 impl Figures {
     /// The pictures of the page `view` shows, found through `resolve` and drawn as `inverted` and
-    /// `web` say (the window's keys); Invert Image Colours hands `on_invert` a picture's key, and
+    /// `web` say (the window's keys), a diagram's labels after `preamble`; Invert Image Colours
+    /// hands `on_invert` a picture's key, and
     /// Copy Image puts one on `view`'s clipboard ([`State::copy`]). A `sheet`'s are read for
     /// paper: each file as it is, a raster at its own pixels and a diagram as vectors.
     pub(super) fn new(
         sheet: bool,
         view: &impl IsA<gtk::Widget>,
         resolve: impl Fn(&str) -> Option<(String, PathBuf)> + Send + Sync + 'static,
+        preamble: crate::math::Preamble,
         inverted: Keys,
         web: Keys,
         on_invert: impl Fn(&str) + 'static,
@@ -327,6 +331,7 @@ impl Figures {
         let state = Rc::new(State {
             sheet,
             resolve: Arc::new(resolve),
+            preamble,
             inverted,
             web,
             look: Cell::new(Look::now()),
@@ -442,6 +447,7 @@ impl State {
             uri,
             note: page.note.borrow().0.clone(),
             resolve: self.resolve.clone(),
+            preamble: self.preamble.clone(),
             look: self.look.get(),
             inverted: self.inverted.borrow().clone(),
             web: self.web.borrow().clone(),
@@ -510,7 +516,7 @@ impl State {
             });
         }
         let (page, web) = (assets::diagram_page(uri), self.web.borrow().contains(&key));
-        let files = Files::new(self.resolve.clone(), &key);
+        let files = Files::new(self.resolve.clone(), &key, self.preamble.clone());
         glib::spawn_future_local(async move {
             let embed = crate::diagram::embed::svg(&path, page.as_deref(), web, Some(files));
             let Some(svg) = embed.await else {
@@ -551,6 +557,7 @@ struct Read {
     uri: String,
     note: String,
     resolve: Arc<Resolve>,
+    preamble: crate::math::Preamble,
     look: Look,
     inverted: HashSet<String>,
     web: HashSet<String>,
@@ -569,6 +576,7 @@ impl Read {
             uri,
             note,
             resolve,
+            preamble,
             look,
             inverted,
             web,
@@ -606,7 +614,7 @@ impl Read {
         };
         let web = web.contains(&key);
         if fit.is_none() && shown.is_none() {
-            let files = Some(Files::new(resolver, &key));
+            let files = Some(Files::new(resolver, &key, preamble));
             let drawn = crate::diagram::embed::drawn(&path, page.as_deref(), web, files).await;
             return Loaded {
                 key: Some(key),
@@ -619,7 +627,7 @@ impl Read {
         let shown = match shown {
             Some(shown) => shown,
             None => {
-                let files = Some(Files::new(resolver, &key));
+                let files = Some(Files::new(resolver, &key, preamble));
                 let page = page.as_deref();
                 match crate::diagram::embed::svg(&path, page, web, files).await {
                     Some(svg) => {

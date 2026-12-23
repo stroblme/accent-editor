@@ -1070,3 +1070,34 @@ fn a_link_to_a_folder_of_the_vault_is_followed() {
         );
     }
 }
+
+/// A formula is read after the vault's `preamble.sty`, read again once it changes or goes; a
+/// file outside the vault has none.
+#[test]
+fn a_formula_is_warned_of_after_the_vault_preamble() {
+    let vault = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("i.db");
+    Index::open(&db)
+        .unwrap()
+        .reconcile(vault.path(), |_| {})
+        .unwrap();
+    let notes = Notes::open_at(
+        vault.path().to_path_buf(),
+        &db,
+        std::sync::mpsc::channel().0,
+        Arc::new(Ignored::new(vault.path().to_path_buf())),
+        Arc::default(),
+    )
+    .unwrap();
+    let preamble = vault.path().join("preamble.sty");
+    let warned = |rel: &str| notes.diagnose(rel, "$\\R$ \\(\\R\\)\n").unwrap().len();
+    assert_eq!(warned("a.md"), 1);
+    std::fs::write(&preamble, "\\newcommand{\\R}{\\mathbb{R}}\n").unwrap();
+    assert_eq!((warned("a.md"), warned("b.org")), (0, 0));
+    assert_eq!(warned("/elsewhere/a.md"), 1);
+    std::fs::write(&preamble, "% \\newcommand{\\R}{\\mathbb{R}}\n").unwrap();
+    assert_eq!(warned("a.md"), 1);
+    std::fs::remove_file(&preamble).unwrap();
+    assert_eq!(warned("a.md"), 1);
+}

@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use accent_core::markdown::{Macros, mathml};
 use accent_math::{Color, Item, Layout, MathFont, PathOp};
 use gtk::glib::translate::{ToGlibPtr, ToGlibPtrMut};
 use gtk::prelude::*;
@@ -171,17 +173,51 @@ fn description(family: &str, px: f64) -> pango::FontDescription {
     desc
 }
 
-/// `tex` laid out at `size` pixels, as a display formula where `display`; `None` for TeX that
-/// does not parse, whose source the caller shows instead.
+/// A window's vault preamble (`preamble.sty`) as the macros every formula of the window is read
+/// after, read once each time the file changes and shared by its pages, notebooks and diagrams;
+/// a window without a vault holds none.
+#[derive(Clone, Default)]
+pub struct Preamble(Arc<Mutex<Macros>>);
+
+impl Preamble {
+    pub fn get(&self) -> Macros {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The macros the file `key` is read after: none for one outside the vault.
+    pub fn for_key(&self, key: &str) -> Macros {
+        match crate::doc::is_loose_key(key) {
+            true => Macros::default(),
+            false => self.get(),
+        }
+    }
+
+    /// Hold `macros`, saying whether they differ from what it held.
+    pub fn set(&self, macros: Macros) -> bool {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = *held != macros;
+        *held = macros;
+        changed
+    }
+}
+
+/// `tex` laid out at `size` pixels after `macros`, as a display formula where `display`; `None`
+/// for TeX that does not parse, whose source the caller shows instead. It is kept by its TeX
+/// where there are no macros, else by its MathML, as the same TeX reads otherwise after others.
 pub fn formula(
     widget: &impl IsA<gtk::Widget>,
     tex: &str,
     display: bool,
     size: f32,
+    macros: &Macros,
 ) -> Option<Rc<Layout>> {
-    lay_out(widget, tex, display, size, || {
-        accent_core::markdown::mathml(tex, display)
-    })
+    if macros.is_empty() {
+        return lay_out(widget, tex, display, size, || mathml(tex, display, macros));
+    }
+    formula_of(widget, &mathml(tex, display, macros)?, display, size)
 }
 
 /// [`formula`] from the MathML core already wrote, as a note's page carries it, so its TeX is not
@@ -204,7 +240,8 @@ pub fn cap_height(widget: &impl IsA<gtk::Widget>) -> f32 {
     }
     CAP.with(|cap| {
         *cap.get_or_init(|| {
-            formula(widget, "\\mathrm{H}", false, 100.0).map_or(0.7, |f| f.ascent / 100.0)
+            formula(widget, "\\mathrm{H}", false, 100.0, &Macros::default())
+                .map_or(0.7, |f| f.ascent / 100.0)
         })
     })
 }

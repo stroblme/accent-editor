@@ -15,7 +15,7 @@ impl NotebookTab {
     /// Bring the views in line with the model: one per cell in its order, of its kind, holding
     /// its source and rendered after the definitions the cells make. A view the model still has
     /// is kept, its caret and its outputs with it.
-    pub(super) fn reconcile(self: &Rc<Self>) {
+    pub(crate) fn reconcile(self: &Rc<Self>) {
         self.redeclare();
         let declared = self.declared.borrow().clone();
         let mut old = self.views.take();
@@ -76,14 +76,17 @@ impl NotebookTab {
         self.place_soon();
     }
 
-    /// Read again the definitions the markdown cells make (`Notebook::declarations`), which every
-    /// formula in the notebook is read after; where they changed, each output's formulas are read
-    /// again. A rendered cell's page takes them at its next render ([`reconcile`]), the one way
-    /// the cells of a notebook being read change.
+    /// Read again the macros of the vault's preamble and of the markdown cells' definitions
+    /// (`Notebook::macros`), which every formula in the notebook is read after, outside a vault
+    /// the cells' alone; where they changed, each output's formulas are read again. A rendered
+    /// cell's page takes them at its next render ([`reconcile`]), the one way the cells of a
+    /// notebook being read change.
     ///
     /// [`reconcile`]: Self::reconcile
     pub(super) fn redeclare(&self) {
-        let declared = self.model.borrow().declarations();
+        let wiring = self.wiring.borrow();
+        let preamble = wiring.as_ref().map(|w| w.preamble.for_key(&self.key()));
+        let declared = self.model.borrow().macros(&preamble.unwrap_or_default());
         if *self.declared.borrow() == declared {
             return;
         }

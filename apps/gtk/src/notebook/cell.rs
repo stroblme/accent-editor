@@ -8,6 +8,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
+use accent_core::markdown::Macros;
 use accent_core::note::Syntax;
 use accent_core::notebook::{Cell, CellId, Format, Kind, Output};
 use adw::prelude::*;
@@ -191,7 +192,7 @@ impl CellView {
         cell: &Cell,
         (gutter, marks): (i32, i32),
         zoom: &Rc<std::cell::Cell<f64>>,
-        declared: &Rc<RefCell<String>>,
+        declared: &Rc<RefCell<Macros>>,
     ) -> CellView {
         let count = gtk::Label::builder()
             .label(count_label(cell))
@@ -530,7 +531,7 @@ impl CellView {
     /// and [`reveal_rendered`](Self::reveal_rendered) shows it in place of the source; `rel` is
     /// the notebook, which the page's links are read from, and `declared` the definitions its
     /// formulas are read after.
-    pub fn set_rendered(&self, page: Preview, rel: &str, source: &str, declared: &str) {
+    pub fn set_rendered(&self, page: Preview, rel: &str, source: &str, declared: &Macros) {
         let start = text_start(self.kind, self.gutter.get(), self.marks.get());
         page.set_margins(start, MARGIN, EDGE, EDGE);
         let widget = page.widget().clone();
@@ -578,8 +579,8 @@ impl CellView {
     }
 
     /// Render `source` again on the page, if there is one, after `declared`; the same text after
-    /// the same operators again changes nothing.
-    pub fn render_source(&self, rel: &str, source: &str, declared: &str) {
+    /// the same macros again changes nothing.
+    pub fn render_source(&self, rel: &str, source: &str, declared: &Macros) {
         if let Some(page) = self.rendered.borrow().as_ref() {
             page.render_after(rel, source, declared);
         }

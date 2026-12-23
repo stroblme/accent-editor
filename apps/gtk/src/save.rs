@@ -298,8 +298,10 @@ impl App {
         if let Some(git) = self.git.get() {
             git.schedule_paths([tab.rel()], false);
         }
-        // A template given or rid of its `accent-target:` here gains or loses its command.
+        // A template given or rid of its `accent-target:` here gains or loses its command, and the
+        // vault's preamble written here holds for every formula.
         self.follow_templates(&Event::FileChanged(tab.rel()));
+        self.follow_preamble(&Event::FileChanged(tab.rel()));
     }
 
     /// Write the buffer before returning, landing any in-flight save first.

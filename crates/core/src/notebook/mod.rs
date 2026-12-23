@@ -24,6 +24,7 @@ pub use ipynb::EMPTY as EMPTY_IPYNB;
 pub use output::{Attachment, Data, Item, Output};
 pub use program::Program;
 
+use crate::markdown::Macros;
 use crate::{Error, Result, conflict, markdown, path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -558,15 +559,16 @@ impl Notebook {
         sources.join("\n")
     }
 
-    /// The definitions of the markdown cells' formulas ([`markdown::declarations`]): what every
-    /// formula of the notebook is read after, a cell's or an output's, as JupyterLab's MathJax
-    /// keeps an operator or a macro one cell defines for the whole notebook.
-    pub fn declarations(&self) -> String {
-        let pages: Vec<_> = (self.cells.iter())
+    /// `preamble` with the definitions of the markdown cells' formulas over it
+    /// ([`Macros::with`]): what every formula of the notebook is read after, a cell's or an
+    /// output's, as JupyterLab's MathJax keeps an operator or a macro one cell defines for the
+    /// whole notebook.
+    pub fn macros(&self, preamble: &Macros) -> Macros {
+        let formulas: Vec<_> = (self.cells.iter())
             .filter(|c| c.kind == Kind::Markdown && markdown::may_define(&c.source))
-            .map(|c| markdown::page(&c.source))
+            .flat_map(|c| markdown::formulas_in(&c.source))
             .collect();
-        markdown::declarations(pages.iter().flat_map(|p| markdown::formulas(p)))
+        preamble.with(formulas.iter().map(|(_, tex)| &**tex))
     }
 
     /// Where each cell's source starts in [`sources`](Self::sources).
@@ -710,10 +712,10 @@ mod tests {
         );
     }
 
-    /// Every markdown cell's operators, in the cells' order, the cell using one above it too,
-    /// then its macros; a code cell's and one in a code span are no formula's.
+    /// Every markdown cell's definitions, the cell using one above it too; a code cell's and one
+    /// in a code span are no formula's.
     #[test]
-    fn the_declarations_are_every_markdown_cells() {
+    fn the_macros_are_every_markdown_cells() {
         let cell = |kind: &str, source: &str| {
             format!(r#"{{"cell_type": "{kind}", "metadata": {{}}, "source": [{source:?}]}}"#)
         };
@@ -729,10 +731,11 @@ mod tests {
             r#"{{"cells": [{}], "metadata": {{}}, "nbformat": 4, "nbformat_minor": 5}}"#,
             cells.join(", ")
         );
+        let defined = r"\newcommand{\R}{\mathbb{R}}\DeclareMathOperator{\rank}{rank}\
+                        \DeclareMathOperator*{\nul}{null}";
         assert_eq!(
-            read("n.ipynb", &json).unwrap().declarations(),
-            "\\newcommand{\\R}{\\mathbb{R}}\\DeclareMathOperator{\\rank}{rank}\
-             \\DeclareMathOperator*{\\nul}{null}"
+            read("n.ipynb", &json).unwrap().macros(&Macros::default()),
+            Macros::default().with([defined])
         );
     }
 

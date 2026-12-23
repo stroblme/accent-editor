@@ -190,6 +190,15 @@ pub fn forget(rel: &str, added: bool) -> Vec<String> {
     })
 }
 
+/// Let every drawing go, after the vault's preamble that their labels are read after changed.
+pub fn forget_all() {
+    DRAWN.with_borrow_mut(|drawn| {
+        drawn.new.clear();
+        drawn.old.clear();
+        drawn.bytes = 0;
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,7 +215,7 @@ mod tests {
         let root = vault.path().to_path_buf();
         let resolve: Arc<crate::assets::Resolve> =
             Arc::new(move |rel: &str| Some((rel.to_string(), root.join(rel))));
-        let files = Files::new(resolve, "d.drawio");
+        let files = Files::new(resolve, "d.drawio", Default::default());
         assert!(files.read("a.png").is_some());
         let stamp = (SystemTime::UNIX_EPOCH, 1);
         let embed = |i: usize| (PathBuf::from(format!("{i}.drawio")), None, false);

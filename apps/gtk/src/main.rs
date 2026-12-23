@@ -367,6 +367,9 @@ struct App {
     preview_idle: widgets::Debounce,
     /// Session-only inverted-image keys shared by image tabs and previews.
     inverted_images: Rc<RefCell<HashSet<String>>>,
+    /// The vault's `preamble.sty`, which every formula of the window is read after
+    /// ([`App::follow_preamble`]).
+    preamble: math::Preamble,
     /// Diagram keys with Load permission for web images; persisted in session and shared with embeds.
     web_images: Rc<RefCell<HashSet<String>>>,
     /// Breakpoints, kept in the session for the files no tab has open.

@@ -738,6 +738,19 @@ drill_preview() {
 	expect preview preview
 }
 
+# The preview of a note read after the vault's preamble.sty, there as the vault opens, and
+# rendered again as the file is saved from a tab, written over from outside, goes and comes.
+drill_preamble() {
+	printf '\\newcommand{\\R}{\\mathbb{R}}\n' >"$vault/preamble.sty"
+	launch 60 ACCENT_BENCH_PREVIEW=preamble >"$dir/preamble"
+	has "$dir/preamble" \
+		"bench preview preamble step=opened drawn=2 warned=0" \
+		"bench preview preamble step=saved drawn=1 warned=1" \
+		"bench preview preamble step=written drawn=2 warned=0" \
+		"bench preview preamble step=deleted drawn=1 warned=1" \
+		"bench preview preamble step=created drawn=2 warned=0"
+}
+
 drill_saved() {
 	launch 60 ACCENT_BENCH_PREVIEW=saved >"$dir/saved"
 	expect saved "preview saved"

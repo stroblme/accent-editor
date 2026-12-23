@@ -4,7 +4,7 @@
 
 use super::output::{self, Attachment, Form, Output};
 use super::{Kind, Notebook};
-use crate::markdown::{self, Block, Node};
+use crate::markdown::{self, Block, Macros, Node};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Tag, TagEnd};
 
 impl Notebook {
@@ -15,15 +15,14 @@ impl Notebook {
     /// as a markdown cell's blocks, LaTeX that parses as a formula's, any other as a
     /// [`Node::Output`]. A raw cell, the box of a code cell with no source and the execution
     /// counts are left out (user decisions 2026-12-07). Bytes and lines count in a block's own
-    /// cell; an output's are none.
-    pub fn page(&self) -> Vec<Block<'static>> {
-        let declared = self.declarations();
+    /// cell; an output's are none. Its formulas are read after `preamble` too.
+    pub fn page(&self, preamble: &Macros) -> Vec<Block<'static>> {
+        let macros = self.macros(preamble);
         let mut page = Vec::new();
         for cell in &self.cells {
             match cell.kind {
                 Kind::Markdown => {
-                    let mut blocks = markdown::page(&cell.source);
-                    markdown::declare(&mut blocks, &declared);
+                    let blocks = markdown::page(&cell.source, &macros);
                     let attached =
                         |b: Block<'_>| attachments_in(b.into_static(), &cell.attachments);
                     page.extend(blocks.into_iter().map(attached));
@@ -33,7 +32,7 @@ impl Notebook {
                         page.push(code(&self.language, &cell.source));
                     }
                     for out in cell.outputs() {
-                        page.extend(output_blocks(out, &declared));
+                        page.extend(output_blocks(out, &macros));
                     }
                 }
                 Kind::Raw => {}
@@ -43,9 +42,9 @@ impl Notebook {
     }
 }
 
-/// The blocks `out` shows as, its formulas read after `declared`: markdown's as a markdown cell's,
+/// The blocks `out` shows as, its formulas read after `macros`: markdown's as a markdown cell's,
 /// LaTeX's as the formula it is where it parses, anything else's one [`Node::Output`].
-fn output_blocks(out: &Output, declared: &str) -> Vec<Block<'static>> {
+fn output_blocks(out: &Output, macros: &Macros) -> Vec<Block<'static>> {
     let form = match out {
         Output::Data { items, .. } => output::pick(items),
         _ => None,
@@ -55,8 +54,7 @@ fn output_blocks(out: &Output, declared: &str) -> Vec<Block<'static>> {
         Some(Form::Latex(latex)) => {
             let (tex, display) = output::tex(latex);
             let fence = if display { "$$" } else { "$" };
-            markdown::mathml(&format!("{declared}{tex}"), display)
-                .map(|_| format!("{fence}{tex}{fence}"))
+            markdown::mathml(tex, display, macros).map(|_| format!("{fence}{tex}{fence}"))
         }
         _ => None,
     };
@@ -67,8 +65,7 @@ fn output_blocks(out: &Output, declared: &str) -> Vec<Block<'static>> {
             nodes: vec![Node::Output(Box::new(out.clone()))],
         }];
     };
-    let mut blocks = markdown::page(&text);
-    markdown::declare(&mut blocks, declared);
+    let blocks = markdown::page(&text, macros);
     blocks.into_iter().map(Block::into_static).collect()
 }
 
@@ -188,7 +185,7 @@ fn picture(attachment: &Attachment) -> Node<'static> {
 
 #[cfg(test)]
 mod tests {
-    use crate::markdown::Node;
+    use crate::markdown::{Macros, Node};
     use crate::notebook::output::Output;
     use crate::notebook::read;
     use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
@@ -204,7 +201,7 @@ mod tests {
             {"output_type": "display_data", "metadata": {}, "data": {"text/markdown": "**bold**"}},
             {"output_type": "display_data", "metadata": {}, "data": {"text/latex": "$\frac{$"}}]}],
             "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#;
-        let page = read("n.ipynb", json).unwrap().page();
+        let page = read("n.ipynb", json).unwrap().page(&Macros::default());
         let nodes: Vec<&Node> = page.iter().flat_map(|b| &b.nodes).collect();
         assert!(
             nodes
@@ -225,7 +222,7 @@ mod tests {
             "source": ["See <img src=\"attachment:a%20b.png\" alt=\"a\"> here.\n", "\n",
                 "<p>Fig <img src=\"attachment:a%20b.png\"> <IMG src=\"attachment:gone.png\"></p>\n"]}],
             "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#;
-        let page = read("n.ipynb", json).unwrap().page();
+        let page = read("n.ipynb", json).unwrap().page(&Macros::default());
         let nodes: Vec<&Node> = page.iter().flat_map(|b| &b.nodes).collect();
         let at: Vec<usize> = (0..nodes.len())
             .filter(|&i| matches!(nodes[i], Node::Output(_)))
@@ -253,7 +250,7 @@ mod tests {
     #[test]
     fn a_notebook_on_paper_is_its_sources_and_outputs() {
         let nb = read("Notebooks/analysis.ipynb", ANALYSIS).unwrap();
-        let page = nb.page();
+        let page = nb.page(&Macros::default());
         let nodes: Vec<&Node> = page.iter().flat_map(|b| &b.nodes).collect();
         let code = nodes.iter().filter(|n| {
             matches!(n, Node::Event(Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(l)))) if &**l == "python")

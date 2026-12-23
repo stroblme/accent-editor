@@ -24,14 +24,6 @@ pub fn anchor_id(text: String, anchor: String, rel: String) -> Option<String> {
     Syntax::of(&rel).anchor_id(&text, &anchor)
 }
 
-/// Render the desktop-compatible HTML fragment: `accent://open/…` links,
-/// `accent://tag/…` tags, `accent://file/…` embeds, MathML, block `data-line`
-/// markers and heading slugs.
-#[uniffi::export]
-pub fn to_html(text: String, rel: String) -> String {
-    Syntax::of(&rel).to_html(&text)
-}
-
 /// Where a click on a link in a rendered note goes, from the page loaded at `page`
 /// ([`base_uri`]): the desktop preview's rules, so a link goes the same way on either.
 #[uniffi::export]
@@ -139,6 +131,11 @@ pub fn analyze_utf16(text: String, rel: String) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page the vault's `to_html` writes, outside a vault.
+    fn to_html(text: String, rel: String) -> String {
+        Syntax::of(&rel).to_html(&text, &markdown::Macros::default())
+    }
 
     /// Verify UTF-16 styling spans land on the same headings as core byte spans.
     #[test]

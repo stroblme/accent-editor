@@ -9,7 +9,7 @@ fn font() -> MathFont {
 
 /// `tex` laid out at 16 px, which pulldown-latex must take and this crate understand in full.
 fn laid(tex: &str, display: bool) -> Layout {
-    let mathml = accent_core::markdown::mathml(tex, display)
+    let mathml = accent_core::markdown::mathml(tex, display, &Default::default())
         .unwrap_or_else(|| panic!("pulldown-latex rejects {tex}"));
     assert!(!leaks(&mathml), "{tex}: {mathml}");
     let root = parse(&mathml).unwrap_or_else(|e| panic!("{tex}: {e}\n{mathml}"));
@@ -158,7 +158,7 @@ fn color_inks_its_glyph() {
 /// the caller has no fallback.
 #[test]
 fn missing_characters_fall_back() {
-    let mathml = accent_core::markdown::mathml(r"\text{a中b}", false).unwrap();
+    let mathml = accent_core::markdown::mathml(r"\text{a中b}", false, &Default::default()).unwrap();
     let root = parse(&mathml).unwrap();
     let without = layout(&root, &font(), 16.0);
     let mut fallback = font();
@@ -291,7 +291,8 @@ fn a_class_command_takes_a_symbol_command() {
         );
     }
     // A sized one keeps its size.
-    let sized = accent_core::markdown::mathml(r"\mathopen{\big(}", false).unwrap();
+    let sized =
+        accent_core::markdown::mathml(r"\mathopen{\big(}", false, &Default::default()).unwrap();
     assert!(sized.contains("minsize"), "{sized}");
 }
 
@@ -331,7 +332,14 @@ fn an_operator_group_is_spaced_as_a_name() {
         );
     }
     // A name declared as itself stops, as TeX would, at an error rather than a loop.
-    assert!(accent_core::markdown::mathml(r"\DeclareMathOperator{\f}{\f} \f x", false).is_none());
+    assert!(
+        accent_core::markdown::mathml(
+            r"\DeclareMathOperator{\f}{\f} \f x",
+            false,
+            &Default::default()
+        )
+        .is_none()
+    );
 }
 
 /// An operator's limits go above and below it in display or after `\limits`, and after it inline
@@ -506,7 +514,8 @@ fn generated_formulas_never_break_the_layout() {
     let mut taken = 0;
     for i in 0..2000 {
         let tex = formula(&mut rng, 0);
-        let Some(mathml) = accent_core::markdown::mathml(&tex, i % 2 == 0) else {
+        let Some(mathml) = accent_core::markdown::mathml(&tex, i % 2 == 0, &Default::default())
+        else {
             continue;
         };
         assert!(!leaks(&mathml), "{tex}: {mathml}");

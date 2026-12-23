@@ -50,7 +50,6 @@ import io.github.stroblme.accent.ffi.baseUri
 import io.github.stroblme.accent.ffi.click
 import io.github.stroblme.accent.ffi.clickBox
 import io.github.stroblme.accent.ffi.formattedPaste
-import io.github.stroblme.accent.ffi.toHtml
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -224,7 +223,7 @@ private fun Rendered(
     val top = ceil(bar.value).toInt()
     val html = remember(text, colors, open.rel, open.html, top) {
         // A book's page was written as it was read, off this thread.
-        val body = open.html ?: toHtml(text.toString(), open.rel)
+        val body = open.html ?: model.html(text.toString(), open.rel)
         page(body, colors.onSurface, colors.surface, colors.primary, top)
     }
     // The view, and the page it has finished loading. Both are held here rather than read from

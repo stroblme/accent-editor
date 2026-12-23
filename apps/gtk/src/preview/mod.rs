@@ -30,7 +30,7 @@ pub(crate) use view::{Boxed, Decor, Line, Room, boxes};
 
 use crate::editor::{self, Flavour};
 use accent_core::config::Config;
-use accent_core::markdown::{self, Block, Click, Node};
+use accent_core::markdown::{self, Block, Click, Macros, Node};
 use accent_core::note::Syntax;
 use accent_core::notebook::Notebook;
 use accent_core::search::Options;
@@ -54,13 +54,14 @@ pub fn idle_for() -> Duration {
 /// the web are drawn.
 pub(crate) type Keys = Rc<RefCell<HashSet<String>>>;
 
-/// What a page reaches in the window: assets through `resolve`, the inverted and web images'
-/// keys, links through `on_open`, tags through `on_tag`, a link to a search's results through
-/// `on_search`, Invert Image Colours through `on_invert`, and `search` for its saved searches.
-/// One for every page of a window, a notebook's rendered cells sharing it.
+/// What a page reaches in the window: assets through `resolve`, the vault's `preamble`, the
+/// inverted and web images' keys, links through `on_open`, tags through `on_tag`, a link to a
+/// search's results through `on_search`, Invert Image Colours through `on_invert`, and `search`
+/// for its saved searches. One for every page of a window, a notebook's rendered cells sharing it.
 #[derive(Clone)]
 pub struct Wiring {
     pub resolve: std::sync::Arc<crate::assets::Resolve>,
+    pub preamble: crate::math::Preamble,
     pub inverted: Keys,
     pub web: Keys,
     pub on_open: Rc<dyn Fn(&str)>,
@@ -110,17 +111,15 @@ impl PartialEq for Laid {
 #[cfg(feature = "bench")]
 pub static PANIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `text`'s page, in the syntax `rel` is written in, its formulas read after `declared`. Footnotes
+/// `text`'s page, in the syntax `rel` is written in, its formulas read after `macros`. Footnotes
 /// are numbered as pulldown-cmark's HTML writer numbers them: in the order a reference or a
 /// definition first names each.
-fn lay(rel: &str, text: &str, declared: &str) -> Vec<Laid> {
+fn lay(rel: &str, text: &str, macros: &Macros) -> Vec<Laid> {
     #[cfg(feature = "bench")]
     if PANIC.load(std::sync::atomic::Ordering::Relaxed) {
         panic!("a panic the drill asked for");
     }
-    let mut blocks = Syntax::of(rel).page(text);
-    markdown::declare(&mut blocks, declared);
-    numbered(blocks)
+    numbered(Syntax::of(rel).page(text, macros))
 }
 
 /// `blocks` with the footnote numbers each shows.
@@ -167,6 +166,8 @@ struct Page {
     on_open: Rc<dyn Fn(&str)>,
     on_tag: Rc<dyn Fn(&str)>,
     on_search: Rc<dyn Fn(&str)>,
+    /// The vault's preamble, which a note's formulas are read after.
+    preamble: crate::math::Preamble,
     /// What answers the page's saved searches, and their blocks on show (`saved`).
     search: SavedSearch,
     saved: RefCell<Vec<Rc<saved::Block>>>,
@@ -196,8 +197,8 @@ struct Page {
     shown: RefCell<Vec<Shown>>,
     /// The note and the text last asked for, which an unchanged render skips (refresh T6).
     pub note: RefCell<(String, Rc<str>)>,
-    /// The operators its formulas were last read after ([`Preview::render_after`]).
-    declared: RefCell<Rc<str>>,
+    /// The macros its formulas were last read after: the vault's preamble or a notebook's.
+    declared: RefCell<Macros>,
     /// The latest render's number: an older one's worker answer, or batch, is dropped.
     generation: Cell<u64>,
     /// Whether the latest render is all in; a scroll asked before its line is in waits in
@@ -341,6 +342,7 @@ impl Page {
             sheet.is_some(),
             &view,
             move |rel: &str| resolve(rel),
+            wiring.preamble.clone(),
             wiring.inverted.clone(),
             wiring.web.clone(),
             move |key: &str| on_invert(key),
@@ -355,6 +357,7 @@ impl Page {
             on_open: wiring.on_open.clone(),
             on_tag: wiring.on_tag.clone(),
             on_search: wiring.on_search.clone(),
+            preamble: wiring.preamble.clone(),
             search: wiring.search.clone(),
             saved: RefCell::default(),
             saved_dirty: Cell::new(false),
@@ -372,7 +375,7 @@ impl Page {
             rises: RefCell::default(),
             shown: RefCell::default(),
             note: RefCell::new((String::new(), "".into())),
-            declared: RefCell::new("".into()),
+            declared: RefCell::default(),
             generation: Cell::new(0),
             settled: Cell::new(true),
             filling: Cell::new(false),
@@ -460,15 +463,17 @@ impl Preview {
         });
     }
 
-    /// Put `text` up, `rel` being the note it is; the same again changes nothing.
+    /// Put `text` up, `rel` being the note it is, its formulas read after the vault's preamble
+    /// but outside a vault; the same again changes nothing.
     pub fn render(&self, rel: &str, text: &str) {
-        self.page.render(rel, text, "");
+        self.page
+            .render(rel, text, &self.page.preamble.for_key(rel));
     }
 
-    /// [`render`](Self::render) a part of a larger page, its formulas read after `declared`, the
-    /// definitions that page makes ([`markdown::declarations`]): a notebook's cell.
-    pub fn render_after(&self, rel: &str, text: &str, declared: &str) {
-        self.page.render(rel, text, declared);
+    /// [`render`](Self::render) a part of a larger page, its formulas read after `macros`, those
+    /// that page holds (`Notebook::macros`): a notebook's cell.
+    pub fn render_after(&self, rel: &str, text: &str, macros: &Macros) {
+        self.page.render(rel, text, macros);
     }
 
     /// Put the notebook at `rel` up whole on a sheet, as its paper shows it (`export::paper`).
@@ -768,25 +773,26 @@ impl Page {
         figure::restyle(self)
     }
 
-    fn render(self: &Rc<Self>, rel: &str, text: &str, declared: &str) {
+    fn render(self: &Rc<Self>, rel: &str, text: &str, macros: &Macros) {
         let another = {
             let note = self.note.borrow();
-            if note.0 == rel && &*note.1 == text && &**self.declared.borrow() == declared {
+            if note.0 == rel && &*note.1 == text && *self.declared.borrow() == *macros {
                 return;
             }
             note.0 != rel
         };
         let source: Rc<str> = text.into();
         *self.note.borrow_mut() = (rel.to_string(), source.clone());
-        self.declared.replace(declared.into());
-        let (rel, text, declared) = (rel.to_string(), text.to_string(), declared.to_string());
-        self.lay_out(another, source, move || lay(&rel, &text, &declared));
+        self.declared.replace(macros.clone());
+        let (rel, text, macros) = (rel.to_string(), text.to_string(), macros.clone());
+        self.lay_out(another, source, move || lay(&rel, &text, &macros));
     }
 
     /// A notebook's page on a sheet: its cells' blocks (`Notebook::page`), as another note.
     fn render_notebook(self: &Rc<Self>, rel: &str, notebook: Notebook) {
         *self.note.borrow_mut() = (rel.to_string(), "".into());
-        self.lay_out(true, "".into(), move || numbered(notebook.page()));
+        let preamble = self.preamble.for_key(rel);
+        self.lay_out(true, "".into(), move || numbered(notebook.page(&preamble)));
     }
 
     /// The blocks `lay` makes on a worker put up as `source`'s: written afresh for `another`

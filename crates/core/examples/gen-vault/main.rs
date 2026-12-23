@@ -1410,7 +1410,7 @@ mod tests {
         let org = fs::read_to_string(vault.join("Notes-QC/Preview.org")).unwrap();
         let a = accent_core::org::analyze(&org);
         assert_eq!((a.headings.len(), a.links.len()), (10, 13));
-        let page = accent_core::org::to_html(&org);
+        let page = accent_core::org::to_html(&org, &accent_core::markdown::Macros::default());
         assert!(page.contains("footnote-definition"), "{page}");
         assert!(!page.contains("Not on the page"), "{page}");
 

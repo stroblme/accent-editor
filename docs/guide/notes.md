@@ -4,6 +4,7 @@ A note is a Markdown file ending in `.md`.
 Write in the editor, and Accent saves your changes after a short pause.
 Headings, lists, tables, task lists, footnotes and math work in notes.
 For example, `- [ ] Pack a notebook` makes a task, while `$x^2$` adds inline math.
+A `\newcommand` in any formula holds for the whole note, and the macros you want in every note go in a `preamble.sty` at the root of the vault.
 Press `Alt+X` to cycle a task through open `[ ]`, in progress `[/]` and done `[x]`.
 An ordinary list item becomes a task on the first press.
 

@@ -314,6 +314,7 @@ pub fn build_window(
         preferences: OnceCell::new(),
         preview: RefCell::new(None),
         inverted_images: Rc::default(),
+        preamble: Default::default(),
         web_images: Rc::default(),
         debugger: Default::default(),
         told_unheld: Cell::new(false),
@@ -1339,6 +1340,8 @@ fn build_ops(app: &Rc<App>, vault: &Arc<Vault>) -> Rc<fileops::Ops> {
         moved: Box::new(move |from, to| {
             if let Some(app) = moved.upgrade() {
                 app.follow_rename(from, to);
+                let (from, to) = (from.to_string(), to.to_string());
+                app.follow_preamble(&Event::FileRenamed { from, to });
             }
         }),
         unmark: Box::new(move || {

@@ -24,6 +24,8 @@ pub struct Vault {
     /// The cache folders of the books read since the vault opened, kept from pruning while it is
     /// open: a tab may show any of them again.
     books: Mutex<Vec<accent_core::epub::Held>>,
+    /// The vault's `preamble.sty`, which a page's formulas are read after.
+    preamble: crate::preamble::Preamble,
 }
 
 #[uniffi::export]
@@ -40,7 +42,17 @@ impl Vault {
             inner,
             events: Mutex::new(events),
             books: Mutex::default(),
+            preamble: Default::default(),
         })
+    }
+
+    /// Render the desktop-compatible HTML fragment of the note `text` at `rel`: `accent://open/…`
+    /// links, `accent://tag/…` tags, `accent://file/…` embeds, MathML read after the vault's
+    /// `preamble.sty`, block `data-line` markers and heading slugs. A note's path picks its
+    /// syntax, an `.org` file's org.
+    pub fn to_html(&self, text: String, rel: String) -> String {
+        let preamble = self.preamble.macros(&self.inner.root());
+        accent_core::note::Syntax::of(&rel).to_html(&text, &preamble)
     }
 
     /// The vault root, as the walk canonicalised it.
@@ -339,7 +351,19 @@ mod tests {
             inner,
             events: Mutex::new(events),
             books: Mutex::default(),
+            preamble: Default::default(),
         }
+    }
+
+    /// A note's page reads its formulas after the vault's `preamble.sty`, once it is there.
+    #[test]
+    fn a_page_reads_the_vault_preamble() {
+        let (root, index) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let v = opened(root.path(), index.path());
+        let page = || v.to_html("$\\R$\n".into(), "n.md".into());
+        assert!(page().contains("class=\"math math-inline\""));
+        std::fs::write(root.path().join("preamble.sty"), "\\def\\R{\\mathbb{R}}").unwrap();
+        assert!(page().contains("<math"), "{}", page());
     }
 
     /// A book reads from the cache, its pictures in the folder it names, and converts beside

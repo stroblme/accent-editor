@@ -19,8 +19,8 @@ use super::{
     lines, target,
 };
 use crate::markdown::{
-    Align, Block, Cell, LinkKind, Mode, Node, Part, Style, cut, declarations, declare, definitions,
-    formulas, is_image, math, math_error, parts, percent_encode, split, write,
+    Align, Block, Cell, LinkKind, Macros, Mode, Node, Part, Style, cut, declare, definitions,
+    formulas, is_image, math_error, parts, percent_encode, split, write,
 };
 use crate::path::parent_dir;
 use pulldown_cmark::{
@@ -31,14 +31,14 @@ use std::ops::Range;
 /// The page of an org file ([`crate::markdown::page`]'s for a note): a heading's `id` its title's
 /// slug, a link to a heading or a `<<target>>` of the file pointed at its `id`.
 ///
-/// Its formulas are read after the definitions any of them makes and those of its
+/// Its formulas are read after `macros`, the definitions any of them makes and those of its
 /// `#+LATEX_HEADER:` lines, which org's LaTeX export and preview read too.
-pub fn page(text: &str) -> Vec<Block<'_>> {
+pub fn page<'t>(text: &'t str, macros: &Macros) -> Vec<Block<'t>> {
     let page = read(text);
     let header: Vec<&str> = page.header.iter().map(|v| &text[v.clone()]).collect();
     let mut blocks = page.finish();
-    let declared = declarations(header.into_iter().chain(formulas(&blocks)));
-    declare(&mut blocks, &declared);
+    let macros = macros.with(header.into_iter().chain(formulas(&blocks)));
+    declare(&mut blocks, &macros);
     blocks
 }
 
@@ -47,8 +47,8 @@ type Errors = Vec<(Range<usize>, String)>;
 
 /// Every formula [`page`] shows as its source, and apart from them every definition of a
 /// `#+LATEX_HEADER:` line that does not hold, which leaves the page's formulas without it: where
-/// each is written and why ([`crate::markdown::math_errors`]'s).
-pub fn math_errors(text: &str) -> (Errors, Errors) {
+/// each is written and why ([`crate::markdown::math_errors`]'s), its formulas read after `macros`.
+pub fn math_errors(text: &str, macros: &Macros) -> (Errors, Errors) {
     if !text.contains(['$', '\\']) {
         return (Vec::new(), Vec::new());
     }
@@ -64,17 +64,17 @@ pub fn math_errors(text: &str) -> (Errors, Errors) {
         })
         .collect();
     let header = page.header.iter().map(|v| &text[v.clone()]);
-    let declared = declarations(header.chain(formulas.iter().map(|(_, tex)| *tex)));
+    let read = macros.with(header.chain(formulas.iter().map(|(_, tex)| *tex)));
     let header = (page.header.iter())
         .flat_map(|v| {
             definitions(&text[v.clone()])
                 .into_iter()
                 .map(|(r, _)| v.start + r.start..v.start + r.end)
         })
-        .filter_map(|r| Some((r.clone(), math_error(&text[r])?)))
+        .filter_map(|r| Some((r.clone(), math_error(&text[r], macros)?)))
         .collect();
     let mut formulas: Vec<_> = (formulas.into_iter())
-        .filter_map(|(r, tex)| Some((r, math_error(&format!("{declared}{tex}"))?)))
+        .filter_map(|(r, tex)| Some((r, math_error(tex, &read)?)))
         .collect();
     formulas.sort_by_key(|(r, _)| r.start);
     (formulas, header)
@@ -111,15 +111,15 @@ fn read(text: &str) -> Page<'_> {
 }
 
 /// The preview's HTML of an org file ([`crate::markdown::to_html`]'s rules).
-pub fn to_html(text: &str) -> String {
-    write(&page(text), Mode::Preview)
+pub fn to_html(text: &str, macros: &Macros) -> String {
+    write(&page(text, macros), Mode::Preview)
 }
 
 /// The org file at `rel`, a vault path, as an exported file holds it
 /// ([`crate::markdown::to_html_file`]'s rules).
-pub fn to_html_file(text: &str, rel: &str) -> String {
+pub fn to_html_file(text: &str, rel: &str, macros: &Macros) -> String {
     write(
-        &page(text),
+        &page(text, macros),
         Mode::File {
             dir: parent_dir(rel),
         },
@@ -370,10 +370,8 @@ impl<'a> Page<'a> {
                 let s = &text[bytes.clone()];
                 let lead = bytes.start + s.len() - s.trim_start().len();
                 self.open(Cm::Paragraph, bytes.clone());
-                self.push(
-                    math(text[lead..lead + s.trim().len()].into(), true),
-                    bytes.clone(),
-                );
+                let tex = text[lead..lead + s.trim().len()].into();
+                self.push(Node::Event(Event::DisplayMath(tex)), bytes.clone());
                 self.close(TagEnd::Paragraph, bytes);
                 last + 1
             }
@@ -805,7 +803,12 @@ impl<'a> Page<'a> {
                 r.end
             }
             Found::Math((r, tex, display)) => {
-                self.push(math(text[tex].into(), display), r.clone());
+                let tex = text[tex].into();
+                let math = match display {
+                    true => Event::DisplayMath(tex),
+                    false => Event::InlineMath(tex),
+                };
+                self.push(Node::Event(math), r.clone());
                 r.end
             }
             Found::Entity(r, shown) => {
@@ -1263,7 +1266,10 @@ mod tests {
     /// read; any other src block keeps its language first.
     #[test]
     fn a_search_src_block_is_a_saved_search() {
-        let blocks = page("#+begin_src search limit=3\nkind:pdf\n#+end_src\n");
+        let blocks = page(
+            "#+begin_src search limit=3\nkind:pdf\n#+end_src\n",
+            &Macros::default(),
+        );
         assert!(
             blocks[0].nodes.contains(&Node::SavedSearch {
                 query: "kind:pdf".into(),
@@ -1272,7 +1278,10 @@ mod tests {
             "{:?}",
             blocks[0].nodes
         );
-        let html = to_html("#+begin_src python :results output\nx = 1\n#+end_src\n");
+        let html = to_html(
+            "#+begin_src python :results output\nx = 1\n#+end_src\n",
+            &Macros::default(),
+        );
         assert!(html.contains("<code class=\"language-python\">"), "{html}");
     }
 
@@ -1330,7 +1339,7 @@ Left out.
     /// The page's HTML without the preview's line markers and task links, which are tested on
     /// their own.
     fn bare(text: &str) -> String {
-        let mut out = to_html(text);
+        let mut out = to_html(text, &Macros::default());
         while let Some(i) = out.find("<span data-line=\"") {
             let j = out[i..].find("></span>").unwrap() + i + "></span>".len();
             let id = out[i..j]
@@ -1377,7 +1386,7 @@ Left out.
     /// A checkbox links to its item's line, as a markdown task's box does.
     #[test]
     fn a_checkbox_links_to_its_line() {
-        let h = to_html("* Plan\n- [ ] open\n- [-] doing\n");
+        let h = to_html("* Plan\n- [ ] open\n- [-] doing\n", &Macros::default());
         assert!(
             h.contains("<a class=\"task\" href=\"accent://task/2\"><input"),
             "{h}"
@@ -1441,7 +1450,7 @@ Left out.
             assert!(!h.contains(hidden), "{hidden} in\n{h}");
         }
         // A link leaves the vault behind in an exported file, its look staying.
-        let file = to_html_file(ORG, "Notes/x.org");
+        let file = to_html_file(ORG, "Notes/x.org", &Macros::default());
         assert!(
             file.contains("<a>the intro</a>") && !file.contains("sub/a.org"),
             "{file}"
@@ -1490,7 +1499,7 @@ Left out.
             "{h}"
         );
         assert!(h.ends_with("2</sup>\n<p>two [x]</p>\n</div>\n"), "{h}");
-        let last = page("x[fn::y]\n").pop().unwrap();
+        let last = page("x[fn::y]\n", &Macros::default()).pop().unwrap();
         assert_eq!(last.bytes, 9..9);
     }
 
@@ -1527,7 +1536,10 @@ Left out.
                  {div}<p>Next <strong>one</strong>.</p>\n</div>\n<p>After.</p>\n"
             )
         );
-        let lines: Vec<_> = page(src).into_iter().map(|b| b.lines).collect();
+        let lines: Vec<_> = page(src, &Macros::default())
+            .into_iter()
+            .map(|b| b.lines)
+            .collect();
         assert_eq!(lines, [2..4, 5..6, 7..8]);
     }
 
@@ -1536,7 +1548,7 @@ Left out.
     #[test]
     fn a_latex_environment_is_a_formula() {
         let src = "Before\n\\begin{align*}\na &= b \\\\\nc &= d\n\\end{align*}\n\\begin{x}\nopen\n";
-        let blocks = page(src);
+        let blocks = page(src, &Macros::default());
         let Some(Node::Math { tex, display, .. }) = blocks[1].nodes.get(2) else {
             panic!("{:?}", blocks[1].nodes);
         };
@@ -1560,8 +1572,14 @@ Left out.
         let src = "#+LATEX_HEADER: \\newcommand{\\R}{\\mathbb{R}}\n\
                    #+latex_header: \\usepackage{amsmath}\n\nText \\(\\R\\)\n";
         let h = bare(src);
-        assert!(h.contains(&mathml(r"\mathbb{R}", false).unwrap()), "{h}");
-        assert_eq!(math_errors(src), (Vec::new(), Vec::new()));
+        assert!(
+            h.contains(&mathml(r"\mathbb{R}", false, &Macros::default()).unwrap()),
+            "{h}"
+        );
+        assert_eq!(
+            math_errors(src, &Macros::default()),
+            (Vec::new(), Vec::new())
+        );
         for src in [
             "#+LATEX_HEADER_EXTRA: \\newcommand{\\R}{X}\n\n\\(\\R\\)\n",
             "#+begin_src latex\n#+LATEX_HEADER: \\newcommand{\\R}{X}\n#+end_src\n\\(\\R\\)\n",
@@ -1577,7 +1595,7 @@ Left out.
         let src = "#+LATEX_HEADER: \\usepackage{x} \\newcommand{\\R}[x]{R}\n\n\
                    ok \\(x^2\\) not $\\left( x$ \\(\\nosuch\\)\n\
                    \\begin{align}\n\\nosuch\n\\end{align}\nSee[fn::$\\left( y$].\n";
-        let (formulas, header) = math_errors(src);
+        let (formulas, header) = math_errors(src, &Macros::default());
         let written: Vec<&str> = formulas.iter().map(|(r, _)| &src[r.clone()]).collect();
         assert_eq!(
             written,
@@ -1592,7 +1610,10 @@ Left out.
         assert_eq!(header.len(), 1, "{header:?}");
         assert_eq!(&src[header[0].0.clone()], "\\newcommand{\\R}[x]{R}");
         assert!(header[0].1.starts_with("expected a number"), "{header:?}");
-        assert_eq!(math_errors("no formulas \\(x\\)"), (Vec::new(), Vec::new()));
+        assert_eq!(
+            math_errors("no formulas \\(x\\)", &Macros::default()),
+            (Vec::new(), Vec::new())
+        );
     }
 
     /// Every row above a table's first hline is a head row, an hline under the head the end of
@@ -1615,7 +1636,7 @@ Left out.
         let src = "#+begin_export html\n<b>bold</b> &amp;\n,#+not a keyword\n#+end_export\n\
                    #+BEGIN_EXPORT latex\n\\newpage\n#+END_EXPORT\n";
         assert_eq!(
-            to_html(src),
+            to_html(src, &Macros::default()),
             "<span data-line=\"1\"></span><b>bold</b> &amp;\n#+not a keyword\n"
         );
     }
@@ -1623,7 +1644,7 @@ Left out.
     /// An anchor names the `id` its element has on the page, a target's before a heading's.
     #[test]
     fn an_anchor_is_its_id_on_the_page() {
-        let h = to_html(ORG);
+        let h = to_html(ORG, &Macros::default());
         for (anchor, id) in [("Plan", "plan"), ("#plan-id", "plan-id"), ("HERE", "here")] {
             assert_eq!(super::super::anchor_id(ORG, anchor).as_deref(), Some(id));
             assert!(h.contains(&format!("id=\"{id}\"")), "{id}");
@@ -1635,7 +1656,7 @@ Left out.
     /// text, with each line marker on its element's first line.
     #[test]
     fn every_block_is_on_its_lines() {
-        let blocks = page(ORG);
+        let blocks = page(ORG, &Macros::default());
         let first = |b: &Block| {
             ORG[b.bytes.clone()]
                 .lines()
@@ -1649,7 +1670,7 @@ Left out.
         assert!(heads.contains(&"| <r>  |     |".to_string()), "{heads:?}");
         for (s, sample) in [("é", 0), ("中", 1), ("🎉", 2)] {
             let doc = ORG.replace(['a', 'e', 'o'], s);
-            for b in page(&doc) {
+            for b in page(&doc, &Macros::default()) {
                 assert!(
                     doc.is_char_boundary(b.bytes.start) && doc.is_char_boundary(b.bytes.end),
                     "{sample}: {:?}",

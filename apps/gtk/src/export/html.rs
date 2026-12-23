@@ -8,6 +8,7 @@ use crate::assets;
 use crate::diagram::files::Files;
 use crate::editor::Flavour;
 use crate::look::{self, Look, Served};
+use accent_core::markdown::Macros;
 use accent_core::note::Syntax;
 use accent_core::notebook::Notebook;
 
@@ -80,11 +81,11 @@ impl Paper {
         }
     }
 
-    /// The page's body, as core writes it.
-    fn body(self) -> String {
+    /// The page's body, as core writes it, its formulas read after `preamble`.
+    fn body(self, preamble: &Macros) -> String {
         match self.body {
-            Body::Note(syntax, text) => syntax.to_html_file(&text, &self.rel),
-            Body::Notebook(nb) => nb.to_html_file(&self.rel),
+            Body::Note(syntax, text) => syntax.to_html_file(&text, &self.rel, preamble),
+            Body::Notebook(nb) => nb.to_html_file(&self.rel, preamble),
         }
     }
 }
@@ -147,16 +148,18 @@ impl App {
 pub(crate) async fn page(app: &Rc<App>, paper: Paper, csp: Csp) -> Result<String, String> {
     let css = css::paper_css(&app.config.borrow());
     let web = app.web_images.borrow().clone();
-    page_of(paper, css, app.asset_resolver(), &web, csp).await
+    page_of(paper, css, app.asset_resolver(), &app.preamble, &web, csp).await
 }
 
-/// `paper` as one page in the stylesheet `css`, its pictures found through `resolve` and those
-/// of a diagram on the web drawn where `web` holds the diagram: core writes the body on a worker,
-/// its diagrams are drawn here on the main thread, and a worker fetches its pictures into it.
+/// `paper` as one page in the stylesheet `css`, its pictures found through `resolve`, its
+/// formulas read after `preamble` but outside a vault, and those of a diagram on the web drawn
+/// where `web` holds the diagram: core writes the body on a worker, its diagrams are drawn here
+/// on the main thread, and a worker fetches its pictures into it.
 pub(crate) async fn page_of(
     paper: Paper,
     mut css: String,
     resolve: Arc<assets::Resolve>,
+    preamble: &crate::math::Preamble,
     web: &HashSet<String>,
     csp: Csp,
 ) -> Result<String, String> {
@@ -165,11 +168,12 @@ pub(crate) async fn page_of(
     if let Body::Notebook(_) = paper.body {
         css.push_str(&css::notebook_css());
     }
-    let body = crate::work::off_thread("export", move || paper.body())
+    let macros = preamble.for_key(&rel);
+    let body = crate::work::off_thread("export", move || paper.body(&macros))
         .await
         .ok_or_else(stopped)?;
     css.push_str(&css::callout_icons(&body));
-    let drawn = drawn_diagrams(&body, &resolve, &rel, web).await;
+    let drawn = drawn_diagrams(&body, &resolve, preamble, &rel, web).await;
     let title = Path::new(doc::file_name(&rel))
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -273,6 +277,7 @@ fn data_uri(path: &Path) -> Option<String> {
 async fn drawn_diagrams(
     html: &str,
     resolve: &Arc<assets::Resolve>,
+    preamble: &crate::math::Preamble,
     note: &str,
     web: &HashSet<String>,
 ) -> HashMap<String, Option<String>> {
@@ -290,7 +295,7 @@ async fn drawn_diagrams(
         let svg = match found.await.flatten() {
             Some((key, path)) => {
                 let page = assets::diagram_page(&uri);
-                let files = Some(Files::new(resolve.clone(), &key));
+                let files = Some(Files::new(resolve.clone(), &key, preamble.clone()));
                 diagram::embed::svg(&path, page.as_deref(), web.contains(&key), files).await
             }
             None => None,

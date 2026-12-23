@@ -136,7 +136,7 @@ impl App {
         };
         let file = tab.file();
         let files = (!doc::is_loose_key(file))
-            .then(|| super::files::Files::new(self.asset_resolver(), file));
+            .then(|| super::files::Files::new(self.asset_resolver(), file, self.preamble.clone()));
         drawing.set_pictures(self.web_images.borrow().contains(file), files);
         tab.connect_drawing(glib::clone!(
             #[weak(rename_to = app)]
@@ -172,7 +172,8 @@ impl App {
         );
         self.wire_diagram(&tab);
         tab.allow_web(self.web_images.borrow().contains(key));
-        tab.set_files(Some(super::files::Files::new(self.asset_resolver(), key)));
+        let files = super::files::Files::new(self.asset_resolver(), key, self.preamble.clone());
+        tab.set_files(Some(files));
         // Nothing else watches a loose file: the vault's worker only reports on its own tree.
         if doc::is_loose_key(key) {
             tab.watch_file(glib::clone!(

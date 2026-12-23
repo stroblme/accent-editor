@@ -19,8 +19,9 @@
 use pulldown_latex::event::{Content, DelimiterType, Event, ScriptType, Visual};
 use pulldown_latex::{Parser, Storage};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::{Arc, LazyLock};
 
 /// The class commands pulldown-latex reads right when their argument is one character.
 const CLASSES: [&str; 7] = [
@@ -44,9 +45,19 @@ const DEFINE: [&str; 6] = [
     "let",
 ];
 
+/// The file at a vault's root whose definitions every formula of the vault is read after.
+pub const PREAMBLE: &str = "preamble.sty";
+
 /// braket's simple forms, as braket.sty defines them but in a group for its `\mathinner`, which
-/// pulldown-latex misreads, and bm's `\bm`. Its `\set` is [`command`]'s.
-const SHIM: &str = concat!(
+/// pulldown-latex misreads, and bm's `\bm`: known under any page's macros, as MathJax loads them
+/// by itself. Its `\set` is [`command`]'s.
+static SHIM: LazyLock<HashMap<String, Macro>> = LazyLock::new(|| {
+    let none = HashMap::new();
+    let mut shim = Scope::new(&none);
+    shim.read(SHIM_TEX);
+    shim.own
+});
+const SHIM_TEX: &str = concat!(
     r"\newcommand{\bra}[1]{{\langle{#1}|}}",
     r"\newcommand{\ket}[1]{{|{#1}\rangle}}",
     r"\newcommand{\braket}[1]{{\langle{#1}\rangle}}",
@@ -61,22 +72,116 @@ const BYTES: usize = 1 << 20;
 /// Why a formula whose macros do not stop fails.
 const RECURSION: &str = "macro expansion limit exceeded (possible infinite recursion)";
 
-/// The definitions in `formulas` accent can read, which each formula of their page is read
-/// after: MathJax keeps an operator or a macro one formula defines for the whole page.
-pub fn declarations<'a>(formulas: impl IntoIterator<Item = &'a str>) -> String {
-    let mut out = String::new();
-    for tex in formulas {
-        for (r, whole) in definitions(tex) {
-            if whole {
-                out.push_str(&tex[r]);
-                // `\let\eps\varepsilon` ends in a name the next letter would run on.
-                if ends_in_word(&out) {
-                    out.push(' ');
-                }
+/// The macros a formula is read after, each definition read once: a vault's `preamble.sty`,
+/// then the definitions any formula of its page makes, as MathJax keeps those for the page. A
+/// formula's own go over them, where it is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Macros(Arc<HashMap<String, Macro>>);
+
+impl Macros {
+    /// The definitions of a `preamble.sty`, its comments taken out, each one that does not hold
+    /// dropped alone and anything else, a `\usepackage` say, passed over.
+    pub fn preamble(text: &str) -> Macros {
+        Macros::default().with([uncommented(text).as_str()])
+    }
+
+    /// Whether it holds no macro, so a formula reads the same with it as without.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// These macros with the definitions `formulas` make over them, in their order: a page's.
+    pub fn with<'a>(&self, formulas: impl IntoIterator<Item = &'a str>) -> Macros {
+        let mut page = Scope::new(&self.0);
+        for tex in formulas {
+            page.read(tex);
+        }
+        if page.own.is_empty() {
+            return self.clone();
+        }
+        let mut table = (*self.0).clone();
+        table.extend(page.own);
+        Macros(Arc::new(table))
+    }
+}
+
+/// `text` without its comments: a `%` that is no `\%` to the end of its line, which TeX reads
+/// as nothing, the line break too.
+fn uncommented(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                out.extend(chars.next());
             }
+            '%' => {
+                chars.by_ref().find(|&c| c == '\n');
+            }
+            _ => out.push(c),
         }
     }
     out
+}
+
+/// Macros being defined over `base`, a page's over its preamble's or a formula's over its
+/// page's: those defined so far, and the names a `\let` does not look up in `base`, those the
+/// formula defines itself, whose meaning there is its own or a later formula's.
+struct Scope<'b> {
+    base: &'b HashMap<String, Macro>,
+    own: HashMap<String, Macro>,
+    hidden: HashSet<String>,
+}
+
+impl<'b> Scope<'b> {
+    fn new(base: &'b HashMap<String, Macro>) -> Scope<'b> {
+        Scope {
+            base,
+            own: HashMap::new(),
+            hidden: HashSet::new(),
+        }
+    }
+
+    /// The macro `name` is: its own, else its base's, else braket's or bm's.
+    fn get(&self, name: &str) -> Option<&Macro> {
+        (self.own.get(name))
+            .or_else(|| self.base.get(name))
+            .or_else(|| SHIM.get(name))
+    }
+
+    /// Takes in each definition `tex` makes, in order.
+    fn read(&mut self, tex: &str) {
+        let mut rest = tex;
+        while let Some(i) = rest.find('\\') {
+            let (cs, after) = control_sequence(&rest[i..]);
+            rest = match DEFINE
+                .contains(&&cs[1..])
+                .then(|| definition(&cs[1..], after))
+            {
+                Some(Some((def, end))) => {
+                    self.define(def);
+                    end
+                }
+                _ => after,
+            };
+        }
+    }
+
+    /// Takes `def` in: `\providecommand` only for a name no macro has, and a `\let` of a macro
+    /// as that macro is now.
+    fn define(&mut self, def: Definition) {
+        if def.provide && self.get(def.name).is_some() {
+            return;
+        }
+        let token = def.mac.body.get(1..).filter(|_| def.mac.frozen);
+        let mac = match token.filter(|t| !self.hidden.contains(*t) || self.own.contains_key(*t)) {
+            Some(token) => self.get(token).cloned(),
+            None => None,
+        };
+        self.own
+            .insert(def.name.to_string(), mac.unwrap_or(def.mac));
+    }
 }
 
 /// Where each definition in `tex` is written, and whether it is whole: one accent cannot read
@@ -107,7 +212,7 @@ pub(crate) fn definitions(tex: &str) -> Vec<(Range<usize>, bool)> {
 }
 
 /// Whether `text` may hold a definition: a quick test before its formulas are read for
-/// [`declarations`].
+/// [`Macros::with`].
 pub(crate) fn may_define(text: &str) -> bool {
     let commands = [
         "\\DeclareMathOperator",
@@ -119,14 +224,14 @@ pub(crate) fn may_define(text: &str) -> bool {
     commands.iter().any(|c| text.contains(c))
 }
 
-/// `tex` with its macros expanded and every class command pulldown-latex would misread
-/// rewritten, or why its macros cannot be expanded.
-pub(super) fn atoms(tex: &str) -> Result<Cow<'_, str>, &'static str> {
+/// `tex` with the macros it uses, `macros`' or its own, expanded and every class command
+/// pulldown-latex would misread rewritten, or why its macros cannot be expanded.
+pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &'static str> {
     let shim = ["\\bra", "\\ket", "\\bm"];
-    let tex = match shim.iter().any(|c| tex.contains(c)) {
-        true => Cow::Owned(expand(&format!("{SHIM}{tex}"))?),
-        false if may_define(tex) => Cow::Owned(expand(tex)?),
-        false => Cow::Borrowed(tex),
+    let tex = match macros.0.is_empty() && !may_define(tex) && !shim.iter().any(|c| tex.contains(c))
+    {
+        true => Cow::Borrowed(tex),
+        false => expand(tex, macros)?,
     };
     let commands = ["\\math", "\\operatorname", "limits", "\\set"];
     match commands.iter().any(|c| tex.contains(c)) {
@@ -148,7 +253,7 @@ struct Definition<'a> {
 /// for `\operatorname` and its name, and so is a `\let` name for a command that is no macro,
 /// whose body is `frozen`: written out as it stands, never read again, as TeX's `\let` keeps
 /// what the command was.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Macro {
     default: Option<String>,
     params: String,
@@ -319,8 +424,19 @@ fn substitute(body: &str, args: &[&str]) -> Option<String> {
 /// what follows it after what precedes it. As the argument of what precedes it, it is that whole
 /// argument, as TeX takes one. Fails where a use lacks an argument, or macros nest deeper than
 /// [`DEPTH`] or write more than [`BYTES`].
-fn expand(tex: &str) -> Result<String, &'static str> {
-    let mut macros: HashMap<String, Macro> = HashMap::new();
+fn expand<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &'static str> {
+    let mut scope = Scope::new(&macros.0);
+    if may_define(tex) {
+        let none = HashMap::new();
+        let mut own = Scope::new(&none);
+        own.read(tex);
+        scope.hidden = own.own.into_keys().collect();
+    } else if !(tex.match_indices('\\'))
+        .any(|(i, _)| scope.get(&control_sequence(&tex[i..]).0[1..]).is_some())
+    {
+        // It names no macro: most formulas, under a preamble too.
+        return Ok(Cow::Borrowed(tex));
+    }
     let mut out = String::with_capacity(tex.len());
     // Where each expansion still being read ends, as the length of the text after it, which
     // expanding what follows leaves as it is.
@@ -340,18 +456,11 @@ fn expand(tex: &str) -> Result<String, &'static str> {
             .then(|| definition(name, after))
             .flatten()
         {
-            // A `\let` of a macro is that macro as it is now.
-            let mac = match def.mac.frozen {
-                true => def.mac.body.get(1..).and_then(|n| macros.get(n)).cloned(),
-                false => None,
-            };
-            if !def.provide || !macros.contains_key(def.name) {
-                macros.insert(def.name.to_string(), mac.unwrap_or(def.mac));
-            }
+            scope.define(def);
             at = text.len() - after.len();
             continue;
         }
-        let Some(mac) = macros.get(name) else {
+        let Some(mac) = scope.get(name) else {
             out.push_str(cs);
             at = text.len() - after.len();
             continue;
@@ -385,7 +494,7 @@ fn expand(tex: &str) -> Result<String, &'static str> {
         at = 0;
     }
     out.push_str(&text[at..]);
-    Ok(out)
+    Ok(Cow::Owned(out))
 }
 
 /// The name of the control sequence `s` starts with, backslash and all, and what follows it.

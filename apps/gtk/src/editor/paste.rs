@@ -413,7 +413,7 @@ mod tests {
         for (url, selection, written, shown) in cases {
             assert_eq!(linked(url, selection), written);
             // What the preview makes of it: one link, to the address, around the selection.
-            let html = accent_core::markdown::to_html(&linked(url, selection));
+            let html = accent_core::markdown::to_html(&linked(url, selection), &Default::default());
             assert_eq!(html.matches("<a ").count(), 1, "{html}");
             let href = url.replace('<', "%3C").replace('>', "%3E");
             assert!(html.contains(&format!("href=\"{href}\"")), "{html}");

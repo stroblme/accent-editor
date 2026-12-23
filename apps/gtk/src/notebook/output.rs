@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use accent_core::markdown;
+use accent_core::markdown::{self, Macros};
 use accent_core::note::Syntax;
 use accent_core::notebook::bound;
 use accent_core::notebook::output::{self as core, Form, Item, Output, Table};
@@ -79,7 +79,7 @@ pub struct Outputs {
     /// What renders a markdown output's text on a page of its own while the notebook is read.
     render: RefCell<Option<Render>>,
     /// The definitions the notebook makes, which the formulas are read after.
-    declared: Rc<RefCell<String>>,
+    declared: Rc<RefCell<Macros>>,
     /// The text outputs, by their place, shown whole since Show All, until the outputs are
     /// cleared.
     whole: Rc<RefCell<HashSet<usize>>>,
@@ -117,7 +117,7 @@ impl Outputs {
     /// The place of `cell`'s outputs, a code cell's, or of the pictures a markdown cell carries,
     /// held until they are [built](Self::build), at the notebook's `zoom`, their formulas read
     /// after the definitions it has `declared`.
-    pub fn new(cell: &NotebookCell, zoom: Rc<Cell<f64>>, declared: Rc<RefCell<String>>) -> Outputs {
+    pub fn new(cell: &NotebookCell, zoom: Rc<Cell<f64>>, declared: Rc<RefCell<Macros>>) -> Outputs {
         let shapes: Vec<Shape> = match cell.kind() {
             Kind::Code => cell.outputs().iter().map(shape).collect(),
             _ => pictures(cell.attachments()).map(picture_shape).collect(),
@@ -691,7 +691,7 @@ impl Outputs {
     /// parse.
     fn mathml(&self, latex: &str) -> Option<String> {
         let (tex, display) = core::tex(latex);
-        markdown::mathml(&format!("{}{tex}", self.declared.borrow()), display)
+        markdown::mathml(tex, display, &self.declared.borrow())
     }
 
     /// LaTeX output `latex` typeset from its `mathml`, else as its source.

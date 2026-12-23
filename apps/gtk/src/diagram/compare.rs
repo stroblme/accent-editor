@@ -561,6 +561,12 @@ impl Compare {
         self.view.set_files(self.pictures(self.side()));
     }
 
+    /// Draw the labels again, after the vault's preamble that their formulas are read after
+    /// changed.
+    pub fn redeclare(&self) {
+        self.view.set_files(self.pictures(self.side()));
+    }
+
     /// Read each version's pictures at its revision, the old one first, or from today's files
     /// where it has none.
     pub fn set_revisions(&self, revisions: [Option<At>; 2]) {

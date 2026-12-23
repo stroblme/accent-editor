@@ -2,6 +2,7 @@
 //! either: the index, the notes provider, a move's or a Save As's link updates and a jump to an
 //! anchor. A `match` per call, so another syntax is one more arm in each.
 
+use crate::markdown::Macros;
 use crate::{markdown, org, path};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -28,27 +29,27 @@ impl Syntax {
         }
     }
 
-    /// The blocks `text`'s page shows ([`markdown::page`]).
-    pub fn page(self, text: &str) -> Vec<markdown::Block<'_>> {
+    /// The blocks `text`'s page shows, its formulas read after `macros` ([`markdown::page`]).
+    pub fn page<'t>(self, text: &'t str, macros: &Macros) -> Vec<markdown::Block<'t>> {
         match self {
-            Syntax::Markdown => markdown::page(text),
-            Syntax::Org => org::page(text),
+            Syntax::Markdown => markdown::page(text, macros),
+            Syntax::Org => org::page(text, macros),
         }
     }
 
     /// The preview's HTML of `text` ([`markdown::to_html`]).
-    pub fn to_html(self, text: &str) -> String {
+    pub fn to_html(self, text: &str, macros: &Macros) -> String {
         match self {
-            Syntax::Markdown => markdown::to_html(text),
-            Syntax::Org => org::to_html(text),
+            Syntax::Markdown => markdown::to_html(text, macros),
+            Syntax::Org => org::to_html(text, macros),
         }
     }
 
     /// `text`, the note at `rel`, as an exported file holds it ([`markdown::to_html_file`]).
-    pub fn to_html_file(self, text: &str, rel: &str) -> String {
+    pub fn to_html_file(self, text: &str, rel: &str, macros: &Macros) -> String {
         match self {
-            Syntax::Markdown => markdown::to_html_file(text, rel),
-            Syntax::Org => org::to_html_file(text, rel),
+            Syntax::Markdown => markdown::to_html_file(text, rel, macros),
+            Syntax::Org => org::to_html_file(text, rel, macros),
         }
     }
 

@@ -22,7 +22,6 @@ import io.github.stroblme.accent.ffi.Vault
 import io.github.stroblme.accent.ffi.anchorId
 import io.github.stroblme.accent.ffi.isAnimated
 import io.github.stroblme.accent.ffi.pdfAnchor
-import io.github.stroblme.accent.ffi.toHtml
 import io.github.stroblme.accent.ui.imageKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -541,7 +540,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                     // Read from the cache, converted there first, and written as a page here.
                     ebook -> v.readEbook(rel, books()).let {
                         Open(
-                            rel, it.text, book = it.folder, html = toHtml(it.text, rel),
+                            rel, it.text, book = it.folder, html = v.toHtml(it.text, rel),
                             scroll = scroll, back = back,
                         )
                     }
@@ -594,6 +593,9 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         // swap would cancel: written first, as [leave] writes the rest.
         if (buffer.text.toString() != typed) exit(flush(), swap) else swap()
     }
+
+    /** The page of the note `text` at `rel`, its formulas read after the vault's `preamble.sty`. */
+    fun html(text: String, rel: String): String = vault?.toHtml(text, rel).orEmpty()
 
     /**
      * Back: close the document after saving pending edits, for the one it was reached from if any,

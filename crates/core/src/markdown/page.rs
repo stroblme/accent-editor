@@ -7,7 +7,7 @@
 //! edit changed. [`parts`], [`cut`], [`math`] and [`picture`] know no markdown, so another syntax
 //! (org, `crate::org::page`) builds the same blocks.
 
-use super::atoms::declarations;
+use super::atoms::Macros;
 use super::blocks::block_ids;
 use super::frontmatter::scan_tags;
 use super::html::mathml;
@@ -244,8 +244,9 @@ impl Node<'_> {
 /// that `id`. A block id is a [`Node::Line`]'s, and gone from the text. A conflict block shows
 /// its sides without git's markers, which markdown would misread; each stretch around and inside
 /// it is parsed on its own with the whole note's [`definitions`], so reference links and
-/// footnotes still find theirs across it.
-pub fn page(text: &str) -> Vec<Block<'_>> {
+/// footnotes still find theirs across it. Its formulas are read after `macros` and the
+/// definitions any of them makes ([`declare`]).
+pub fn page<'t>(text: &'t str, macros: &Macros) -> Vec<Block<'t>> {
     let mut page = Builder {
         defs: definitions(text),
         ..Builder::default()
@@ -257,8 +258,8 @@ pub fn page(text: &str) -> Vec<Block<'_>> {
         }
     }
     let mut blocks = cut(text, page.nodes, &page.headings, &page.anchors);
-    let declared = declarations(formulas(&blocks));
-    declare(&mut blocks, &declared);
+    let macros = macros.with(formulas(&blocks));
+    declare(&mut blocks, &macros);
     blocks
 }
 
@@ -392,19 +393,10 @@ fn saved_searches<'a>(nodes: Vec<(Node<'a>, Range<usize>)>) -> Vec<(Node<'a>, Ra
     out
 }
 
-/// The node of a formula: its MathML, or, if its LaTeX does not parse, its event, so a typo
-/// shows the source as written rather than nothing.
-pub(crate) fn math(tex: CowStr<'_>, display: bool) -> Node<'_> {
-    math_after("", tex, display)
-}
-
-/// [`math`] for a formula read after `declarations`, its page's ([`declarations`]).
-fn math_after<'a>(declarations: &str, tex: CowStr<'a>, display: bool) -> Node<'a> {
-    let mathml = match declarations.is_empty() {
-        true => mathml(&tex, display),
-        false => mathml(&format!("{declarations}{tex}"), display),
-    };
-    match mathml {
+/// The node of a formula read after `macros`: its MathML, or, if its LaTeX does not parse, its
+/// event, so a typo shows the source as written rather than nothing.
+fn math<'a>(tex: CowStr<'a>, display: bool, macros: &Macros) -> Node<'a> {
+    match mathml(&tex, display, macros) {
         Some(mathml) => Node::Math {
             tex,
             display,
@@ -415,7 +407,7 @@ fn math_after<'a>(declarations: &str, tex: CowStr<'a>, display: bool) -> Node<'a
     }
 }
 
-/// The TeX of every formula on `blocks`, for [`declarations`].
+/// The TeX of every formula on `blocks`, for [`Macros::with`].
 pub(crate) fn formulas<'b>(blocks: &'b [Block<'_>]) -> Vec<&'b str> {
     let nodes = blocks.iter().flat_map(|b| &b.nodes);
     nodes
@@ -427,12 +419,9 @@ pub(crate) fn formulas<'b>(blocks: &'b [Block<'_>]) -> Vec<&'b str> {
         .collect()
 }
 
-/// Each formula on `blocks` read again after `declarations`, the definitions its page makes,
-/// as MathJax keeps them for its page.
-pub fn declare(blocks: &mut [Block<'_>], declarations: &str) {
-    if declarations.is_empty() {
-        return;
-    }
+/// Each formula on `blocks` read after `macros`, its page's ([`Macros::with`]): the page is built
+/// with its formulas as their source, each rendered here once.
+pub(crate) fn declare(blocks: &mut [Block<'_>], macros: &Macros) {
     for node in blocks.iter_mut().flat_map(|b| &mut b.nodes) {
         let (tex, display) = match node {
             Node::Math { tex, display, .. } => (tex.clone(), *display),
@@ -440,7 +429,7 @@ pub fn declare(blocks: &mut [Block<'_>], declarations: &str) {
             Node::Event(Event::DisplayMath(tex)) => (tex.clone(), true),
             _ => continue,
         };
-        *node = math_after(declarations, tex, display);
+        *node = math(tex, display, macros);
     }
 }
 
@@ -759,8 +748,6 @@ impl<'a> Builder<'a> {
                     Some(true) => self.push(Node::LinkEnd, bytes),
                     _ => self.push(Node::Event(ev), bytes),
                 },
-                Event::InlineMath(tex) => self.push(math(tex, false), bytes),
-                Event::DisplayMath(tex) => self.push(math(tex, true), bytes),
                 Event::TaskListMarker(_) => {
                     self.task_item();
                     self.push(Node::Event(ev), bytes);
@@ -805,7 +792,7 @@ mod tests {
     fn page_cuts_top_level_blocks_with_their_lines() {
         let text = "# Title\n\nSome prose. ^p\n\n- a\n- b\n\n***\n\n\
                     <<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\nafter";
-        let blocks = page(text);
+        let blocks = page(text, &Macros::default());
         let lines: Vec<Range<u32>> = blocks.iter().map(|b| b.lines.clone()).collect();
         // A list's bytes run on over the blank line after it, as pulldown-cmark gives them.
         assert_eq!(lines, [1..2, 3..4, 5..8, 8..9, 10..15, 15..16]);
@@ -834,7 +821,7 @@ mod tests {
     #[test]
     fn a_search_fence_is_a_saved_search() {
         let saved = |src: &str| -> Vec<(String, usize)> {
-            page(src)
+            page(src, &Macros::default())
                 .iter()
                 .flat_map(|b| &b.nodes)
                 .filter_map(|n| match n {
@@ -845,7 +832,7 @@ mod tests {
         };
         let text = "```search limit=5\n#paper\n  -#read\n```\n";
         assert_eq!(saved(text), [("#paper -#read".to_string(), 5)]);
-        let nodes = &page(text)[0].nodes;
+        let nodes = &page(text, &Macros::default())[0].nodes;
         assert!(matches!(
             nodes.last(),
             Some(Node::Event(Event::End(TagEnd::CodeBlock)))
@@ -870,7 +857,7 @@ mod tests {
     #[test]
     fn a_wikilink_shows_its_anchors_apart() {
         let shown = |src: &str| -> String {
-            page(src)[0]
+            page(src, &Macros::default())[0]
                 .nodes
                 .iter()
                 .filter_map(|n| match n {
@@ -886,7 +873,7 @@ mod tests {
         assert_eq!(shown("[[Note#Part|shown]]"), "shown");
         assert_eq!(shown("[[Note]] and [[N#P]]"), "Note and N > P");
         // The exported page reads the same page.
-        let file = crate::markdown::to_html_file("[[N#P]]", "a.md");
+        let file = crate::markdown::to_html_file("[[N#P]]", "a.md", &Macros::default());
         assert_eq!(file.trim(), "<p><a class=\"wikilink\">N &gt; P</a></p>");
     }
 
@@ -894,9 +881,9 @@ mod tests {
     #[test]
     fn a_block_below_an_edit_compares_equal() {
         let tail = "## Head\n\n- [ ] task #tag and [[Note]] $x$\n";
-        let before = page(tail);
+        let before = page(tail, &Macros::default());
         let after = format!("Intro,\nnow on two lines.\n\n{tail}");
-        let after = page(&after);
+        let after = page(&after, &Macros::default());
         assert_eq!(after.len(), before.len() + 1);
         for (a, b) in after[1..].iter().zip(&before) {
             assert_eq!(a.nodes, b.nodes);

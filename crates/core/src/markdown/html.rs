@@ -2,10 +2,10 @@
 //! anchors, math becomes MathML, every block carries the source line it starts on, and a
 //! conflict block its sides in boxes; for an exported file, what only the app can follow goes.
 
-use super::atoms::{atoms, declarations};
+use super::atoms::{Macros, atoms};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
-use super::page::{Block, Node, Side, declare, page};
+use super::page::{Block, Node, Side, page};
 use crate::path::{parent_dir, resolve};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
 use pulldown_latex::{Event as LatexEvent, ParserError, Storage};
@@ -37,18 +37,19 @@ fn latex<'a>(src: &'a str, storage: &'a Storage) -> Result<Vec<LatexEvent<'a>>, 
     pulldown_latex::Parser::new(src, storage).collect()
 }
 
-/// A `$…$` or `$$…$$` formula as MathML, or `None` if the LaTeX does not parse.
+/// A `$…$` or `$$…$$` formula as MathML, read after `macros`, or `None` if the LaTeX does not
+/// parse.
 ///
 /// The renderer itself never reports a failure — it writes `<merror>` and carries on — so the
 /// parser events are collected first, and that is what decides between MathML and the caller's
 /// raw-source fallback. A browser draws MathML natively, so no stylesheet or script goes with it.
 /// The result is well-formed XML, which the renderer's own output is not (see [`well_formed`]).
-pub fn mathml(src: &str, display: bool) -> Option<String> {
+pub fn mathml(src: &str, display: bool, macros: &Macros) -> Option<String> {
     use pulldown_latex::RenderConfig;
     use pulldown_latex::config::DisplayMode;
 
     let storage = Storage::new();
-    let tex = atoms(src).ok()?;
+    let tex = atoms(src, macros).ok()?;
     let events = latex(&tex, &storage).ok()?;
     let mut out = String::new();
     pulldown_latex::push_mathml(
@@ -91,32 +92,37 @@ fn well_formed(mathml: &str) -> String {
     out
 }
 
-/// Every formula in `text` the preview shows as source instead of MathML: where it is written,
-/// `$` delimiters included, and why its LaTeX does not parse.
+/// Every formula in `text` the preview shows as source instead of MathML, read after `macros`:
+/// where it is written, `$` delimiters included, and why its LaTeX does not parse.
 ///
 /// Meant to run on every edit, so a note without a `$` is not parsed at all.
-pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
+pub fn math_errors(text: &str, macros: &Macros) -> Vec<(Range<usize>, String)> {
     if !text.contains('$') {
         return Vec::new();
     }
-    let formulas: Vec<_> = Parser::new_ext(text, options())
+    let formulas = formulas_in(text);
+    // Read as the page reads them, after the definitions any of them makes.
+    let page = macros.with(formulas.iter().map(|(_, src)| &**src));
+    formulas
+        .into_iter()
+        .filter_map(|(r, src)| Some((r, math_error(&src, &page)?)))
+        .collect()
+}
+
+/// Each formula of `text`, where it is written and its LaTeX.
+pub(crate) fn formulas_in(text: &str) -> Vec<(Range<usize>, pulldown_cmark::CowStr<'_>)> {
+    Parser::new_ext(text, options())
         .into_offset_iter()
         .filter_map(|(ev, r)| match ev {
             Event::InlineMath(src) | Event::DisplayMath(src) => Some((r, src)),
             _ => None,
         })
-        .collect();
-    // Read as the page reads them, after the definitions any of them makes.
-    let declared = declarations(formulas.iter().map(|(_, src)| &**src));
-    formulas
-        .into_iter()
-        .filter_map(|(r, src)| Some((r, math_error(&format!("{declared}{src}"))?)))
         .collect()
 }
 
-/// Why the formula `tex` does not render, or `None` where it does.
-pub(crate) fn math_error(tex: &str) -> Option<String> {
-    let err = match atoms(tex) {
+/// Why the formula `tex` does not render after `macros`, or `None` where it does.
+pub(crate) fn math_error(tex: &str, macros: &Macros) -> Option<String> {
+    let err = match atoms(tex, macros) {
         Ok(tex) => latex(&tex, &Storage::new()).err()?,
         Err(reason) => return Some(reason.to_string()),
     };
@@ -138,25 +144,17 @@ pub(crate) fn math_error(tex: &str) -> Option<String> {
 ///
 /// Render conflict sides in labelled `conflict-current`, `-base` and `-incoming` boxes without
 /// git markers, which markdown would otherwise misinterpret ([`page`]).
-pub fn to_html(text: &str) -> String {
-    write(&page(text), Mode::Preview)
+pub fn to_html(text: &str, macros: &Macros) -> String {
+    write(&page(text, macros), Mode::Preview)
 }
 
 /// The note at `note`, a vault path, as an exported file holds it, read outside the app: no line
 /// markers, a link into the vault and a tag as anchors with no address, which keep their look but
 /// go nowhere, a relative picture as an `accent://file/` address the app inlines, and no
-/// `<script>`. A mermaid fence stays its code block.
-pub fn to_html_file(text: &str, note: &str) -> String {
-    to_html_file_after(text, note, "")
-}
-
-/// [`to_html_file`] of a part of a larger page, whose formulas are read after `declared`, the
-/// definitions the page makes ([`declarations`]): a notebook's cell.
-pub(crate) fn to_html_file_after(text: &str, note: &str, declared: &str) -> String {
-    let mut blocks = page(text);
-    declare(&mut blocks, declared);
+/// `<script>`. A mermaid fence stays its code block. Its formulas are read after `macros`.
+pub fn to_html_file(text: &str, note: &str, macros: &Macros) -> String {
     write(
-        &blocks,
+        &page(text, macros),
         Mode::File {
             dir: parent_dir(note),
         },
@@ -425,13 +423,14 @@ fn node_events<'a>(
 mod tests {
     use super::*;
     use crate::markdown::slugs;
+    use std::borrow::Cow;
 
     /// A saved search is its query as code under a caption; the preview's page links its results,
     /// an exported one cannot.
     #[test]
     fn a_saved_search_is_its_query_under_a_caption() {
         let text = "```search\n#paper -#read <b>\n```\n";
-        let h = to_html(text);
+        let h = to_html(text, &Macros::default());
         assert!(
             h.contains(
                 "<p class=\"saved-search\">Saved search · <a href=\"accent://search/\
@@ -446,7 +445,7 @@ mod tests {
             "{h}"
         );
         assert!(h.trim_end().ends_with("</code></pre>"), "{h}");
-        let file = to_html_file(text, "a.md");
+        let file = to_html_file(text, "a.md", &Macros::default());
         assert!(
             file.starts_with("<p class=\"saved-search\">Saved search</p>\n<pre><code class=\"language-search\">#paper -#read &lt;b></code></pre>"),
             "{file}"
@@ -566,7 +565,7 @@ mod tests {
         let h = bare(src);
         assert_eq!(h.matches("<math").count(), 3, "{h}");
         assert!(!h.contains("argmax"), "{h}");
-        assert!(math_errors(src).is_empty());
+        assert!(math_errors(src, &Macros::default()).is_empty());
         assert!(bare("$\\argmax_x f$").contains("class=\"math math-inline\""));
     }
 
@@ -588,7 +587,7 @@ mod tests {
     /// each spelling LaTeX takes, and the editor reports none of them.
     #[test]
     fn a_defined_macro_holds_for_the_note() {
-        let r = mathml(r"\mathbb{R}^n", false).unwrap();
+        let r = mathml(r"\mathbb{R}^n", false, &Macros::default()).unwrap();
         for def in [
             r"\newcommand{\R}{\mathbb{R}}",
             r"\newcommand\R{\mathbb{R}}",
@@ -605,9 +604,9 @@ mod tests {
             // A formula of definitions alone is an empty one, as MathJax shows it.
             assert!(!math[1].contains("<mi"), "{def}: {}", math[1]);
             assert!(
-                math_errors(&src).is_empty(),
+                math_errors(&src, &Macros::default()).is_empty(),
                 "{def}: {:?}",
-                math_errors(&src)
+                math_errors(&src, &Macros::default())
             );
         }
     }
@@ -642,8 +641,12 @@ mod tests {
             (r"$\newcommand{\g}[1]{#1x}\g{\beta}$", r"\beta x"),
             (r"$\newcommand{\h}[1]{\gamma}\h{1}y$", r"\gamma y"),
         ] {
-            assert_eq!(formulas_of(page), [mathml(plain, false).unwrap()], "{page}");
-            assert!(math_errors(page).is_empty(), "{page}");
+            assert_eq!(
+                formulas_of(page),
+                [mathml(plain, false, &Macros::default()).unwrap()],
+                "{page}"
+            );
+            assert!(math_errors(page, &Macros::default()).is_empty(), "{page}");
         }
     }
 
@@ -651,7 +654,58 @@ mod tests {
     #[test]
     fn let_keeps_what_a_command_was() {
         let swap = r"\let\t\phi \let\phi\varphi \let\varphi\t \phi\varphi";
-        assert_eq!(mathml(swap, false), mathml(r"\varphi\phi", false));
+        assert_eq!(
+            mathml(swap, false, &Macros::default()),
+            mathml(r"\varphi\phi", false, &Macros::default())
+        );
+    }
+
+    /// `\let` on a page names what a command is where the page defines it, as in one formula:
+    /// the swap through a third name holds, and so does a command redefined through its old self.
+    #[test]
+    fn let_holds_on_a_page() {
+        for (page, plain) in [
+            (
+                r"$\let\t\phi \let\phi\varphi \let\varphi\t \phi\varphi$",
+                r"\varphi\phi",
+            ),
+            (
+                r"$\let\old\vec \renewcommand{\vec}[1]{\old{\mathbf{#1}}}\vec{v}$",
+                r"\vec{\mathbf{v}}",
+            ),
+        ] {
+            let plain = mathml(plain, false, &Macros::default()).unwrap();
+            assert_eq!(formulas_of(page), [plain], "{page}");
+        }
+    }
+
+    /// A vault's preamble holds for every formula, its comments and anything but a definition
+    /// passed over and a definition there that does not hold dropped alone; a page's own
+    /// definition of a name wins, and a formula that uses none of it is read as it is.
+    #[test]
+    fn a_preamble_holds_for_every_formula() {
+        let preamble = Macros::preamble(
+            "\\usepackage{amsmath}\n% \\newcommand{\\N}{X}\n\\newcommand{\\R}{\\mathbb{R}}% reals\n\
+             \\newcommand{\\bad}[x]{B}\\DeclareMathOperator{\\rank}{rank}\n\
+             \\def\\pct{5\\%}\n\\let\\old\\vec \\renewcommand{\\vec}[1]{\\old{\\mathbf{#1}}}\n",
+        );
+        let plain = |tex| mathml(tex, false, &Macros::default()).unwrap();
+        let h = to_html("$\\R^n$ $\\rank A$ $\\pct$ $\\vec{v}$\n", &preamble);
+        for tex in [
+            r"\mathbb{R}^n",
+            r"\operatorname{rank} A",
+            r"5\%",
+            r"\vec{\mathbf{v}}",
+        ] {
+            assert!(h.contains(&plain(tex)), "{tex}: {h}");
+        }
+        assert!(math_errors("$\\R$ $\\rank$ $\\pct$", &preamble).is_empty());
+        for unknown in ["$\\N$", "$\\bad$"] {
+            assert_eq!(math_errors(unknown, &preamble).len(), 1, "{unknown}");
+        }
+        let h = to_html("$\\R$ and $\\newcommand{\\R}{Q}$\n", &preamble);
+        assert!(h.contains(&plain("Q")) && !h.contains("mathbb"), "{h}");
+        assert!(matches!(atoms("x^2", &preamble), Ok(Cow::Borrowed(_))));
     }
 
     /// A macro's arguments are put in before the formula is read, so a class command on one is
@@ -669,8 +723,12 @@ mod tests {
         ] {
             let page = format!("{defs} ${tex}$\n");
             let math = formulas_of(&page);
-            assert_eq!(math[1], mathml(plain, false).unwrap(), "{tex}");
-            assert!(math_errors(&page).is_empty(), "{tex}");
+            assert_eq!(
+                math[1],
+                mathml(plain, false, &Macros::default()).unwrap(),
+                "{tex}"
+            );
+            assert!(math_errors(&page, &Macros::default()).is_empty(), "{tex}");
         }
     }
 
@@ -681,7 +739,11 @@ mod tests {
             "$\\newcommand{{\\R}}{{\\mathbb{{R}}}}{}\\R$\n",
             r"\R + ".repeat(300)
         );
-        assert!(math_errors(&page).is_empty(), "{:?}", math_errors(&page));
+        assert!(
+            math_errors(&page, &Macros::default()).is_empty(),
+            "{:?}",
+            math_errors(&page, &Macros::default())
+        );
         assert_eq!(formulas_of(&page).len(), 1);
     }
 
@@ -691,11 +753,18 @@ mod tests {
     fn a_macro_may_be_defined_again() {
         let src = "$\\newcommand{\\R}{A}\\R$ $\\newcommand{\\R}{B}\\R$ $\\R$\n\n\
                    $\\renewcommand{\\vec}[1]{\\mathbf{#1}}\\vec{v}$\n";
-        assert!(math_errors(src).is_empty(), "{:?}", math_errors(src));
+        assert!(
+            math_errors(src, &Macros::default()).is_empty(),
+            "{:?}",
+            math_errors(src, &Macros::default())
+        );
         let math = formulas_of(src);
         let ab: Vec<bool> = math[..3].iter().map(|m| m.contains("A")).collect();
         assert_eq!(ab, [true, false, false], "{math:?}");
-        assert_eq!(math[3], mathml(r"\mathbf{v}", false).unwrap());
+        assert_eq!(
+            math[3],
+            mathml(r"\mathbf{v}", false, &Macros::default()).unwrap()
+        );
     }
 
     /// A macro that uses itself stops, however it grows, and so does one used without the
@@ -716,17 +785,20 @@ mod tests {
             (r"$\def\S#2{S}\S$", "parameter #2 but expected #1"),
             (r"$\newcommand{\x}[1]{#2}\x$", "parameter #2 but expected"),
         ] {
-            let errors = math_errors(page);
+            let errors = math_errors(page, &Macros::default());
             assert_eq!(errors.len(), 1, "{page}: {errors:?}");
             assert!(errors[0].1.contains(reason), "{page}: {errors:?}");
         }
         let src =
             "$\\newcommand{\\R}[x]{\\mathbb{R}}\\R$ and $\\newcommand{\\N}{\\mathbb{N}}\\N$\n";
-        let errors = math_errors(src);
+        let errors = math_errors(src, &Macros::default());
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0], (0..34, "expected a number".to_string()));
         let h = bare(src);
-        assert!(h.contains(&mathml(r"\mathbb{N}", false).unwrap()), "{h}");
+        assert!(
+            h.contains(&mathml(r"\mathbb{N}", false, &Macros::default()).unwrap()),
+            "{h}"
+        );
     }
 
     /// A macro without arguments, or one `\let` names, is the whole argument where it stands as
@@ -747,7 +819,7 @@ mod tests {
             let page = format!("{defs} ${tex}$\n");
             assert_eq!(
                 formulas_of(&page)[1],
-                mathml(plain, false).unwrap(),
+                mathml(plain, false, &Macros::default()).unwrap(),
                 "{tex}"
             );
         }
@@ -757,8 +829,11 @@ mod tests {
     #[test]
     fn a_definition_leaves_a_leading_script_alone() {
         let math = formulas_of("$\\newcommand{\\R}{\\mathbb{R}}$ $^{14}C$ $\\def\\x{y}_a b$\n");
-        assert_eq!(math[1], mathml("^{14}C", false).unwrap());
-        assert_eq!(math[2], mathml("_a b", false).unwrap());
+        assert_eq!(
+            math[1],
+            mathml("^{14}C", false, &Macros::default()).unwrap()
+        );
+        assert_eq!(math[2], mathml("_a b", false, &Macros::default()).unwrap());
     }
 
     /// A macro whose body uses an operator the page declares in a later formula finds it.
@@ -766,7 +841,11 @@ mod tests {
     fn a_macro_finds_an_operator_declared_after_it() {
         let src = "$\\newcommand{\\am}[1]{\\argmax_{#1}}\\am{x} f$\n\n\
                    $$\\DeclareMathOperator*{\\argmax}{arg\\,max}$$\n";
-        assert!(math_errors(src).is_empty(), "{:?}", math_errors(src));
+        assert!(
+            math_errors(src, &Macros::default()).is_empty(),
+            "{:?}",
+            math_errors(src, &Macros::default())
+        );
         let math = formulas_of(src);
         assert!(
             math[0].contains("<msub>") && !math[0].contains("argmax"),
@@ -793,13 +872,17 @@ mod tests {
             (r"\set{\big| x | y}", r"{\{\,{\big| x }\mid{ y}\,\}}"),
             (r"\bm{x}", r"\boldsymbol{x}"),
         ] {
-            assert_eq!(mathml(tex, false), mathml(plain, false), "{tex}");
+            assert_eq!(
+                mathml(tex, false, &Macros::default()),
+                mathml(plain, false, &Macros::default()),
+                "{tex}"
+            );
         }
-        let m = mathml(r"a \bmod b \setminus c", false).unwrap();
+        let m = mathml(r"a \bmod b \setminus c", false, &Macros::default()).unwrap();
         assert!(m.contains("mod") && m.contains('∖'), "{m}");
         for def in [r"\newcommand{\ket}[1]{K#1}", r"\renewcommand{\ket}[1]{K#1}"] {
             let src = format!("${def}\\ket{{0}}$ $\\ket{{0}}$\n");
-            let k = mathml("K0", false).unwrap();
+            let k = mathml("K0", false, &Macros::default()).unwrap();
             assert_eq!(formulas_of(&src), [k.clone(), k], "{def}");
         }
     }
@@ -807,16 +890,16 @@ mod tests {
     /// The renderer's MathML is only good enough for an HTML parser; an XML parser has to read it.
     #[test]
     fn mathml_is_well_formed_xml() {
-        let m = mathml(r"\big( x \big)", false).unwrap();
+        let m = mathml(r"\big( x \big)", false, &Macros::default()).unwrap();
         assert!(m.contains("stretchy=\"true\" minsize=\"1.2em\""), "{m}");
-        let m = mathml(r"\text{ a }", false).unwrap();
+        let m = mathml(r"\text{ a }", false, &Macros::default()).unwrap();
         assert!(m.contains("<mtext>&#160;a&#160;</mtext>"), "{m}");
-        let m = mathml(r"a < b \not< c \& d", false).unwrap();
+        let m = mathml(r"a < b \not< c \& d", false, &Macros::default()).unwrap();
         assert!(m.contains("<mo>&lt;</mo>"), "{m}");
         assert!(m.contains("<mo>&lt;\u{338}</mo>"), "{m}");
         assert!(m.contains("<mi>&amp;</mi>"), "{m}");
         // What the renderer escaped itself stays as it is.
-        let m = mathml(r"\text{<&>}", false).unwrap();
+        let m = mathml(r"\text{<&>}", false, &Macros::default()).unwrap();
         assert!(m.contains("<mtext>&lt;&amp;&gt;</mtext>"), "{m}");
     }
 
@@ -826,7 +909,7 @@ mod tests {
     fn math_errors_are_the_formulas_the_preview_cannot_render() {
         let src = "ok $x^2$ and $\\left( x$\n\n$$\\frac{a}{b}$$\n\n$$\n\\nosuchcommand\n$$\n\n\
                    `$\\left( x$`\n\n```\n$\\left( x$\n```\n";
-        let errors = math_errors(src);
+        let errors = math_errors(src, &Macros::default());
         let written: Vec<&str> = errors.iter().map(|(r, _)| &src[r.clone()]).collect();
         assert_eq!(
             written,
@@ -840,7 +923,7 @@ mod tests {
         for (r, _) in &errors {
             assert!(bare(&src[r.clone()]).contains("class=\"math"), "{r:?}");
         }
-        assert!(math_errors("no formulas, `$\\left( x$` in code").is_empty());
+        assert!(math_errors("no formulas, `$\\left( x$` in code", &Macros::default()).is_empty());
     }
 
     /// A task item carries the class the preview drops the bullet for, so it shows the checkbox
@@ -931,7 +1014,10 @@ mod tests {
     /// it, and the `^id` itself is not shown, as Obsidian's reading view shows none.
     #[test]
     fn html_gives_a_block_its_id_and_hides_it() {
-        let h = to_html("Some prose. ^para\n\n- a\n- b\n\n^list\n");
+        let h = to_html(
+            "Some prose. ^para\n\n- a\n- b\n\n^list\n",
+            &Macros::default(),
+        );
         assert!(
             h.contains("<p><span data-line=\"1\" id=\"^para\"></span>Some prose.</p>"),
             "{h}"
@@ -960,7 +1046,7 @@ mod tests {
     fn html_shows_a_conflict_as_its_sides() {
         let src = "intro\n<<<<<<< HEAD\nours *here*\n=======\n# Theirs\n\n- item\n\
                    >>>>>>> feature/<x>\nafter\n";
-        let h = to_html(src);
+        let h = to_html(src, &Macros::default());
         assert_eq!(
             h,
             "<p><span data-line=\"1\"></span>intro</p>\n\
@@ -983,7 +1069,10 @@ mod tests {
     /// box under its label.
     #[test]
     fn html_shows_a_diff3_base_between_the_sides() {
-        let h = to_html("<<<<<<< HEAD\nours\n||||||| base\n## Base\n=======\n>>>>>>> side\n");
+        let h = to_html(
+            "<<<<<<< HEAD\nours\n||||||| base\n## Base\n=======\n>>>>>>> side\n",
+            &Macros::default(),
+        );
         let order: Vec<usize> = ["conflict-current", "conflict-base", "conflict-incoming"]
             .iter()
             .map(|class| h.find(&format!("<div class=\"{class}\">")).expect(class))
@@ -1030,7 +1119,7 @@ mod tests {
                    <script>alert(1)</script>\n<div>kept</div>\n\n\
                    In <SCRIPT src=x></Script>line, `<script>` shown\n\n\
                    <<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n";
-        let h = to_html_file(src, "a/b.md");
+        let h = to_html_file(src, "a/b.md", &Macros::default());
         assert!(!h.contains("data-line"), "{h}");
         assert!(
             h.contains(
@@ -1041,7 +1130,7 @@ mod tests {
             "{h}"
         );
         // A picture's alt text holds such a link's text whole.
-        let alt = to_html_file("![a [x](y.md) b](c.png)", "n.md");
+        let alt = to_html_file("![a [x](y.md) b](c.png)", "n.md", &Macros::default());
         assert!(alt.contains("alt=\"a x b\""), "{alt}");
         assert!(
             h.contains(
@@ -1055,7 +1144,7 @@ mod tests {
         assert!(!h.to_ascii_lowercase().contains("<script"), "{h}");
         assert!(h.contains("<div>kept</div>"), "{h}");
         // Outside a vault the note's folder is a whole path, which the picture keeps.
-        let loose = to_html_file("![a](img.png)", "/home/me/a/b.md");
+        let loose = to_html_file("![a](img.png)", "/home/me/a/b.md", &Macros::default());
         assert!(
             loose.contains("<img src=\"accent://file//home/me/a/img.png\" alt=\"a\" />"),
             "{loose}"
@@ -1076,7 +1165,7 @@ mod tests {
     fn html_shows_a_callout() {
         // The body goes on in the header's paragraph, which keeps its marker.
         assert_eq!(
-            to_html("> [!Note]\n> Body.\n"),
+            to_html("> [!Note]\n> Body.\n", &Macros::default()),
             "<blockquote class=\"callout\" data-callout=\"note\">\n\
              <span data-line=\"1\"></span><p class=\"callout-title\">Note</p>\n\
              <p><span data-line=\"1\"></span>Body.</p>\n</blockquote>\n"
@@ -1104,7 +1193,7 @@ mod tests {
     /// The preview markers, a block's line and a task's link, are tested on their own; strip
     /// them so the older assertions stay about the HTML the renderer produces.
     fn bare(text: &str) -> String {
-        let mut out = to_html(text);
+        let mut out = to_html(text, &Macros::default());
         while let Some(i) = out.find("<span data-line=\"") {
             let j = out[i..].find("></span>").unwrap() + i + "></span>".len();
             out.replace_range(i..j, "");
@@ -1123,7 +1212,7 @@ mod tests {
     #[test]
     fn a_tasks_box_links_to_its_line_on_the_page_alone() {
         let text = "intro\n\n- [ ] open\n- [/] doing\n  - [x] nested\n";
-        let h = to_html(text);
+        let h = to_html(text, &Macros::default());
         for (line, input) in [
             (3, "<input disabled=\"\" type=\"checkbox\"/>\n"),
             (4, IN_PROGRESS),
@@ -1132,7 +1221,7 @@ mod tests {
             let link = format!("<a class=\"task\" href=\"accent://task/{line}\">{input}</a>");
             assert!(h.contains(&link), "{h}");
         }
-        let file = to_html_file(text, "n.md");
+        let file = to_html_file(text, "n.md", &Macros::default());
         assert!(!file.contains("accent://task"), "{file}");
         assert!(file.contains("<input disabled"), "{file}");
     }
@@ -1140,7 +1229,7 @@ mod tests {
     #[test]
     fn html_marks_block_source_lines() {
         let src = "# Title\n\nFirst para.\n\nSecond para.\n\n- item\n\n```rs\ncode\n```\n";
-        let h = to_html(src);
+        let h = to_html(src, &Macros::default());
         assert_eq!(lines(&h), ["1", "3", "5", "7", "9"], "{h}");
         assert!(
             h.contains("<h1 id=\"title\"><span data-line=\"1\"></span>Title</h1>"),
@@ -1164,7 +1253,7 @@ mod tests {
             (0..3)
                 .map(|_| {
                     let t = std::time::Instant::now();
-                    to_html(&note);
+                    to_html(&note, &Macros::default());
                     t.elapsed().as_secs_f64() * 1000.0
                 })
                 .fold(f64::MAX, f64::min)

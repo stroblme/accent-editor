@@ -22,6 +22,7 @@ pub mod language;
 pub mod link;
 mod local;
 mod paths;
+mod preamble;
 pub mod python;
 mod registry;
 pub mod remote;

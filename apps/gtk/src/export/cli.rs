@@ -20,6 +20,7 @@ use super::html::{Csp, Paper, page_of};
 use crate::assets::Resolve;
 use crate::diagram::files::Files;
 use crate::diagram::render::{self, Area, Pictures, say};
+use crate::math::Preamble;
 use crate::preview::Wiring;
 use crate::work::Slices;
 
@@ -163,6 +164,13 @@ fn export(asked: &Asked) -> Result<(), String> {
         (Some(path), None) => Some(path.to_string_lossy().into_owned()),
         (None, _) => None,
     };
+    // The vault's preamble, which its formulas are read after, and a file outside one has none.
+    let preamble = crate::math::Preamble::default();
+    if let Some(Ok(accent_core::fs::Read::Text(file))) = (root.as_ref())
+        .map(|root| accent_core::fs::read_text(&root.join(accent_core::markdown::PREAMBLE)))
+    {
+        preamble.set(accent_core::markdown::Macros::preamble(&file.text));
+    }
     let resolve: Arc<Resolve> = match root {
         Some(root) => in_vault(root),
         None => Arc::new(|_: &str| None),
@@ -170,7 +178,7 @@ fn export(asked: &Asked) -> Result<(), String> {
     let name = key.as_deref().unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
     let (bytes, offered) = if stdin || accent_core::path::holds_diagram(name, &text) {
-        diagram(&bytes, key.as_deref(), resolve, format, asked)?
+        diagram(&bytes, key.as_deref(), (resolve, preamble), format, asked)?
     } else if accent_core::path::file_type(name) == accent_core::path::FileType::Pdf {
         return Err("a PDF exports from its tab".into());
     } else {
@@ -180,7 +188,7 @@ fn export(asked: &Asked) -> Result<(), String> {
         };
         let paper = Paper::of_file(name, text.into_owned())
             .ok_or("accent exports a note, a notebook or a diagram")??;
-        note(paper, name, what, resolve, format, asked)?
+        note(paper, name, what, (resolve, preamble), format, asked)?
     };
     let dest = match (dest, &path) {
         (Dest::Beside, Some(path)) => Dest::File(path.with_file_name(offered)),
@@ -225,7 +233,7 @@ fn in_vault(root: PathBuf) -> Arc<Resolve> {
 fn diagram(
     bytes: &[u8],
     key: Option<&str>,
-    resolve: Arc<Resolve>,
+    (resolve, preamble): (Arc<Resolve>, Preamble),
     format: Option<Export>,
     asked: &Asked,
 ) -> Result<(Vec<u8>, String), String> {
@@ -249,7 +257,7 @@ fn diagram(
     let named = page.and_then(|i| render::page_name(&file, i));
     let offered = render::export_name(key.unwrap_or_default(), named, ext);
     gtk::init().map_err(|e| format!("there is no display to draw on ({e})"))?;
-    let files = key.map(|key| Files::new(resolve, key));
+    let files = key.map(|key| Files::new(resolve, key, preamble));
     let max = asked.max_size.map(|px| px as f64);
     // No main loop runs yet: this one runs while the pages are drawn and encoded.
     let drawn = glib::MainContext::default().block_on(async {
@@ -273,12 +281,13 @@ fn diagram(
 
 /// A note or a notebook, `what`, as the page Export as HTML… writes, in the paper stylesheet
 /// the config says, or as the PDF Export as PDF… writes, in its Preview Font and on its Paper
-/// Size; its pictures found through `resolve`, and the name that offers.
+/// Size; its pictures found through `resolve`, its formulas read after `preamble`, and the name
+/// that offers.
 fn note(
     paper: Paper,
     key: &str,
     what: &str,
-    resolve: Arc<Resolve>,
+    (resolve, preamble): (Arc<Resolve>, Preamble),
     format: Option<Export>,
     asked: &Asked,
 ) -> Result<(Vec<u8>, String), String> {
@@ -298,7 +307,7 @@ fn note(
     // Read alone: a config that does not parse is the app's to set aside, not an export's.
     let config = Config::read(&config_path()).unwrap_or_default();
     if let Export::Pdf = format {
-        let wiring = wiring(resolve);
+        let wiring = wiring(resolve, preamble);
         let (font, setup) = (config.preview_font.as_deref(), super::page_setup(&config));
         let slices = Slices::new();
         let pdf = super::paper::pdf_of(paper.source(), &wiring, font, &setup, &slices, |_, _| {});
@@ -308,18 +317,19 @@ fn note(
     let offered = format!("{stem}.html");
     let css = super::css::paper_css(&config);
     let web = HashSet::new();
-    let html =
-        glib::MainContext::default().block_on(page_of(paper, css, resolve, &web, Csp::File))?;
+    let page = page_of(paper, css, resolve, &preamble, &web, Csp::File);
+    let html = glib::MainContext::default().block_on(page)?;
     Ok((html.into_bytes(), offered))
 }
 
 /// What a note's or a notebook's sheet reaches from the command line: its pictures through
-/// `resolve`, the rest nothing, with no window to follow a link in nor a vault to ask a saved
-/// search.
-fn wiring(resolve: Arc<Resolve>) -> Wiring {
+/// `resolve` and the vault's `preamble`, the rest nothing, with no window to follow a link in nor
+/// a vault to ask a saved search.
+fn wiring(resolve: Arc<Resolve>, preamble: Preamble) -> Wiring {
     let nowhere = || -> std::rc::Rc<dyn Fn(&str)> { std::rc::Rc::new(|_: &str| {}) };
     Wiring {
         resolve,
+        preamble,
         inverted: Default::default(),
         web: Default::default(),
         on_open: nowhere(),

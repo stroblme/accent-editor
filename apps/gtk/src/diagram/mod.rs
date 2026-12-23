@@ -585,6 +585,14 @@ impl DiagramTab {
         }
     }
 
+    /// Draw the labels again, after the vault's preamble that their formulas are read after
+    /// changed.
+    pub fn redeclare(&self) {
+        self.view.set_files(self.files());
+        self.strip.set_files(self.files());
+        self.strip.forget();
+    }
+
     /// Apply theme, Preferences and inversion to the canvas (`theme::onto`). Keep the
     /// model and Properties colours unchanged so recolouring does not dirty the file.
     pub fn restyle(&self) {

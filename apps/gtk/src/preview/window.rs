@@ -2,8 +2,72 @@
 //! images and saved searches, rendering and following the caret.
 
 use crate::*;
+use accent_core::markdown::{Macros, PREAMBLE};
 
 impl App {
+    /// Read the vault's `preamble.sty` again where `event` says it changed, came or went, a walk
+    /// ended, the vault's opening one too, which tells of no file it found one by one, or a host
+    /// answered again; the window's own save or rename of it says so as such an event.
+    pub(crate) fn follow_preamble(self: &Rc<Self>, event: &Event) {
+        let named = |rel: &str| rel == PREAMBLE;
+        let touched = match event {
+            Event::Reconciled(_) | Event::Connected => true,
+            Event::FileChanged(rel) | Event::FileRemoved(rel) => named(rel),
+            Event::FilesAdded(rels) => rels.iter().any(|rel| named(rel)),
+            Event::FileRenamed { from, to } => named(from) || named(to),
+            _ => false,
+        };
+        let Some(vault) = self.vault().cloned().filter(|_| touched) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        // ponytail: two reads in flight may land out of order, the older winning until the next
+        // change; a read counter if writes ever come faster than a read.
+        glib::spawn_future_local(async move {
+            let read = crate::work::off_thread("preamble", move || vault.read_text(PREAMBLE));
+            let macros = match read.await {
+                Some(Ok(accent_core::fs::Read::Text(file))) => Macros::preamble(&file.text),
+                Some(Ok(_) | Err(accent_api::Error::Core(accent_core::Error::NotFound(_)))) => {
+                    Macros::default()
+                }
+                // A host out of reach keeps what was read.
+                _ => return,
+            };
+            if let Some(app) = weak.upgrade()
+                && app.preamble.set(macros)
+            {
+                app.redeclare();
+            }
+        });
+    }
+
+    /// Render the window's pages, notebooks and diagrams again, and warn of the open notes'
+    /// formulas again, after the vault's preamble changed.
+    fn redeclare(self: &Rc<Self>) {
+        for tab in self.open_tabs().iter().filter(|t| t.flavour().is_note()) {
+            lang::rediagnose(tab);
+        }
+        if let Some(tab) = self.active() {
+            self.render(&tab);
+        }
+        for rendered in self.rendereds() {
+            self.render_rendered(&rendered, false);
+        }
+        for notebook in self.notebooks().iter().chain(&self.notebook_viewers()) {
+            notebook.reconcile();
+            notebook.rediagnose();
+        }
+        for doc in self.docs() {
+            match doc {
+                Doc::Diagram(tab) => tab.redeclare(),
+                Doc::Diff(tab) => tab.drawing_face().iter().for_each(|d| d.redeclare()),
+                _ => {}
+            }
+        }
+        crate::diagram::embed::forget_all();
+        self.reshow_preview_images();
+    }
+
     /// Release a hidden preview after [`preview::idle_for`], its page and pictures with it.
     /// The next visible render rebuilds and scrolls to the caret. Showing cancels pending release.
     pub(crate) fn drop_preview(&self) {
@@ -46,6 +110,7 @@ impl App {
         };
         preview::Wiring {
             resolve: self.asset_resolver(),
+            preamble: self.preamble.clone(),
             inverted: self.inverted_images.clone(),
             web: self.web_images.clone(),
             on_open: with(|app, target| app.open_target(target, true)),

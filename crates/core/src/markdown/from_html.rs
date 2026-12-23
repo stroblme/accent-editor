@@ -1191,13 +1191,17 @@ pub(crate) fn shown(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markdown::to_html;
+    use crate::markdown::{Macros, to_html};
 
     /// `html` converts to `md`, which a note shows as the text `html` showed.
     fn converts(html: &str, md: &str) {
         let got = from_html(html).unwrap_or_else(|| panic!("no Markdown for {html}"));
         assert_eq!(got, md, "{html}");
-        assert_eq!(shown(&to_html(&got)), shown(html), "{got}");
+        assert_eq!(
+            shown(&to_html(&got, &Macros::default())),
+            shown(html),
+            "{got}"
+        );
     }
 
     /// Captured from Firefox 153 under Xvfb (Playwright 1.62), all of a test page selected.
@@ -1265,7 +1269,7 @@ The end."##;
     fn a_page_converts_block_by_block() {
         assert_eq!(from_html(FIREFOX_PAGE).as_deref(), Some(PAGE_MD));
         // Read back, it shows the page's text, the `data:` picture's alt standing in for it.
-        let md = to_html(PAGE_MD);
+        let md = to_html(PAGE_MD, &Macros::default());
         let data = r#"<img src="data:image/png;base64,iVBORw0KGgo=" alt="inline">"#;
         assert_eq!(shown(&md), shown(&FIREFOX_PAGE.replace(data, "inline")));
         assert!(md.contains("<hr"), "{md}");

@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use accent_core::markdown::Macros;
 use accent_core::recolour;
 use accent_drawio::scene::{Snap, line_height, line_width, wrap_width};
 use accent_drawio::{
@@ -60,9 +61,9 @@ pub struct Cache {
     /// and a raster one at its own pixels, an SVG puts shapes on whole pixels as draw.io's SVG
     /// export does (`Snap::offset`), and a PNG takes SVG pictures at its pixels.
     out: Cell<Option<Out>>,
-    /// The definitions the display list's formulas make, which each of them is read after
-    /// (`accent_core::markdown::declarations`): the page is MathJax's page.
-    declared: RefCell<Option<Rc<str>>>,
+    /// The vault's preamble with the definitions the display list's formulas make over it, which
+    /// each of them is read after (`Macros::with`): the page is MathJax's page.
+    declared: RefCell<Option<Macros>>,
 }
 
 /// Where a label was painted, in page units: the block its text took, turned `rotation`
@@ -107,8 +108,9 @@ impl Cache {
         self.waiting.get()
     }
 
-    /// Read the definitions the formulas of `prims`, the display list on screen, make, unless
-    /// they are known; called before its prims are painted.
+    /// Read the definitions the formulas of `prims`, the display list on screen, make over the
+    /// vault's preamble its [`Files`] hold, unless they are known; called before its prims are
+    /// painted.
     pub fn declare(&self, prims: &[Prim]) {
         if self.declared.borrow().is_some() {
             return;
@@ -121,8 +123,9 @@ impl Cache {
             Run::Math { tex, .. } => Some(tex.as_str()),
             _ => None,
         });
-        let declared = accent_core::markdown::declarations(formulas);
-        self.declared.replace(Some(declared.into()));
+        let preamble = self.files.borrow().as_ref().map(Files::macros);
+        let declared = preamble.unwrap_or_default().with(formulas);
+        self.declared.replace(Some(declared));
     }
 
     /// Reuse label and image layouts between drag-preview frames when prims retain
@@ -1317,7 +1320,7 @@ fn lay_out(
     prim: &Prim,
     scale: f64,
     tint: Tint,
-    declared: &str,
+    declared: &Macros,
 ) -> Option<Laid> {
     let Prim::Text {
         rect,
@@ -1333,7 +1336,7 @@ fn lay_out(
     };
     let size = font.size as f32;
     let (text, spans) = text_of(runs, |tex, display| {
-        math::formula(widget, &format!("{declared}{tex}"), display, size)
+        math::formula(widget, tex, display, size, declared)
     });
     let layout = widget.create_pango_layout(Some(&text));
     let px = |size: f64| (size * scale * f64::from(pango::SCALE)) as i32;

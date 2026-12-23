@@ -150,7 +150,7 @@ pub struct NotebookTab {
     zoom: Rc<Cell<f64>>,
     /// The definitions its markdown cells make, which every formula in it is read after, the
     /// outputs' too ([`redeclare`](Self::redeclare)).
-    declared: Rc<RefCell<String>>,
+    declared: Rc<RefCell<accent_core::markdown::Macros>>,
     /// A font change recuts code-cell messages after the new text layout has landed.
     refit_after_layout: Cell<bool>,
     pub save: SaveState,

@@ -271,7 +271,7 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **Recents are Android-local** (`Recents.kt`, `SharedPreferences`); vault and file, note and command history is kept separately from desktop window sessions.
   Recent files keeps each vault's file by the vault's root and its path in it, since the switcher's notes are kept by their paths alone and cannot say which vault they are in.
   A file a resume's rescan finds new, a sync's or a download's, counts as used in Files as on the desktop (`Event::FilesUsed`), and since one rescan is one burst, more than ten found together count as none.
-- **The rendered view is a `WebView`** over the core's `to_html` for the note's syntax (`note::Syntax`, an `.org` file's org, its styling spans too), with the desktop's `accent://` scheme and generated CSS — it is the only thing on the platform that draws MathML.
+- **The rendered view is a `WebView`** over the vault's `to_html` for the note's syntax (`note::Syntax`, an `.org` file's org, its styling spans too), its formulas read after the vault's `preamble.sty`, with the desktop's `accent://` scheme and generated CSS — it is the only thing on the platform that draws MathML.
 - **Mermaid**: serve the shared bootstrap (`vendor/mermaid/bootstrap.js`) and library at `accent://app/`, enabling JavaScript only for notes with Mermaid fences.
   A fresh Content-Security-Policy nonce allows only app scripts; keep the JavaScript interface, file access and network access off, and allow requests only for vault images and the app assets.
   Use Mermaid's strict security level so labels are sanitized and click handlers are dropped.

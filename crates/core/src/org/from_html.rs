@@ -143,6 +143,7 @@ fn opens_line(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::from_html;
+    use crate::markdown::Macros;
     use crate::markdown::shown;
     use crate::org::to_html;
 
@@ -150,7 +151,7 @@ mod tests {
     fn converts(html: &str, org: &str) -> String {
         let got = from_html(html).unwrap_or_else(|| panic!("no org for {html}"));
         assert_eq!(got, org, "{html}");
-        let page = to_html(&got);
+        let page = to_html(&got, &Macros::default());
         assert_eq!(shown(&page), shown(html), "{page}");
         page
     }

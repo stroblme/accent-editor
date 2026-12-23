@@ -17,7 +17,6 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import io.github.stroblme.accent.VaultModel
 import io.github.stroblme.accent.ffi.baseUri
-import io.github.stroblme.accent.ffi.toHtml
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -30,7 +29,7 @@ import kotlin.coroutines.resume
  * Use a hidden WebView so the reader's scroll position and marks remain intact.
  */
 suspend fun printNote(context: Context, model: VaultModel, rel: String, text: String, accent: Color) {
-    val html = page(toHtml(text, rel), InkLight, PageLight, accent)
+    val html = page(model.html(text, rel), InkLight, PageLight, accent)
     val view = WebView(context)
     view.settings.javaScriptEnabled = diagrams(html)
     view.settings.allowFileAccess = false

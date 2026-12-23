@@ -20,6 +20,7 @@ use super::{
     Pos, Range, Severity, Signature, Support, Symbol, byte_of, range_of,
 };
 use crate::local::{Ignored, Listing};
+use crate::preamble::Preamble;
 use crate::{Event, Local, locked};
 
 mod completion;
@@ -54,6 +55,8 @@ pub(crate) struct Notes {
     ignored: Arc<Ignored>,
     /// The files the window used last, the latest first: what a completion ranks first.
     used: Arc<Mutex<Vec<String>>>,
+    /// The vault's `preamble.sty`, which a formula's warning reads it after.
+    preamble: Preamble,
 }
 
 /// Each note's suggested tags, as the index held them at its [`Index::data_version`].
@@ -102,6 +105,7 @@ impl Notes {
             suggested: Mutex::default(),
             ignored,
             used,
+            preamble: Preamble::default(),
         })
     }
 
@@ -173,10 +177,15 @@ impl Notes {
                     }),
             );
         }
-        // An org file's header definitions are warned of apart from its formulas.
+        // A file outside the vault has no preamble, and an org file's header definitions are
+        // warned of apart from its formulas.
+        let macros = match Path::new(rel).is_absolute() {
+            true => markdown::Macros::default(),
+            false => self.preamble.macros(&self.root),
+        };
         let (formulas, definitions) = match syntax {
-            Syntax::Markdown => (markdown::math_errors(text), Vec::new()),
-            Syntax::Org => org::math_errors(text),
+            Syntax::Markdown => (markdown::math_errors(text, &macros), Vec::new()),
+            Syntax::Org => org::math_errors(text, &macros),
         };
         let warning = |range: std::ops::Range<usize>, message| Diagnostic {
             range: range_of(text, &range),

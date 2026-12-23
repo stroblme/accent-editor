@@ -4,15 +4,16 @@
 
 use super::output::{self, Attachment, Form, Output, Table};
 use super::{Kind, Notebook};
-use crate::markdown;
+use crate::markdown::{self, Macros};
 
 impl Notebook {
     /// The notebook at `rel`, a vault path, as an exported file holds it: a markdown cell as a
     /// note is ([`markdown::to_html_file`]), its `attachment:` pictures in place; a code cell's
     /// source beside its `[n]`, each output under it in the form [`output::pick`] gives the tab;
-    /// a raw cell as preformatted text. A picture goes in as its file is, a `data:` URI.
-    pub fn to_html_file(&self, rel: &str) -> String {
-        let declared = self.declarations();
+    /// a raw cell as preformatted text. A picture goes in as its file is, a `data:` URI. Its
+    /// formulas are read after `preamble` too.
+    pub fn to_html_file(&self, rel: &str, preamble: &Macros) -> String {
+        let macros = self.macros(preamble);
         let mut html = String::new();
         for cell in &self.cells {
             let (class, count) = match (cell.kind, cell.count()) {
@@ -28,7 +29,7 @@ impl Notebook {
             ));
             match cell.kind {
                 Kind::Markdown => html.push_str(&attachments_in(
-                    &markdown::to_html_file_after(&cell.source, rel, &declared),
+                    &markdown::to_html_file(&cell.source, rel, &macros),
                     &cell.attachments,
                 )),
                 Kind::Code => {
@@ -40,7 +41,7 @@ impl Notebook {
                     for out in cell.outputs() {
                         html.push_str(&format!(
                             "<div class=\"nb-output\">{}</div>",
-                            output_html(out, rel, &declared)
+                            output_html(out, rel, &macros)
                         ));
                     }
                 }
@@ -55,8 +56,8 @@ impl Notebook {
     }
 }
 
-/// One output in the form the tab shows it, its formulas read after `declared`.
-fn output_html(out: &Output, rel: &str, declared: &str) -> String {
+/// One output in the form the tab shows it, its formulas read after `macros`.
+fn output_html(out: &Output, rel: &str, macros: &Macros) -> String {
     match out {
         Output::Stream { stderr, text } => pre(&output::carriage(text), *stderr),
         Output::Error {
@@ -69,10 +70,10 @@ fn output_html(out: &Output, rel: &str, declared: &str) -> String {
                 format!("<img alt=\"\" src=\"{}\">", data_uri(mime, data))
             }
             Some(Form::Table(table)) => table_html(&table),
-            Some(Form::Markdown(text)) => markdown::to_html_file_after(text, rel, declared),
+            Some(Form::Markdown(text)) => markdown::to_html_file(text, rel, macros),
             Some(Form::Latex(latex)) => {
                 let (tex, display) = output::tex(latex);
-                match markdown::mathml(&format!("{declared}{tex}"), display) {
+                match markdown::mathml(tex, display, macros) {
                     Some(math) => format!("<div class=\"nb-math\">{math}</div>"),
                     None => pre(latex, false),
                 }
@@ -196,6 +197,7 @@ fn esc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::markdown::Macros;
     use crate::notebook::read;
 
     const ANALYSIS: &str = include_str!("../../tests/fixtures/notebook/analysis.ipynb");
@@ -203,7 +205,7 @@ mod tests {
     #[test]
     fn a_notebook_on_paper_shows_what_its_tab_shows() {
         let nb = read("Notebooks/analysis.ipynb", ANALYSIS).unwrap();
-        let html = nb.to_html_file("Notebooks/analysis.ipynb");
+        let html = nb.to_html_file("Notebooks/analysis.ipynb", &Macros::default());
         let count = |s: &str| html.matches(s).count();
         // The plot and the markdown cell's attachment, as their files are; the SVG never inline.
         assert_eq!(count("<img alt=\"\" src=\"data:image/png;base64,iVBOR"), 1);
@@ -243,7 +245,9 @@ mod tests {
             cell("$\\DeclareMathOperator{\\rank}{rank}$"),
             cell("$\\rank A$"),
         );
-        let html = read("n.ipynb", &json).unwrap().to_html_file("n.ipynb");
+        let html = read("n.ipynb", &json)
+            .unwrap()
+            .to_html_file("n.ipynb", &Macros::default());
         assert_eq!(html.matches("<math").count(), 2, "{html}");
         assert!(!html.contains("\\rank"), "{html}");
     }
