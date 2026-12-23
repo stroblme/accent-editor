@@ -44,9 +44,10 @@ const PATH_READ: usize = 30;
 /// A type implementing or extending another, with the file and line that say so.
 pub(super) type Subtype = (String, String, u32);
 
-/// A declaration named in the question.
+/// A declaration the question names, or one it describes, which is followed one step alone.
 pub(super) struct Seed {
     pub sym: CodeSymbol,
+    pub named: bool,
 }
 
 /// The first declarations of each name, or of those that may be words where `weak`: one of each
@@ -57,7 +58,10 @@ pub(super) fn seeds(names: &[Name], weak: bool) -> Vec<Seed> {
         let named = names.iter().filter(|n| n.weak == weak);
         for sym in named.filter_map(|n| n.found.get(i)) {
             if !out.iter().any(|o| same(&o.sym, sym)) {
-                out.push(Seed { sym: sym.clone() });
+                out.push(Seed {
+                    sym: sym.clone(),
+                    named: true,
+                });
             }
         }
     }
@@ -147,7 +151,7 @@ pub(super) fn graph(
             (true, false) => format!("{} by the name alone", spread(&uses.maybe)),
             (false, _) => spread(callers),
         });
-        if let Some(tested) = tested(&mut edges, sym, &uses)? {
+        if let Some(tested) = tested(&mut edges, seed, &uses)? {
             line.push_str(&format!("; {tested}"));
         }
         if uses.by_name && precise {
@@ -558,15 +562,18 @@ fn subtypes(found: &[Subtype], by_name: bool) -> Option<String> {
 
 /// Whether a test reaches `sym` within [`HOPS`] caller hops, each a use that is surely the
 /// caller's own; `None` where none does and one that is not sure may.
-fn tested(edges: &mut Edges, sym: &CodeSymbol, uses: &Uses) -> Result<Option<String>, String> {
+fn tested(edges: &mut Edges, seed: &Seed, uses: &Uses) -> Result<Option<String>, String> {
     let is_test = |m: &&Mention| m.symbol.as_ref().is_some_and(|c| c.test);
     if let Some(t) = uses.own.iter().find(is_test) {
         let name = t.symbol.as_ref().map_or("", |c| c.name.as_str());
         return Ok(Some(format!("tested by `{name}` ({})", t.rel_path)));
     }
+    if !seed.named {
+        return Ok(None);
+    }
     let key = |c: &CodeSymbol| (c.rel_path.clone(), c.byte_start);
     let mut unsure = !uses.maybe.is_empty();
-    let mut asked: HashSet<(String, i64)> = HashSet::from([key(sym)]);
+    let mut asked: HashSet<(String, i64)> = HashSet::from([key(&seed.sym)]);
     let mut frontier: Vec<CodeSymbol> = uses.own.iter().filter_map(|m| m.symbol.clone()).collect();
     for _ in 1..HOPS {
         let mut next = Vec::new();
@@ -599,10 +606,11 @@ fn call_paths(edges: &mut Edges, seeds: &[Seed]) -> Result<Vec<String>, String> 
         let mut parent: HashMap<(String, i64), Option<CodeSymbol>> = HashMap::new();
         let key = |c: &CodeSymbol| (c.rel_path.clone(), c.byte_start);
         parent.insert(key(&from.sym), None);
+        let hops = if from.named { PATH_HOPS } else { 1 };
         let mut read = 0;
         let mut queue = VecDeque::from([(from.sym.clone(), 0)]);
         while let Some((at, depth)) = queue.pop_front() {
-            if depth == PATH_HOPS || read == PATH_READ {
+            if depth == hops || read == PATH_READ {
                 continue;
             }
             read += 1;

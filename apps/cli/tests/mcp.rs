@@ -979,10 +979,11 @@ fn explore_reads_a_quoted_phrase_as_one_text() {
         assert!(first.contains("2\t    title(\"Keep Awake\");"), "{said}");
         assert!(!said.contains(named), "{query}: {said}");
     }
-    for query in ["Keep", "Keep \"Keep Awake\"", "\"Keep nowhere\""] {
+    for query in ["Keep", "Keep \"Keep Awake\""] {
         let said = explore(query);
         assert!(said.contains(named), "{query}: {said}");
     }
+    assert!(explore("\"Keep nowhere\"").contains("### `keep.rs`"));
     // A file outside, which a symlink brings in, holds this one, and that goes unsaid.
     let said = explore("\"secret kumquat\"");
     assert!(
@@ -1289,6 +1290,59 @@ fn explore_shows_the_note_of_the_title_first() {
         .remove(0);
     let first = said.lines().find(|l| l.starts_with("### "));
     assert!(first.is_some_and(|l| l.starts_with("### `b.md`")), "{said}");
+    c.close();
+}
+
+/// A question in plain words leads to the declaration whose name, file and doc comment hold the most
+/// of it together, not to those one common word names, and to a test or a drill only where it asks
+/// for one.
+#[test]
+fn explore_weighs_what_a_declaration_holds_of_the_question() {
+    let scratch = Scratch::new("weigh");
+    let write = |rel: &str, text: &str| {
+        let path = scratch.dir.join("vault").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "clipboard.rs",
+        "pub const HTML: &str = \"text/html\";\npub struct Preview;\n",
+    );
+    write(
+        "style.rs",
+        "/// What a run of raw HTML in a note shows in the preview.\n#[inline]\nfn classify() {}\n",
+    );
+    write(
+        "book.rs",
+        "/// The first render of an ebook.\npub fn put() {}\n",
+    );
+    write(
+        "bench/time.rs",
+        "/// How long an ebook's first render takes,\n/// a large one's.\nfn time() {}\n",
+    );
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+    for (query, first) in [
+        (
+            "Where is a note's raw HTML shown in the preview?",
+            "style.rs",
+        ),
+        (
+            "How long does a large ebook's first rendering take?",
+            "book.rs",
+        ),
+        (
+            "Which drill times a large ebook's first render?",
+            "bench/time.rs",
+        ),
+    ] {
+        let answer = said(query);
+        let card = answer.lines().find(|l| l.starts_with("### "));
+        let is = format!("### `{first}`");
+        assert!(card.is_some_and(|l| l.starts_with(&is)), "{answer}");
+        assert!(!answer.contains("- `HTML` const"), "{answer}");
+    }
     c.close();
 }
 

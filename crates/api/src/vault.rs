@@ -544,6 +544,8 @@ methods! {
     headings_matching(words: ref [String], limit: val usize) -> Vec<HeadingHit>;
     /// `(file, title)` for the files holding any of `words`, best first.
     rank_files(words: ref [String], limit: val usize) -> Vec<(String, Option<String>)>;
+    /// How much each of `words` tells of a file, by how few hold it.
+    word_weights(words: ref [String]) -> Vec<f64>;
     /// A code file's declarations, in order.
     file_symbols(rel: ref str) -> Vec<CodeSymbol>;
     /// The declarations a name or `Container::name` finds, best first.

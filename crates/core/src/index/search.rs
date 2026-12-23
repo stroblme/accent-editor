@@ -127,6 +127,23 @@ impl Index {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// How much each of `words` tells of a file, the fewer hold it the more: 0 for one that every
+    /// file holds the start of a word of.
+    pub fn word_weights(&self, words: &[String]) -> Result<Vec<f64>> {
+        // The full text index's own row a file, as counting `notes` reads past every body.
+        let files = "SELECT count(*) FROM notes_fts_docsize";
+        let files: i64 = self.conn.query_row(files, [], |r| r.get(0))?;
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT count(*) FROM notes_fts WHERE notes_fts MATCH ?1")?;
+        let mut out = Vec::new();
+        for word in words {
+            let held: i64 = st.query_row([fts_term(word, true)], |r| r.get(0))?;
+            out.push(((1 + files) as f64 / (1 + held) as f64).ln());
+        }
+        Ok(out)
+    }
+
     /// The files `query` answers, best first as [`search`](Self::search) ranks them, each once and
     /// with no row made for it, and no cap: what the Graph tab's find bar keeps of the graph. With
     /// `within`, only those of these files, in the same order, and only their bodies read. A query
@@ -863,6 +880,9 @@ mod tests {
         paths.sort();
         assert_eq!(paths, ["a.md", "sub/Beta.md"]);
         assert!(ix.rank_files(&words(&[" "]), 10).unwrap().is_empty());
+        // The fewer files hold a word, the more it weighs, one that none holds the most.
+        let weights = ix.word_weights(&words(&["ferr", " ", "nowhere"])).unwrap();
+        assert!(0.0 < weights[0] && weights[0] < weights[2], "{weights:?}");
     }
 
     #[test]

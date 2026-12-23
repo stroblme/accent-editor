@@ -31,6 +31,8 @@ const CANDIDATES: usize = 40;
 /// Passage length and maximum passages per card.
 const PASSAGE: usize = 3;
 const PASSAGES: usize = 6;
+/// Characters past which a passage weighs less.
+const WORDY: f64 = 400.0;
 /// Limits for files named by a card or line and for likely cards.
 const SHOWN: usize = 20;
 const CARDED: usize = 6;
@@ -38,6 +40,8 @@ const CARDED: usize = 6;
 const SEEDS: usize = 8;
 /// Maximum named declarations followed to callers and callees.
 const WORD_SEEDS: usize = 3;
+/// The share of the question a declaration holds to be followed as if the question named it.
+const DESCRIBED: f64 = 0.5;
 /// Show sections up to this length in full; show longer sections around matching lines.
 const WHOLE: usize = 40;
 const AROUND: usize = 2;
@@ -64,9 +68,9 @@ const FOUND_LINE: usize = 2_000;
 const STOP: &[&str] = &[
     "a", "about", "after", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
     "from", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "me", "my", "not",
-    "of", "on", "or", "our", "should", "so", "that", "the", "their", "then", "there", "these",
-    "this", "those", "to", "was", "we", "were", "what", "when", "where", "which", "who", "why",
-    "with", "would", "you",
+    "notes", "of", "on", "or", "our", "should", "so", "that", "the", "their", "then", "there",
+    "these", "this", "those", "to", "was", "we", "were", "what", "when", "where", "which", "who",
+    "why", "with", "would", "you",
 ];
 
 /// A declaration's keyword, which makes a name of the word after it: `fn form`.
@@ -87,6 +91,9 @@ const USES: &[&str] = &[
     "used",
     "uses",
 ];
+
+/// The start of a word asking for tests, or for the drills that `bench` folders hold.
+const TESTS: &[&str] = &["test", "drill", "bench"];
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct ExploreArgs {
@@ -400,10 +407,10 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     {
         *first = word;
     }
-    // A few words with nothing to say between them are names, however they are written; beside a
-    // phrase only the capitalised are, the others saying what it is. In a list with a name written
-    // as code in it, a capitalised word is one too.
-    let said = |t: &str| !STOP.contains(&t.to_lowercase().as_str());
+    // A few words with nothing to say between them may be names, however they are written, and one
+    // alone is; beside a phrase only the capitalised may, the others saying what it is. In a list
+    // with a name written as code in it, a capitalised word is one too.
+    let said = |t: &str| tokens.len() == 1 || !STOP.contains(&t.to_lowercase().as_str());
     let words = tokens.iter().filter(|t| said(t) && !USES.contains(t));
     let words = words.count();
     let few_words = words <= 3;
@@ -440,8 +447,9 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         // One written as code is expected to be declared.
         let code = codey(token) || ticked.contains(&token);
         let capital = token.starts_with(char::is_uppercase);
-        let strong =
-            code || listed && coded && capital || few_words && (listed || i > 0 && capital);
+        let strong = code
+            || listed && coded && (capital || few_words)
+            || few_words && (words == 1 || !listed && i > 0 && capital);
         let name = (token.chars()).all(|c| c.is_alphanumeric() || "_:.".contains(c))
             && (code
                 || kind
@@ -511,16 +519,23 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         plain |= said(token) && !USES.contains(&token) && q.names.iter().all(|n| n.token != token);
         // `Index::backlinks` is searched for as its two words.
         for part in token.split("::").flat_map(|p| p.split('.')) {
-            let word = part.to_lowercase();
-            if word.chars().count() > 1
-                && !STOP.contains(&word.as_str())
-                && !q.words.contains(&word)
-            {
+            let word = match codey(token) || USES.contains(&part) {
+                true => part.to_lowercase(),
+                false => stem(&part.to_lowercase()).to_string(),
+            };
+            if word.chars().count() > 1 && said(part) && !q.words.contains(&word) {
                 q.words.push(word);
             }
         }
     }
     q.words.truncate(MAX_WORDS);
+    // A few types in a row, `Shape Area`, each spelt as it is declared.
+    let types = |n: &Name| {
+        n.token.starts_with(char::is_uppercase) && n.found.iter().any(|c| c.name == n.token)
+    };
+    if listed && few_words && q.names.len() == words && q.names.iter().all(types) {
+        q.names.iter_mut().for_each(|n| n.weak = false);
+    }
     let used = tokens.iter().any(|t| USES.contains(t));
     let alone = q.names.len() <= 2 && !plain && files.is_empty() && q.quoted.is_empty();
     let alone = alone && q.pins.is_empty() && q.tags.is_empty();
@@ -625,8 +640,25 @@ fn holding(s: &Shared, phrase: &str) -> Result<Vec<(String, Option<u32>)>, Strin
     Ok(hits.into_iter().map(|h| (h.rel_path, h.line)).collect())
 }
 
-/// Whether a term has code syntax, such as `links_from`, `Index::backlinks`, or `camelCase`.
+/// A word without the ending a question gives it, `ebook` of "ebook's", `chang` of "changing", as
+/// files are searched for the start of a word.
+fn stem(word: &str) -> &str {
+    let word = word.trim_end_matches("'s").trim_end_matches("’s");
+    [("ment", 5), ("ing", 4), ("ed", 4), ("s", 3)]
+        .iter()
+        .find_map(|(end, least)| {
+            let rest = word.strip_suffix(end)?;
+            (rest.chars().count() >= *least && !word.ends_with("ss")).then_some(rest)
+        })
+        .unwrap_or(word)
+}
+
+/// Whether a term has code syntax, such as `links_from`, `Index::backlinks`, or `camelCase`; an
+/// abbreviation, `HTML`, has none.
 fn codey(token: &str) -> bool {
+    if token.chars().all(char::is_uppercase) {
+        return false;
+    }
     let inner = |c: char| token.trim_end_matches(c).contains(c);
     token.contains('_')
         || token.contains("::")
@@ -662,35 +694,26 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     let mut seeds = graph::seeds(&q.names, false);
     for (i, seed) in seeds.iter().enumerate() {
         let e = found.entry(seed.sym.rel_path.clone()).or_default();
-        e.score += 50.0 - i as f64;
+        e.score += 50.0 - 0.01 * i as f64;
         e.symbols.push(seed.sym.clone());
     }
-    // A capitalised word of a sentence that many declarations are called says little of where the
-    // answer is.
-    let weak: Vec<Seed> = graph::seeds(&q.names, true);
-    for seed in &weak {
-        let of = |n: &&Name| n.found.iter().any(|c| graph::same(c, &seed.sym));
-        let shared = q.names.iter().find(of).map_or(1, |n| n.found.len());
-        let e = found.entry(seed.sym.rel_path.clone()).or_default();
-        e.score += 1.0 / shared as f64;
-        e.symbols.push(seed.sym.clone());
-    }
-    // So do the declarations named by the question's words, `settle_index` for "settle the
-    // index"; one named by two words or more is followed as one the question names, where it
-    // names or quotes nothing.
+    // The declarations that a word of the question may name, or that its words make the name of,
+    // `settle_index` for "settle the index", say only which files to read: what a name, its path
+    // and its doc comment hold of the question together is what ranks it ([`passages`]).
+    let mut named: Vec<String> = Vec::new();
     if !q.words.is_empty() {
-        let unnamed = q.names.is_empty() && q.quoted.is_empty() && q.pins.is_empty();
-        let single = q.words.iter().filter(|w| !w.contains(' '));
-        let single: Vec<String> = single.cloned().collect();
-        let named = s.vault.symbols_by_words(&single, 12).map_err(fail)?;
-        for (sym, held) in named.into_iter().filter(|(c, _)| shown(&c.rel_path)) {
-            let e = found.entry(sym.rel_path.clone()).or_default();
-            e.score += 2.0 * held as f64 / q.words.len() as f64;
-            // A test's name is a sentence, which holds words of many a question.
-            if held >= 2 && unnamed && !sym.test && seeds.len() < WORD_SEEDS {
-                seeds.push(Seed { sym: sym.clone() });
+        let single: Vec<String> = q
+            .words
+            .iter()
+            .filter(|w| !w.contains(' '))
+            .cloned()
+            .collect();
+        let by_words = s.vault.symbols_by_words(&single, 12).map_err(fail)?;
+        let weak = graph::seeds(&q.names, true).into_iter().map(|s| s.sym);
+        for sym in weak.chain(by_words.into_iter().map(|(c, _)| c)) {
+            if shown(&sym.rel_path) && !named.contains(&sym.rel_path) {
+                named.push(sym.rel_path);
             }
-            e.symbols.push(sym);
         }
     }
     for tag in &q.tags {
@@ -707,11 +730,13 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     if !q.words.is_empty() {
         // The files the words rank highest, each scored again by its best passage.
         let ranked = s.vault.rank_files(&q.words, CANDIDATES).map_err(fail)?;
+        let tests = for_tests(&q.words);
         let mut candidates: Vec<String> = Vec::new();
         for (rel, title) in ranked {
             if shown(&rel) {
                 let e = found.entry(rel.clone()).or_default();
-                e.score += 1.0 / (1.0 + candidates.len() as f64 / 4.0);
+                let less = if drill(&rel) && !tests { 0.25 } else { 0.5 };
+                e.score += less / (1.0 + candidates.len() as f64 / 4.0);
                 e.title = title;
                 candidates.push(rel);
             }
@@ -721,9 +746,10 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         let whole = std::slice::from_ref(&q.whole);
         for (rel, title) in s.vault.rank_files(whole, CANDIDATES).map_err(fail)? {
             let is = title.as_ref().is_some_and(|t| t.to_lowercase() == q.whole);
-            if is && outlined(&rel) && shown(&rel) {
+            if shown(&rel) && (is && outlined(&rel) || candidates.contains(&rel)) {
                 let e = found.entry(rel.clone()).or_default();
-                e.score += 10.0;
+                // One that holds it as one text is likelier than one that holds its words.
+                e.score += if is && outlined(&rel) { 10.0 } else { 0.5 };
                 e.title = title;
                 if !candidates.contains(&rel) {
                     candidates.push(rel);
@@ -742,7 +768,20 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
                 }
             }
         }
-        passages(s, &q.words, &candidates, &mut found);
+        for rel in named {
+            if !candidates.contains(&rel) {
+                found.entry(rel.clone()).or_default();
+                candidates.push(rel);
+            }
+        }
+        // Those the question describes are followed as ones it names, where it names nothing, but
+        // for one whose name is a plain word, `end`, which is written everywhere.
+        let held = passages(s, &q.words, &candidates, &mut found)?;
+        if seeds.is_empty() && q.quoted.is_empty() && q.pins.is_empty() {
+            let best = held.into_iter().take(WORD_SEEDS).map(|(_, sym)| sym);
+            let telling = best.filter(|c| codey(&c.name));
+            seeds.extend(telling.map(|sym| Seed { sym, named: false }));
+        }
         for h in s.vault.headings_matching(&q.words, 100).map_err(fail)? {
             if shown(&h.rel_path) {
                 let e = found.entry(h.rel_path).or_default();
@@ -788,30 +827,31 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
             .then_with(|| a.0.cmp(&b.0))
     });
     found.truncate(SHOWN);
-    // Such a word is followed where the rest of the question leads to its file as well.
-    for seed in weak {
-        let carded = found
-            .iter()
-            .take(CARDED)
-            .any(|(r, _)| *r == seed.sym.rel_path);
-        if carded && !seeds.iter().any(|s| graph::same(&s.sym, &seed.sym)) {
-            seeds.push(seed);
-        }
-    }
     Ok((found, seeds))
 }
 
-/// Score candidates by their best [`PASSAGE`]-line span, giving rarer words more weight, and
-/// retain the best passage lines. Passage scoring prevents relevant paragraphs from being buried
-/// by whole-file ranking.
+/// Score candidates by the share of the question they hold in one place, the rarer of its words
+/// weighing more: in [`PASSAGE`] lines, or in a declaration's name and the doc comment above it,
+/// each with the file's path. Retain the lines and the declarations of the best places, and return
+/// the declarations holding [`DESCRIBED`] of the question, the best first. A test or a drill weighs
+/// half what the code it tests does, unless the question asks for one.
 fn passages(
     s: &Shared,
     words: &[String],
     candidates: &[String],
     found: &mut HashMap<String, Found>,
-) {
-    let mut held_in: Vec<(&String, Vec<u32>)> = Vec::new();
-    let mut held = vec![0usize; words.len()];
+) -> Result<Vec<(f64, CodeSymbol)>, String> {
+    let weight = s.vault.word_weights(words).map_err(fail)?;
+    // By the root of it, so that several words together say more than a rare one alone, and one
+    // that every file holds still something.
+    let weight: Vec<f64> = weight.iter().map(|w| w.max(0.1).sqrt()).collect();
+    let total: f64 = weight.iter().sum();
+    let share = |m: u32| -> f64 {
+        let held = (0..words.len()).filter(|i| m & (1 << i) != 0);
+        held.map(|i| weight[i]).sum::<f64>() / total
+    };
+    let for_tests = for_tests(words);
+    let mut described: Vec<(f64, CodeSymbol)> = Vec::new();
     for rel in candidates {
         let pdf = path::file_type(rel) == FileType::Pdf;
         let text = match pdf {
@@ -824,45 +864,72 @@ fn passages(
                 _ => continue,
             },
         };
+        let all: Vec<&str> = text.lines().collect();
         let mut lines = masks(&text, words);
-        for (i, line) in text.lines().enumerate().filter(|_| pdf) {
+        for (i, line) in all.iter().enumerate().filter(|_| pdf) {
             if is_page_marker(line) {
                 lines[i] = 0;
             }
         }
-        let all = lines.iter().fold(0, |a, m| a | m);
-        for (i, n) in held.iter_mut().enumerate() {
-            *n += usize::from(all & (1 << i) != 0);
+        let declared = match code::lang_of(rel) {
+            Some(_) => s.vault.file_symbols(rel).map_err(fail)?,
+            None => Vec::new(),
+        };
+        let drill = drill(rel);
+        // Its name, a module's with the one it is in, and not the folders that many files share;
+        // one of data says nothing.
+        let own = names::module(rel);
+        let own = match (declared.is_empty(), outlined(rel)) {
+            (false, _) => &own[own.len().saturating_sub(2)..],
+            (_, true) => &own[own.len().saturating_sub(1)..],
+            _ => &[],
+        };
+        let mut path = mask(&own.join("/"), words);
+        if drill && for_tests {
+            path |= mask(&TESTS.join(" "), words);
         }
-        held_in.push((rel, lines));
-    }
-    let files = held_in.len() as f64;
-    let weight: Vec<f64> = held
-        .iter()
-        .map(|&n| (1.0 + files / (1.0 + n as f64)).ln())
-        .collect();
-    let total: f64 = weight.iter().sum();
-    let score = |m: u32| -> f64 {
-        (0..words.len())
-            .filter(|i| m & (1 << i) != 0)
-            .map(|i| weight[i])
-            .sum()
-    };
-    for (rel, lines) in held_in {
+        let less = |test: bool| if test && !for_tests { 0.5 } else { 1.0 };
+        let mut tests = vec![drill; lines.len()];
+        for c in declared.iter().filter(|c| c.test) {
+            let end = (c.end_line as usize).min(lines.len());
+            tests[(c.line as usize - 1).min(end)..end].fill(true);
+        }
+        let held = |lines: &[u32]| lines.iter().fold(0, |a, m| a | m);
         let windows: Vec<f64> = (0..lines.len())
             .map(|i| {
-                score(
-                    lines[i..(i + PASSAGE).min(lines.len())]
-                        .iter()
-                        .fold(0, |a, m| a | m),
-                )
+                let at = i..(i + PASSAGE).min(lines.len());
+                let m = held(&lines[at.clone()]);
+                if m == 0 {
+                    return 0.0;
+                }
+                // A paragraph written on one line holds more of any question than three of code.
+                let long: usize = all[at].iter().map(|l| l.len()).sum();
+                let less = less(tests[i]) * (WORDY / long.max(1) as f64).min(1.0).powf(0.25);
+                less * (share(m | path) + share(path))
             })
             .collect();
+        // A declaration that says one word of several says nothing of the question.
+        let mut heads: Vec<(f64, &CodeSymbol)> = (declared.iter())
+            .filter(|c| (c.line as usize) <= lines.len())
+            .map(|c| {
+                (
+                    held(&lines[doc_start(&all, c.line as usize) - 1..c.line as usize]),
+                    c,
+                )
+            })
+            .filter(|(m, _)| m.count_ones() as usize >= words.len().min(2))
+            .map(|(m, c)| {
+                let named = share(mask(&c.name, words) | path);
+                (less(drill || c.test) * (share(m | path) + named), c)
+            })
+            .collect();
+        heads.sort_by(|a, b| b.0.total_cmp(&a.0));
         let best = windows.iter().copied().fold(0.0, f64::max);
+        let best = heads.first().map_or(best, |(head, _)| best.max(*head));
         let Some(e) = found.get_mut(rel).filter(|_| best > 0.0) else {
             continue;
         };
-        e.score += 2.0 * best / total;
+        e.score += 2.0 * best;
         e.hits = lines.iter().filter(|&&m| m != 0).count();
         let mut top: Vec<usize> = (0..lines.len())
             .filter(|&i| lines[i] != 0 && windows[i] >= 0.75 * best)
@@ -873,7 +940,27 @@ fn passages(
             e.lines
                 .extend((i..end).filter(|&j| lines[j] != 0).map(|j| j + 1));
         }
+        heads.retain(|(head, _)| *head >= 0.75 * best);
+        e.symbols
+            .extend(heads.iter().take(PASSAGES).map(|(_, c)| (*c).clone()));
+        let heads = heads.into_iter().filter(|(head, _)| *head >= DESCRIBED);
+        described.extend(heads.map(|(head, c)| (head, c.clone())));
     }
+    described.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(described)
+}
+
+/// Whether the question asks for tests or drills.
+fn for_tests(words: &[String]) -> bool {
+    let mut parts = words
+        .iter()
+        .flat_map(|w| w.split(|c: char| !c.is_alphanumeric()));
+    parts.any(|w| TESTS.iter().any(|t| w.starts_with(t)))
+}
+
+/// Whether a file holds tests or drills alone.
+fn drill(rel: &str) -> bool {
+    code::is_test_path(rel) || rel.split('/').any(|d| d == "bench")
 }
 
 /// Which words begin in each line of `text`, a bitset a line.
@@ -891,6 +978,11 @@ fn masks(text: &str, words: &[String]) -> Vec<u32> {
         }
     }
     masks
+}
+
+/// Which words begin in `line`, as a bitset.
+fn mask(line: &str, words: &[String]) -> u32 {
+    masks(line, words).iter().fold(0, |a, m| a | m)
 }
 
 /// One file's card, at most about `cap` characters: its outline, its links out and in, and its
@@ -1155,11 +1247,7 @@ fn code_lines(
     }
     for c in whole {
         let (line, end) = (c.line as usize, (c.end_line as usize).min(len));
-        // Its doc comments and attributes.
-        let mut start = line;
-        while start > 1 && start + DOC > line && is_preamble(all[start - 2]) {
-            start -= 1;
-        }
+        let start = doc_start(all, line);
         if end - start < long {
             ranges.push(start..=end);
             continue;
@@ -1208,6 +1296,15 @@ fn fitting(
         }
     }
     merge(kept)
+}
+
+/// The first line of the doc comments and attributes of a declaration at `line`, both 1-based.
+fn doc_start(all: &[&str], line: usize) -> usize {
+    let mut start = line;
+    while start > 1 && start + DOC > line && is_preamble(all[start - 2]) {
+        start -= 1;
+    }
+    start
 }
 
 /// Whether a preceding comment, attribute, or annotation belongs to a declaration.

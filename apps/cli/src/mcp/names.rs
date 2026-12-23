@@ -121,7 +121,7 @@ fn listed(s: &Shared, part: &str) -> Result<Vec<String>, String> {
 
 /// The names of the folders and the module a code file is: `crates/core/src/org/mod.rs` is
 /// `crates`, `core`, `org`.
-fn module(rel: &str) -> Vec<&str> {
+pub(super) fn module(rel: &str) -> Vec<&str> {
     let path = rel.rsplit_once('.').map_or(rel, |(path, _)| path);
     let mut names: Vec<&str> = path.split('/').filter(|n| *n != "src").collect();
     let root = match names.last().copied() {

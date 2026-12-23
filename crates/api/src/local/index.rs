@@ -227,6 +227,11 @@ impl Local {
         Ok(self.searcher().rank_files(words, limit)?)
     }
 
+    /// How rare each of a question's words is ([`Index::word_weights`]).
+    pub fn word_weights(&self, words: &[String]) -> Result<Vec<f64>> {
+        Ok(self.searcher().word_weights(words)?)
+    }
+
     pub fn file_symbols(&self, rel: &str) -> Result<Vec<CodeSymbol>> {
         Ok(self.index().file_symbols(rel)?)
     }

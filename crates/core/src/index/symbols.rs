@@ -7,6 +7,7 @@ use crate::code::{self, Lang, Reach, SymbolKind};
 use regex::Regex;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// One declaration the index holds, and the file it is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,9 +199,9 @@ impl Index {
     }
 
     /// The declarations whose names are made of a question's `words` — `settle_index` for
-    /// "settle the index", `Worker` for "the worker" — each with how many of its name's parts
-    /// the words hold; best first, at most `limit`. A name of one part counts when it is a
-    /// type's: a function of one common word would answer every question.
+    /// "settle the index", `Worker` for "the worker" — each with how many of the words its name
+    /// holds; best first, at most `limit`. A name of one part counts when it is a type's: a
+    /// function of one common word would answer every question.
     pub fn symbols_by_words(
         &self,
         words: &[String],
@@ -208,7 +209,7 @@ impl Index {
     ) -> Result<Vec<(CodeSymbol, usize)>> {
         let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
         let holds = |part: &str| {
-            words.iter().any(|w| {
+            words.iter().position(|w| {
                 part == w
                     || w.len() >= 4 && part.starts_with(w.as_str())
                     || part.len() >= 4 && w.starts_with(part)
@@ -226,7 +227,9 @@ impl Index {
         while let Some(r) = rows.next()? {
             let name: String = r.get(2)?;
             let parts = name_parts(&name);
-            let held = parts.iter().filter(|p| holds(p)).count();
+            let held: Vec<usize> = parts.iter().filter_map(|p| holds(p)).collect();
+            let whole = held.len() == parts.len();
+            let held = held.into_iter().collect::<HashSet<_>>().len();
             let kind = SymbolKind::from_i64(r.get(1)?);
             let typed = matches!(
                 kind,
@@ -234,7 +237,7 @@ impl Index {
             );
             if held >= 2 || held == 1 && parts.len() == 1 && typed {
                 let found = row.query_row([r.get::<_, i64>(0)?], symbol)?;
-                out.push((found, held, held == parts.len()));
+                out.push((found, held, whole));
             }
         }
         out.sort_by(|a, b| {
