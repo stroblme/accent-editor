@@ -11,6 +11,7 @@ mod chrome;
 mod coast;
 mod compare;
 mod complete;
+mod config_file;
 mod corpus;
 mod dangling;
 mod debug;
@@ -310,6 +311,8 @@ use user_commands::bench_commands;
 /// - `ACCENT_BENCH_COMMANDS=run`: the user's commands from Run Command and their shortcuts, through
 ///   XTEST; `open` then `back`: on one scratch state, only a command still running comes back;
 ///   `prefs`: Preferences → Commands. Its shells are real: a scratch `HOME`, as for `HOLD`.
+/// - `ACCENT_BENCH_CONFIG=reread`: a `config.toml` that stops parsing is told once, and again
+///   after it went back to what accent wrote and broke once more (`config_file::bench_config`).
 /// - `ACCENT_BENCH_EDITOR=prefs`: Preferences → Text Editor lists the editors the login shell
 ///   finds; `open`: files opened, ended and replaced in a terminal editor's tabs; `keys`: the
 ///   chords a terminal editor keeps, through XTEST; `accent`: Open in Accent's Editor and when
@@ -678,6 +681,7 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     let links = std::env::var("ACCENT_BENCH_LINKS").is_ok();
     let hold = std::env::var("ACCENT_BENCH_HOLD").ok();
     let user_commands = std::env::var("ACCENT_BENCH_COMMANDS").ok();
+    let config_file = std::env::var("ACCENT_BENCH_CONFIG").ok();
     let picture = std::env::var("ACCENT_BENCH_IMAGE").ok();
     let image_look = std::env::var("ACCENT_BENCH_IMAGE_LOOK").ok();
     let preview_look = std::env::var("ACCENT_BENCH_PREVIEW_LOOK").ok();
@@ -790,6 +794,7 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         && !links
         && hold.is_none()
         && user_commands.is_none()
+        && config_file.is_none()
         && picture.is_none()
         && image_look.is_none()
         && preview_look.is_none()
@@ -1231,6 +1236,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(step) = user_commands {
             return bench_commands(&app, &step);
+        }
+        if let Some(step) = config_file {
+            return config_file::bench_config(&app, &step);
         }
         if let Some(arg) = picture {
             return bench_image(&app, &arg);

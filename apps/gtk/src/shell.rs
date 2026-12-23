@@ -276,7 +276,8 @@ impl Shell {
     fn config_file_changed(self: &Rc<Self>) {
         let reread = self.config.borrow().reread();
         match reread {
-            Ok(None) => {}
+            // Back to what accent last wrote, which parses: a second break is told again.
+            Ok(None) => self.config_broken.set(false),
             Ok(Some(taken)) => {
                 self.config_broken.set(false);
                 *self.config.borrow_mut() = taken.config.clone();

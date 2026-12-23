@@ -466,6 +466,16 @@ drill_commands() {
 	expect commands commands
 }
 
+# A config.toml that stops parsing is told once, and again after it went back to what accent wrote
+# and broke once more (DESIGN.md, Preferences).
+drill_config() {
+	launch 60 ACCENT_BENCH_CONFIG=reread >"$dir/reread"
+	has "$dir/reread" \
+		'bench config broken broken=true toasts=1' \
+		'bench config restored broken=false toasts=1' \
+		'bench config broken_again broken=true toasts=2'
+}
+
 # Its shells are real, so under a scratch HOME, and its editor is build-aux/fake-editor.sh alone,
 # linked in as `nano` and `kak` ahead of the system's on the login shell's PATH.
 drill_editor() {

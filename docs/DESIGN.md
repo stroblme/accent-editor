@@ -1452,7 +1452,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - `config.toml` is watched: a hand edit is taken in as it lands and never written over. accent's own unsaved changes stay on top key by key; where both changed one key the file wins, and the log says so.
   accent's own write changes only the keys it changed, through `toml_edit` (user decision 2026-10-28), so the file's comments, order and formatting stay as the user wrote them; a key at its default the file leaves out stays out, and a key the config does not hold (a retired one) goes.
   An open Preferences dialog has its rows set to what was taken in, as Restore Defaults does, and a row set so writes nothing back.
-- A file that does not parse is neither taken in nor written over: a toast and a log line say so once, accent keeps its running settings, and what changes meanwhile is written once the file parses again, or lost if accent quits first.
+- A file that does not parse is neither taken in nor written over: a toast and a log line say so once for each break, a file put back as accent last wrote it being mended, accent keeps its running settings, and what changes meanwhile is written once the file parses again, or lost if accent quits first.
   Only a file that fails to parse at startup is moved aside to `config.toml.broken`.
 
 ### Tooltips
