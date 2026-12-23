@@ -3,7 +3,7 @@
 
 use super::Index;
 use crate::Result;
-use crate::code::{self, Lang, SymbolKind};
+use crate::code::{self, Lang, Reach, SymbolKind};
 use regex::Regex;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,8 @@ pub struct Mention {
     pub text: String,
     /// The innermost declaration the name is written in, `None` at a file's top level.
     pub symbol: Option<CodeSymbol>,
+    /// What stands before the name.
+    pub reach: Reach,
 }
 
 const COLUMNS: &str = "f.rel_path, s.kind, s.name, s.container, s.byte_start, s.byte_end, \
@@ -252,6 +254,24 @@ impl Index {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The code files that import the file `rel` (`imports`) in at most `hops` steps, each with how
+    /// many it takes: 1 for one that names it itself, 2 for one that names a file that does, as a
+    /// crate's root hands on what its modules declare.
+    pub fn importers(&self, rel: &str, hops: usize) -> Result<Vec<(String, usize)>> {
+        let mut st = self.conn.prepare_cached(
+            "WITH RECURSIVE up(id, hop) AS (
+                 SELECT id, 0 FROM files WHERE rel_path = ?1
+                 UNION SELECT i.src_file, hop + 1 FROM up JOIN imports i ON i.resolved_file = up.id
+                 WHERE hop < ?2)
+             SELECT f.rel_path, MIN(hop) FROM up JOIN files f ON f.id = up.id
+             WHERE hop > 0 GROUP BY up.id",
+        )?;
+        let rows = st.query_map(params![rel, hops as i64], |r| {
+            Ok((r.get(0)?, r.get::<_, i64>(1)? as usize))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Where `name` is written in the code of `lang` the index holds, as a whole word outside
     /// comments and strings — where it is called or named by its path alone when `calls`
     /// ([`code::is_called`]) — each with the innermost declaration around it, by file; the
@@ -290,14 +310,15 @@ impl Index {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut out = Vec::new();
         for (rel, body) in files {
-            if code::lang_of(&rel) != Some(lang) {
+            // The full text index folds case, and masking is what costs.
+            if code::lang_of(&rel) != Some(lang) || !body.contains(name) {
                 continue;
             }
             let masked = code::mask(lang, &body);
-            let at: Vec<usize> = re
+            let at: Vec<std::ops::Range<usize>> = re
                 .find_iter(&masked)
                 .filter(|m| !calls || code::is_called(&masked, m.range()))
-                .map(|m| m.start())
+                .map(|m| m.range())
                 .collect();
             if at.is_empty() {
                 continue;
@@ -306,7 +327,8 @@ impl Index {
             let starts: Vec<usize> = std::iter::once(0)
                 .chain(body.match_indices('\n').map(|(i, _)| i + 1))
                 .collect();
-            for byte in at {
+            for at in at {
+                let byte = at.start;
                 let line = starts.partition_point(|&s| s <= byte);
                 let inner = symbols
                     .iter()
@@ -317,11 +339,13 @@ impl Index {
                 }
                 let start = starts[line - 1];
                 let end = body[start..].find('\n').map_or(body.len(), |n| start + n);
+                let around = inner.map_or(byte, |s| s.byte_start as usize);
                 out.push(Mention {
                     rel_path: rel.clone(),
                     line: line as u32,
                     text: body[start..end].trim().chars().take(200).collect(),
                     symbol: inner.cloned(),
+                    reach: code::reach(&masked, at, around..byte),
                 });
                 if out.len() >= limit {
                     return Ok(out);

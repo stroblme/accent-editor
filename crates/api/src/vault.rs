@@ -549,6 +549,8 @@ methods! {
     /// Where a name is written in code of `lang`, called when `calls`, with the declaration
     /// around it.
     mentions(name: ref str, lang: val Lang, calls: val bool, limit: val usize) -> Vec<Mention>;
+    /// The code files importing the file `rel` in at most `hops` steps, with how many it takes.
+    importers(rel: ref str, hops: val usize) -> Vec<(String, usize)>;
     /// What implements or extends the type `name`, each with the implementing type.
     subtypes(name: ref str, limit: val usize) -> Vec<CodeSymbol>;
     /// The declarations named by a question's words, with how many of their parts it holds.

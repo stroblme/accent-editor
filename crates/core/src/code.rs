@@ -13,7 +13,10 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 pub mod imports;
+mod reach;
 pub mod typst;
+
+pub use reach::{Reach, reach};
 
 /// The languages the scanner reads. TypeScript is read as JavaScript, C++ as C.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -211,12 +214,15 @@ pub fn calls(masked: &str) -> Vec<&str> {
 }
 
 /// Whether the name at `at` in `masked` is called there or named by its path — `name(`,
-/// `name::<T>(`, `name!(`, `name![`, `::name` — rather than bound or read as a variable is.
+/// `name::<T>(`, `name!(`, `name![`, `::name` — rather than bound or read as a variable is, or a
+/// module on the way to another name.
 pub fn is_called(masked: &str, at: Range<usize>) -> bool {
     static CALL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\s*(?:::\s*<[^<>()]*>\s*)?(?:\(|!\s*[(\[{])").expect("a valid regex")
     });
-    masked[..at.start].trim_end().ends_with("::") || CALL.is_match(&masked[at.end..])
+    let after = &masked[at.end..];
+    CALL.is_match(after)
+        || masked[..at.start].trim_end().ends_with("::") && !after.trim_start().starts_with("::")
 }
 
 /// Where `name` is first written as a whole word in `text[decl]`, a declaration's span: the byte

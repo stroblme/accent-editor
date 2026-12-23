@@ -47,7 +47,7 @@ pub use accent_core::diff::{DiffLine, Op};
 pub use accent_core::fs::{Etag, Read, Text};
 // The module as well as its types: the git operations take a `Repo`, not a `Vault`, so callers
 // reach them as `accent_api::git::status(&repo)` after asking the vault which repos there are.
-pub use accent_core::code::SymbolKind;
+pub use accent_core::code::{Reach, SymbolKind};
 pub use accent_core::git;
 pub use accent_core::git::{Branch, Commit, Entry, LogRow, Repo, Status, Submodule};
 // The module: its layout is stepped beside the window, not asked of the vault.

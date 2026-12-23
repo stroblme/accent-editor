@@ -268,6 +268,10 @@ impl Local {
         Ok(self.searcher().mentions(name, lang, calls, limit)?)
     }
 
+    pub fn importers(&self, rel: &str, hops: usize) -> Result<Vec<(String, usize)>> {
+        Ok(self.index().importers(rel, hops)?)
+    }
+
     pub fn subtypes(&self, name: &str, limit: usize) -> Result<Vec<CodeSymbol>> {
         Ok(self.index().subtypes(name, limit)?)
     }

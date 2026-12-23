@@ -1187,6 +1187,57 @@ fn explore_finds_constants_modules_and_files_by_name() {
     c.close();
 }
 
+/// Of several declarations of a name, a use is the one's that its path, its receiver's type or
+/// the imports of its file say, and one that nothing says is counted apart; a test reached by the
+/// name alone is not claimed.
+#[test]
+fn explore_tells_namesakes_apart() {
+    let scratch = Scratch::new("namesakes");
+    let write = |rel: &str, text: &str| {
+        let path = scratch.dir.join("vault/src").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "leaf.rs",
+        "pub struct Leaf;\n\nimpl Leaf {\n    pub fn turn(&self) {}\n}\n\npub fn install() {}\n",
+    );
+    write(
+        "tree.rs",
+        "pub struct Tree;\n\nimpl Tree {\n    pub fn turn(&self) {}\n}\n\npub fn install() {}\n",
+    );
+    write(
+        "use.rs",
+        "use crate::{leaf::Leaf, tree::Tree};\n\nfn typed(leaf: &Leaf, tree: &Tree) {\n    \
+         leaf.turn();\n    tree.turn();\n}\n\nfn made() {\n    let l = Leaf::new();\n    \
+         l.turn();\n}\n\nfn unsure() {\n    pick().turn();\n}\n",
+    );
+    write(
+        "setup.rs",
+        "use crate::leaf::install;\n\nfn setup() {\n    install();\n}\n",
+    );
+    write(
+        "tests.rs",
+        "use crate::tree::install;\n\n#[test]\nfn grows() {\n    install();\n}\n",
+    );
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let (said, _) = c.call("explore", json!({"query": "Leaf::turn"}));
+    let row = "- `Leaf::turn` method (src/leaf.rs:4) — 2 calls; 1 more by the name alone; 2 \
+               declarations share it\n  src/use.rs:4 (typed) leaf.turn();\n  src/use.rs:10 (made) \
+               l.turn();\n  maybe src/use.rs:14 (unsure) pick().turn();\n";
+    assert!(said[0].contains(row), "{}", said[0]);
+    let (said, _) = c.call("explore", json!({"query": "install"}));
+    for row in [
+        "- `install` fn (src/leaf.rs:7) — 1 call; no tests found within 3 caller hops\n  \
+         src/setup.rs:4 (setup) install();\n",
+        "- `install` fn (src/tree.rs:7) — 1 call; tested by `grows` (src/tests.rs)\n",
+    ] {
+        assert!(said[0].contains(row), "{row:?} not in {}", said[0]);
+    }
+    c.close();
+}
+
 /// Use `build-aux/fake-lsp.py` to test precise language-server callers and a trait's
 /// implementations, and fallback when a server is unavailable, still loading or answers nothing.
 #[test]
@@ -1243,8 +1294,7 @@ fn explore_asks_the_language_server_when_precise() {
 
     let query = "Index::backlinks helper";
     let (said, _) = c.call("explore", json!({"query": query}));
-    let by_name = "- `Index::backlinks` method (lib.rs:4) — 2 calls in 2 files; tested by \
-                   `counts` (lib.rs); 2 declarations share this name";
+    let by_name = "- `Index::backlinks` method (lib.rs:4) — 1 call; tested by `counts` (lib.rs)\n";
     assert!(said[0].contains(by_name), "{}", said[0]);
 
     let (said, error) = c.call("explore", json!({"query": query, "precise": true}));

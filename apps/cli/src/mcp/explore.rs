@@ -457,7 +457,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         found.entry(rel.clone()).or_default().score += 100.0 - i as f64;
     }
     // A declaration named comes right after a file named.
-    let mut seeds = graph::seeds(s, &q.names)?;
+    let mut seeds = graph::seeds(&q.names);
     for (i, seed) in seeds.iter().enumerate() {
         let e = found.entry(seed.sym.rel_path.clone()).or_default();
         e.score += 50.0 - i as f64;
@@ -475,10 +475,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
             let e = found.entry(sym.rel_path.clone()).or_default();
             e.score += 2.0 * held as f64 / q.words.len() as f64;
             if held >= 2 && unnamed && seeds.len() < WORD_SEEDS {
-                seeds.push(Seed {
-                    sym: sym.clone(),
-                    defs: 1,
-                });
+                seeds.push(Seed { sym: sym.clone() });
             }
             e.symbols.push(sym);
         }

@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use accent_api::{Call, CodeSymbol, Mention, Related, Waits};
+use accent_api::{Call, CodeSymbol, Mention, Reach, Related, Waits};
 use accent_core::code::{self, Lang, SymbolKind};
 
 use super::Shared;
@@ -75,6 +75,8 @@ impl<'a> Precise<'a> {
                     line,
                     text: quote.trim().chars().take(200).collect(),
                     symbol: Some(symbol),
+                    // The server knows whose it is.
+                    reach: Reach::Bare,
                 });
             }
         }

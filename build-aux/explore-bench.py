@@ -20,7 +20,7 @@ import json, os, re, shutil, statistics, subprocess, sys, tempfile, time
 # both tools index, never matches it.
 QUERIES = [
     {"query": "seeds", "what": "a function",
-     "holds": [r"\d+\tpub\(super\) fn seeds\(", r"graph::seeds\(s, &q\.names\)"]},
+     "holds": [r"\d+\tpub\(super\) fn seeds\(", r"graph::seeds\(&q\.names\)"]},
     {"query": "Edges::callers", "what": "a method",
      "holds": [r"\d+\t\s*fn callers\(&mut self", r"edges\.callers\(sym\)"]},
     {"query": "Saves", "what": "a trait", "subtypes": ["Tab", "NotebookTab", "DiagramTab"],
@@ -37,10 +37,11 @@ QUERIES = [
      "holds": [r"\d+\t\s*suspend fun save\(\)", r"it\.save\(\) \}"]},
 ]
 
-# `- `label` kind (path:line) — 3 calls in 2 files; tested by …`
+# `- `label` kind (path:line) — 3 calls in 2 files; tested by …; 2 more by the name alone`
 RADIUS = re.compile(
     r"^- `(?P<label>[^`]+)` (?P<kind>\w+) \((?P<at>[^)]+)\) — "
-    r"(?:(?P<n>\d+) (?:call|reference)s?|no (?:call|reference)s found)[^;]*; (?P<tested>[^;\n]+)",
+    r"(?:(?P<n>\d+) (?:call|reference)s?|no (?:call|reference)s found)[^;\n]*"
+    r"(?:; (?P<tested>(?:tested|no tests) [^;\n]+))?",
     re.M,
 )
 SUBTYPES = re.compile(r"^  subtypes (?P<list>.+)$", re.M)
@@ -110,7 +111,7 @@ def tokens(text):
 
 def radius(text):
     """Each seed's caller count, `None` for none found, and its test attribution."""
-    return {m["label"]: (int(m["n"]) if m["n"] else 0, m["tested"].strip())
+    return {m["label"]: (int(m["n"]) if m["n"] else 0, (m["tested"] or "no claim").strip())
             for m in RADIUS.finditer(text)}
 
 
