@@ -289,6 +289,7 @@ use user_commands::bench_commands;
 ///   Outline, pictures and links, a link to a heading followed through XTEST, the vault left as it
 ///   was, a second opening found in the cache, and a place deep in it kept; `back`: that place put
 ///   back by the next launch; `convert`: Convert to Note twice, `book.md` then `book 1.md`;
+///   `outside`: a book outside the vault written over;
 ///   `time:<chapters>`: a generated book's first render, its page rebuilt at its place after the
 ///   preview was let go, and a jump, as `bench ebook-time` (`ebook::bench_ebook`).
 /// - `ACCENT_BENCH_COAST=1`: a zoom while the scrolled window coasts from a fling, in a diagram,

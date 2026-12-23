@@ -12,3 +12,4 @@ bench ebook convert book 1.md front=true source=true pictures=["cover.png", "fig
 bench ebook changed ["CHAPTER 1", "CHAPTER 2"]
 bench ebook renamed key=moved.epub title=moved.epub
 bench ebook removed open=false
+bench ebook outside changed ["CHAPTER 1", "CHAPTER 2"]

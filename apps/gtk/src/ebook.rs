@@ -23,6 +23,8 @@ pub struct Book {
     rows: RefCell<Vec<(u8, String, Pos)>>,
     /// The note's source line at the top of the page, 1-based: where the reader is.
     place: Cell<u32>,
+    /// The monitor on a loose book, which nothing else watches (`App::watch_loose`).
+    _monitor: Option<gio::FileMonitor>,
 }
 
 /// A book read on a worker: its note, and the note's outline.
@@ -166,6 +168,7 @@ impl App {
             cached: RefCell::new(read.cached),
             rows: RefCell::new(read.rows),
             place: Cell::new(place),
+            _monitor: self.watch_loose(key, Path::new(key)),
         });
         let rendered = self.open_book(&held, book);
         let page = rendered.page.clone();

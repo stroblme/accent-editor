@@ -65,6 +65,7 @@ drill_ebook() {
 	launch 60 ACCENT_BENCH_EBOOK=open >"$dir/ebook"
 	launch 60 ACCENT_BENCH_EBOOK=back >>"$dir/ebook"
 	launch 60 ACCENT_BENCH_EBOOK=convert >>"$dir/ebook"
+	launch 90 ACCENT_BENCH_EBOOK=outside >>"$dir/ebook"
 	expect ebook
 }
 

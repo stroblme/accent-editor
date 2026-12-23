@@ -1760,7 +1760,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - Clicking an `.epub` opens it in a tab that reads it as one note (Preview), converted into the cache the first time and found there after (Architecture, Ebooks).
   A conversion that takes a moment says "Opening book.epub…" in the status bar, a remote book's download counting its megabytes there, while the tab shows its spinner (Loading).
-  A book changed on disk is converted again into a new folder and shown at the same line, a deleted one closes its tab and a renamed one keeps it under the new name.
+  A book changed on disk, one outside the vault too, is converted again into a new folder and shown at the same line, a deleted one closes its tab and a renamed one keeps it under the new name.
 - A link between chapters scrolls the page to the heading it lands on, a link to a chapter landing on its first heading, and a link out of the book goes to the system.
   A chapter with no heading of its own takes its table of contents entry as one, so every chapter the contents name is in the Outline.
 - A drawing in a page (inline SVG) becomes a picture of its own, `figure.svg` in the book's folder, and one that only wraps a picture, as Project Gutenberg's cover page does, is that picture.

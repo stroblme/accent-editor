@@ -19,6 +19,7 @@ pub(super) fn bench_ebook(app: &Rc<App>, step: &str) {
             "open" => open(&app).await,
             "back" => back(&app).await,
             "convert" => convert(&app).await,
+            "outside" => outside(&app).await,
             step => match step.strip_prefix("time:") {
                 Some(book) => time(&app, book).await,
                 None => println!("bench ebook unknown step {step}"),
@@ -232,6 +233,28 @@ async fn convert(app: &Rc<App>) {
         "bench ebook removed open={}",
         app.doc_for("moved.epub").is_some()
     );
+}
+
+/// A book outside the vault, written over: it is read again.
+async fn outside(app: &Rc<App>) {
+    use accent_core::epub::fixture;
+    let small = app.root().with_file_name("a.epub");
+    if let Err(e) = std::fs::write(&small, fixture::book()) {
+        return println!("bench ebook outside wrote=false {e}");
+    }
+    let key = small.to_string_lossy().into_owned();
+    app.open_path(&key);
+    let Some(rendered) = shown(app, &key, 20_000).await else {
+        return println!("bench ebook outside none");
+    };
+    let Some(book) = rendered.book() else { return };
+    let _ = std::fs::write(&small, fixture::large(2));
+    until("ebook", "the book read again", 20_000, || {
+        book.rows().len() == 2
+    })
+    .await;
+    let rows: Vec<String> = book.rows().into_iter().map(|(_, text, _)| text).collect();
+    println!("bench ebook outside changed {rows:?}");
 }
 
 /// `book`, a generated book of that many chapters of about 8 KB of markdown each or the path of
