@@ -1287,6 +1287,30 @@ fn explore_takes_the_declaration_the_question_is_about() {
     c.close();
 }
 
+/// A question about the uses of a name, or of a name alone, lists every one the answer has room
+/// for, and any other the first few.
+#[test]
+fn explore_lists_the_callers_asked_for() {
+    let scratch = Scratch::new("callers");
+    let calls: String = (0..9)
+        .map(|i| format!("fn user_{i}() {{\n    settle();\n}}\n"))
+        .collect();
+    let text = format!("{calls}fn settle() {{}}\nfn other_name() {{}}\n");
+    std::fs::write(scratch.dir.join("vault/lib.rs"), text).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    for query in ["who calls settle", "Callers of settle", "settle"] {
+        let said = c.call("explore", json!({ "query": query })).0.remove(0);
+        for i in 0..9 {
+            let row = format!("  lib.rs:{} (user_{i}) settle();\n", 3 * i + 2);
+            assert!(said.contains(&row), "{row:?} not in {said}");
+        }
+    }
+    let said = c.call("explore", json!({"query": "settle other_name index"}));
+    assert!(said.0[0].contains("  +6 more in `lib.rs`\n"), "{said:?}");
+    c.close();
+}
+
 /// Use `build-aux/fake-lsp.py` to test precise language-server callers and a trait's
 /// implementations, and fallback when a server is unavailable, still loading or answers nothing.
 #[test]

@@ -71,6 +71,20 @@ const KINDS: &[&str] = &[
     "class", "const", "def", "enum", "fn", "fun", "func", "macro", "mod", "struct", "trait",
 ];
 
+/// Words that ask for the uses of a name beside them, `who calls links_from`.
+const USES: &[&str] = &[
+    "called",
+    "caller",
+    "callers",
+    "calls",
+    "referenced",
+    "references",
+    "usage",
+    "usages",
+    "used",
+    "uses",
+];
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct ExploreArgs {
     /// What to explore: a question in plain words, names, vault paths, `[[links]]`, `#tags` or a
@@ -97,6 +111,9 @@ struct Query {
     quoted: Vec<(String, Option<u32>)>,
     /// The words that name declarations: `Index::backlinks`, `links_from`, `Vault`.
     names: Vec<Name>,
+    /// Whether it is about the uses of those names: it asks for them, or names one or two
+    /// declarations and nothing else.
+    uses: bool,
     /// What stands above the answer: names that name nothing, and other files of a name.
     said: Vec<String>,
 }
@@ -174,7 +191,9 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     // The callers and callees of what the question names, shown in the files likeliest to get
     // a card.
     let carded: Vec<String> = found.iter().take(CARDED).map(|(r, _)| r.clone()).collect();
-    let graph = graph::graph(s, &seeds, &carded, a.precise.unwrap_or(false))?;
+    // Half the answer at most for the uses asked for, the rest for the cards.
+    let room = if q.uses { budget / 2 } else { 0 };
+    let graph = graph::graph(s, &seeds, &carded, room, a.precise.unwrap_or(false))?;
     for sym in graph.glue {
         if let Some((_, f)) = found.iter_mut().find(|(r, _)| *r == sym.rel_path) {
             f.symbols.push(sym);
@@ -341,17 +360,31 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         });
         tokens.extend(bare.filter(|t| !t.is_empty()));
     }
+    // `Callers of …` at the start of a question.
+    if let [first, _, ..] = tokens.as_mut_slice()
+        && let Some(word) = USES.iter().find(|w| w.eq_ignore_ascii_case(first))
+    {
+        *first = word;
+    }
     // A few words with nothing to say between them are names, however they are written; beside a
     // phrase only the capitalised are, the others saying what it is. In a list with a name written
     // as code in it, a capitalised word is one too.
     let said = |t: &str| !STOP.contains(&t.to_lowercase().as_str());
-    let few_words = tokens.iter().filter(|t| said(t)).count() <= 3;
-    let listed = tokens.iter().all(|t| said(t));
+    let words = tokens.iter().filter(|t| said(t) && !USES.contains(t));
+    let words = words.count();
+    let few_words = words <= 3;
+    // `callers of close` names `close`; what more words ask of a use is a question like any other.
+    let asked = words == 1 && tokens.iter().any(|t| USES.contains(t));
+    let listed = asked || tokens.iter().all(|t| said(t));
     let coded = tokens.iter().any(|t| codey(t));
     // The files that the tail of a path or a module's name is, and what names nothing.
     let mut files: Vec<(&str, Vec<String>)> = Vec::new();
     let (mut undeclared, mut unfound) = (Vec::new(), Vec::new());
+    let mut plain = false;
     for (i, &token) in tokens.iter().enumerate() {
+        if asked && (USES.contains(&token) || !said(token)) {
+            continue;
+        }
         if let Some(tag) = token.strip_prefix('#').filter(|t| !t.is_empty()) {
             q.tags.push(tag.to_string());
             continue;
@@ -406,6 +439,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         } else if token.contains('/') && named_file(token) {
             unfound.push(token);
         }
+        plain |= said(token) && !USES.contains(&token) && q.names.iter().all(|n| n.token != token);
         // `Index::backlinks` is searched for as its two words.
         for part in token.split("::").flat_map(|p| p.split('.')) {
             let word = part.to_lowercase();
@@ -418,6 +452,13 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         }
     }
     q.words.truncate(MAX_WORDS);
+    let used = tokens.iter().any(|t| USES.contains(t));
+    let alone = q.names.len() <= 2 && !plain && files.is_empty() && q.quoted.is_empty();
+    let alone = alone && q.pins.is_empty() && q.tags.is_empty();
+    q.uses = q.names.iter().any(|n| !n.weak) && (used || alone);
+    if q.uses {
+        q.words.retain(|w| !USES.contains(&w.as_str()));
+    }
     for (what, names) in [
         ("Nothing is declared as", undeclared),
         ("No file is called", unfound),
@@ -445,7 +486,10 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
 fn few(mut others: Vec<String>) -> Option<String> {
     let more = others.len().saturating_sub(ALSO);
     others.truncate(ALSO);
-    let more = (more > 0).then(|| format!(" +{more}")).unwrap_or_default();
+    let more = match more {
+        0 => String::new(),
+        n => format!(" +{n}"),
+    };
     (!others.is_empty()).then(|| format!("{}{more}", others.join(", ")))
 }
 

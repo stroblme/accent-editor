@@ -328,7 +328,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A use none of these places is counted apart as one by the name alone and listed after the declaration's own, since a count that took every namesake's calls told an agent more than the text says.
   A test is claimed only where every call on the way to it is surely the next declaration's own.
   `precise` asks the server what implements a trait instead (`textDocument/implementation`, rust-analyzer's `impl` blocks without the subtraits), and the scanner's rows stand, marked as by name, only where it answers nothing.
-  Each seed quotes its first call sites with their caller and line, and the closing list points at the declarations and headings to explore next, leaving out the code and text files the question's words found outside any.
+  Each seed quotes its first call sites with their caller and line, and as many as half the answer holds where the question asks for them (`who calls links_from`) or names one or two declarations and nothing else, and the closing list points at the declarations and headings to explore next, leaving out the code and text files the question's words found outside any.
   An org file's title (`list_dir`), outline, heading sections (`read_note`, `patch_note`) and anchors (`resolve_link`) are read as org writes them, through `note::Syntax` as the index reads them.
   A section `read_note` gives lists in `same_heading` the others of its heading's name, each with its line and the slug that reads it.
   `patch_note`'s whole-file `prepend` goes below a note's frontmatter, or below the `#+KEYWORD:` lines and drawers opening an org file.

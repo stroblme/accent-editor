@@ -27,8 +27,10 @@ const NAMESAKES: usize = 50;
 const HOP_NAMESAKES: usize = 5;
 /// Files between a use and the declaration it imports: a crate's root, which hands it on.
 const IMPORTS: usize = 2;
-/// Call sites quoted for a seed, and the characters of each line quoted.
+/// Call sites quoted for a seed at least, those that may be another's at most where they are asked
+/// for, and the characters of each line quoted.
 const SITES: usize = 3;
+const MAYBE: usize = 10;
 const SITE_TEXT: usize = 120;
 /// Subtypes listed for a seed.
 const SUBTYPES: usize = 6;
@@ -73,11 +75,13 @@ pub(super) struct Graph {
 
 /// The seeds' callers by file, whether a test reaches them, what they call, and the call paths
 /// among them; `shown` the files that get cards, whose callers and callees join the seeds there;
-/// `precise` to ask the language servers rather than go by name.
+/// `room` the characters their call sites may take together past the first few of each; `precise`
+/// to ask the language servers rather than go by name.
 pub(super) fn graph(
     s: &Shared,
     seeds: &[Seed],
     shown: &[String],
+    mut room: usize,
     precise: bool,
 ) -> Result<Graph, String> {
     let mut g = Graph::default();
@@ -102,7 +106,9 @@ pub(super) fn graph(
         }
         .to_string(),
     ];
-    for seed in seeds {
+    // The uses that may be several seeds' are listed under the first.
+    let mut listed: HashSet<(String, u32)> = HashSet::new();
+    for (i, seed) in seeds.iter().enumerate() {
         let sym = &seed.sym;
         let mut uses = edges.callers(sym)?;
         // Those nearest what else the question names first.
@@ -159,7 +165,11 @@ pub(super) fn graph(
             line.push_str(&format!("; in the first {MENTIONS} places it is written"));
         }
         lines.push(line);
-        lines.extend(sites(&uses));
+        uses.maybe
+            .retain(|m| listed.insert((m.rel_path.clone(), m.line)));
+        let quoted = sites(&uses, room / (seeds.len() - i));
+        room = room.saturating_sub(quoted.iter().map(|l| l.len() + 1).sum());
+        lines.extend(quoted);
         if !sym.kind.callable() {
             let (found, by_name) = edges.subtypes(sym)?;
             lines.extend(subtypes(&found, by_name && precise));
@@ -463,14 +473,10 @@ fn binds(signature: &str, name: &str) -> bool {
     })
 }
 
-/// The first [`SITES`] uses as `path:line (caller) line`, one a file before a second in any, and
-/// the files the rest are in; those that may be another's after its own, marked.
-fn sites(uses: &Uses) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let (firsts, others): (Vec<&Mention>, Vec<&Mention>) =
-        (uses.own.iter()).partition(|m| seen.insert(m.rel_path.as_str()));
-    let ordered: Vec<&Mention> = firsts.into_iter().chain(others).collect();
-    let (shown, rest) = ordered.split_at(SITES.min(ordered.len()));
+/// The uses as `path:line (caller) line`, [`SITES`] at least and as many as `room` holds, one a
+/// file before a second in any, and the files the rest are in; then those that may be another's,
+/// marked.
+fn sites(uses: &Uses, room: usize) -> Vec<String> {
     let quoted = |m: &Mention, mark: &str| {
         let caller = m.symbol.as_ref().map(label).unwrap_or_default();
         let mut text: String = m.text.chars().take(SITE_TEXT).collect();
@@ -479,27 +485,47 @@ fn sites(uses: &Uses) -> Vec<String> {
         }
         format!("  {mark}{}:{} ({caller}) {text}", m.rel_path, m.line)
     };
-    let mut out: Vec<String> = shown.iter().map(|m| quoted(m, "")).collect();
-    if !rest.is_empty() {
-        let mut files: Vec<&str> = Vec::new();
-        for m in rest {
-            if !files.contains(&m.rel_path.as_str()) {
-                files.push(&m.rel_path);
-            }
+    let mut seen = HashSet::new();
+    let (firsts, others): (Vec<_>, Vec<_>) =
+        (uses.own.iter().enumerate()).partition(|(_, m)| seen.insert(m.rel_path.as_str()));
+    let (mut shown, mut rest, mut used) = (Vec::new(), Vec::new(), 0);
+    for (i, m) in firsts.into_iter().chain(others) {
+        let row = quoted(m, "");
+        used += row.len() + 1;
+        match rest.is_empty() && (shown.len() < SITES || used <= room) {
+            true => shown.push((i, row)),
+            false => rest.push(m),
         }
-        let named: Vec<String> = files.iter().take(5).map(|f| format!("`{f}`")).collect();
-        let more = match files.len() - named.len() {
-            0 => String::new(),
-            n => format!(" +{}", count(n, "file")),
-        };
-        out.push(format!(
-            "  +{} more in {}{more}",
-            rest.len(),
-            named.join(", ")
-        ));
     }
-    let room = SITES - shown.len();
-    out.extend(uses.maybe.iter().take(room).map(|m| quoted(m, "maybe ")));
+    shown.sort_by_key(|(i, _)| *i);
+    // A line may write the name twice.
+    shown.dedup_by(|(_, a), (_, b)| a == b);
+    let mut out: Vec<String> = shown.into_iter().map(|(_, row)| row).collect();
+    if rest.is_empty() {
+        let most = match room {
+            0 => SITES.saturating_sub(out.len()),
+            _ => MAYBE,
+        };
+        let maybe = uses.maybe.iter().take(most);
+        out.extend(maybe.map(|m| quoted(m, "maybe ")));
+        return out;
+    }
+    let mut files: Vec<&str> = Vec::new();
+    for m in &rest {
+        if !files.contains(&m.rel_path.as_str()) {
+            files.push(&m.rel_path);
+        }
+    }
+    let named: Vec<String> = files.iter().take(5).map(|f| format!("`{f}`")).collect();
+    let more = match files.len() - named.len() {
+        0 => String::new(),
+        n => format!(" +{}", count(n, "file")),
+    };
+    out.push(format!(
+        "  +{} more in {}{more}",
+        rest.len(),
+        named.join(", ")
+    ));
     out
 }
 
