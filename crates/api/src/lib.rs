@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 pub mod ffi;
 #[cfg(feature = "android")]
 uniffi::setup_scaffolding!();
+mod clip;
 pub mod debug;
 mod ebook;
 mod error;
@@ -34,6 +35,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+pub use clip::Clipped;
 pub use error::{Error, Result};
 pub(crate) use local::Local;
 pub use local::OutsideRow;

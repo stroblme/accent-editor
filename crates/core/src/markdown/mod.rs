@@ -28,6 +28,8 @@ pub use blocks::{BlockId, block_ids};
 pub(crate) use from_html::shown;
 /// What an org note's formatted paste is written with (`crate::org::from_html`).
 pub(crate) use from_html::{Anchors, Book, Page, Syntax, convert, heading};
+/// What a clipped page is read and its values written with (`crate::clip`).
+pub(crate) use from_html::{after_markup, escape, escape_pipes, find_ignoring_case};
 pub use from_html::{formatted, from_html, link_destination};
 pub use frontmatter::is_tag_char;
 /// What an org page is built and written with (`crate::org`).

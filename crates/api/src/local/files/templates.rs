@@ -1,8 +1,8 @@
 //! Notes made from templates, their placeholders expanded and their cursor stops found, and the
 //! notes a template's `accent-target:` says it makes.
 
-use accent_core::path::stem;
-use accent_core::template;
+use accent_core::path::{is_note, stem};
+use accent_core::{clip, template};
 
 use super::{Local, Msg, named};
 use crate::paths::with_md;
@@ -94,12 +94,46 @@ impl Local {
             .collect())
     }
 
-    /// The templates whose `accent-target:` says where their notes go.
+    /// The templates whose `accent-target:` says where their notes go, a clip template's aside.
     pub fn template_targets(&self) -> Result<Vec<String>> {
-        Ok(self
-            .templates()?
-            .into_iter()
-            .filter(|t| matches!(self.template_target(t), Ok(Some(_))))
-            .collect())
+        let named = |t: &String| {
+            (self.read_template(t)).is_ok_and(|text| {
+                template::parse(&text).target.is_some() && !clip::is_template(&text)
+            })
+        };
+        Ok(self.templates()?.into_iter().filter(named).collect())
+    }
+
+    /// See [`Vault::clip_templates`](crate::Vault::clip_templates).
+    pub fn clip_templates(&self) -> Result<Vec<String>> {
+        let dir = self.config().templates_dir;
+        let Ok(entries) = std::fs::read_dir(self.resolve(&dir)?) else {
+            return Ok(Vec::new());
+        };
+        let mut found: Vec<String> = (entries.flatten())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| !name.starts_with('.') && is_note(name))
+            .map(|name| match dir.as_str() {
+                "" => name,
+                dir => format!("{dir}/{name}"),
+            })
+            .filter(|t| {
+                self.read_template(t)
+                    .is_ok_and(|text| clip::is_template(&text))
+            })
+            .collect();
+        found.sort_by_cached_key(|rel| rel.to_lowercase());
+        Ok(found)
+    }
+
+    /// See [`Vault::clipped`](crate::Vault::clipped).
+    pub fn clipped(&self, url: &str) -> Result<Option<String>> {
+        // An address holds no quote, which would end the text the search is for.
+        let holding = self.search_files(&format!("\"{url}\""), None)?;
+        Ok(holding.into_iter().find(|rel| {
+            is_note(rel)
+                && (self.read(rel))
+                    .is_ok_and(|(text, _)| clip::source(&text).as_deref() == Some(url))
+        }))
     }
 }

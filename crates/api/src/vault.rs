@@ -458,8 +458,14 @@ methods! {
     render_template(template: ref str, title: ref str) -> (String, Vec<usize>);
     templates() -> Vec<String>;
     /// Fetch all template targets in one request, avoiding a remote round trip
-    /// per [`template_target`](Vault::template_target).
+    /// per [`template_target`](Vault::template_target). A clip template is none: its note needs
+    /// a page.
     template_targets() -> Vec<String>;
+    /// The templates a page is clipped through (`accent_core::clip::is_template`), read off the
+    /// disk, so that one just written is among them.
+    clip_templates() -> Vec<String>;
+    /// The note clipped from the address `url`, by the `source:` in its front matter.
+    clipped(url: ref str) -> Option<String>;
     /// Replace every match in every file whose indexed body has one: what
     /// [`grep`](Vault::grep) counts under the same `include_ignored`. The pattern crosses as what
     /// the user typed plus its toggles, and is compiled where the files are.

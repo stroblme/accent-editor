@@ -1506,7 +1506,7 @@ fn code_span(code: &str) -> String {
 /// Markdown rendered on its own and put straight after markup that is no space (a link's `[`, a
 /// picture's `![`, a cell's `<br>`), where a `$` it starts with could close a formula. One that
 /// starts a formula itself, which text's own dollars never do ([`escape`]), stays.
-fn after_markup(md: &str) -> String {
+pub(crate) fn after_markup(md: &str) -> String {
     let closes = |(i, _): &(usize, &str)| *i > 0 && !md[..*i].ends_with([' ', '\\', '\n']);
     match md.starts_with('$') && !md.match_indices('$').any(|m| closes(&m)) {
         true => format!("\\{md}"),
@@ -1526,7 +1526,7 @@ fn longest_run(s: &str, c: char) -> usize {
 
 /// A cell's Markdown with its pipes escaped, a table splitting its row at every one that is not,
 /// inside code too.
-fn escape_pipes(md: &str) -> String {
+pub(crate) fn escape_pipes(md: &str) -> String {
     let mut out = String::with_capacity(md.len());
     let mut slashes = 0;
     for c in md.chars() {
@@ -1543,7 +1543,7 @@ fn escape_pipes(md: &str) -> String {
 /// its neighbours (`*`, `_` and `~` that could open or close emphasis or a strikethrough, a `$`
 /// that could close a formula, `<` before a tag, `&` before a reference, `\` before punctuation),
 /// or at the start of a line (a heading's `#`, a quote's `>`, a list's marker, a rule).
-fn escape(out: &mut String, text: &str) {
+pub(crate) fn escape(out: &mut String, text: &str) {
     let chars: Vec<char> = text.chars().collect();
     let mut line_start = out.is_empty() || out.ends_with('\n');
     // `1.` or `1)` and a space start a numbered list.

@@ -9,6 +9,23 @@ use chrono::format::StrftimeItems;
 /// A placeholder accent does not know, or one with a format string chrono rejects, is copied out
 /// verbatim: a typo in a template should be visible in the new note, not destroy its text.
 pub fn render(text: &str, title: &str, now: NaiveDateTime) -> (String, Vec<usize>) {
+    render_with(text, now, &|name, out| {
+        let known = name == "title";
+        if known {
+            out.push_str(title);
+        }
+        known
+    })
+}
+
+/// [`render`] with the placeholders `value` knows besides the dates and the cursor: told a name
+/// without its `:format`, it writes the value itself, after the text it is to stand in, or says
+/// `false`. What it writes is never read for placeholders.
+pub fn render_with(
+    text: &str,
+    now: NaiveDateTime,
+    value: &dyn Fn(&str, &mut String) -> bool,
+) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     let mut cursors = Vec::new();
     let mut rest = text;
@@ -19,11 +36,14 @@ pub fn render(text: &str, title: &str, now: NaiveDateTime) -> (String, Vec<usize
         };
         let name = &rest[open + 2..open + 2 + close];
         out.push_str(&rest[..open]);
-        match expand(name, title, now) {
-            Some(value) => out.push_str(&value),
-            // The marker itself never reaches the note.
-            None if name == "cursor" => cursors.push(out.len()),
-            None => out.push_str(&rest[open..open + 2 + close + 2]),
+        let key = name.split_once(':').map_or(name, |(key, _)| key);
+        if !value(key, &mut out) {
+            match expand(name, now) {
+                Some(value) => out.push_str(&value),
+                // The marker itself never reaches the note.
+                None if name == "cursor" => cursors.push(out.len()),
+                None => out.push_str(&rest[open..open + 2 + close + 2]),
+            }
         }
         rest = &rest[open + 2 + close + 2..];
     }
@@ -31,16 +51,14 @@ pub fn render(text: &str, title: &str, now: NaiveDateTime) -> (String, Vec<usize
     (out, cursors)
 }
 
-/// `title`, `time`, `date`, each with an optional `:format`; and `date` with a signed day offset
+/// `time` and `date`, each with an optional `:format`; and `date` with a signed day offset
 /// before the colon, so `{{date-1}}` is yesterday and `{{date+3:%A}}` the weekday in three days.
-fn expand(name: &str, title: &str, now: NaiveDateTime) -> Option<String> {
+fn expand(name: &str, now: NaiveDateTime) -> Option<String> {
     let (key, fmt) = name
         .split_once(':')
         .map_or((name, None), |(k, f)| (k, Some(f)));
-    match key {
-        "title" => return Some(title.to_string()),
-        "time" => return strftime(fmt.unwrap_or("%H:%M"), now),
-        _ => {}
+    if key == "time" {
+        return strftime(fmt.unwrap_or("%H:%M"), now);
     }
     let (key, days) = match key.find(['+', '-']) {
         Some(at) => (&key[..at], key[at..].parse::<i64>().ok()?),

@@ -4,6 +4,7 @@
 pub mod animation;
 pub mod attachment;
 pub mod bib;
+pub mod clip;
 pub mod code;
 pub mod config;
 pub mod conflict;
