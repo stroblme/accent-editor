@@ -48,7 +48,7 @@ pub fn mathml(src: &str, display: bool) -> Option<String> {
     use pulldown_latex::config::DisplayMode;
 
     let storage = Storage::new();
-    let tex = atoms(src);
+    let tex = atoms(src).ok()?;
     let events = latex(&tex, &storage).ok()?;
     let mut out = String::new();
     pulldown_latex::push_mathml(
@@ -116,7 +116,10 @@ pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
 
 /// Why the formula `tex` does not render, or `None` where it does.
 pub(crate) fn math_error(tex: &str) -> Option<String> {
-    let err = latex(&atoms(tex), &Storage::new()).err()?;
+    let err = match atoms(tex) {
+        Ok(tex) => latex(&tex, &Storage::new()).err()?,
+        Err(reason) => return Some(reason.to_string()),
+    };
     // Its `Display` draws the offending text with carets under it; the source is the reason
     // alone, which is what fits on the end of an editor line.
     Some(
@@ -610,26 +613,76 @@ mod tests {
     }
 
     /// A macro takes its arguments, the first one optional where it has a default, as `\def`
-    /// takes its parameters, and `\let` names a command again. pulldown-latex puts an argument
-    /// in with its braces (ISSUES.md).
+    /// takes its parameters, delimited ones too, and `\let` names again what a command is at
+    /// the time, which a later definition of that command leaves as it was. An argument
+    /// loses its braces, as TeX takes them off, and a command's name does not run on into a
+    /// letter beside it.
     #[test]
     fn a_macro_takes_its_arguments() {
         for (page, plain) in [
+            (r"$\newcommand{\pair}[2]{(#1, #2)}\pair{a}{b}$", "(a, b)"),
             (
-                r"$\newcommand{\pair}[2]{(#1, #2)}\pair{a}{b}$",
-                "({a}, {b})",
+                r"$\newcommand{\pair}[2][x]{(#1, #2)}\pair{b} \pair[a]{b} \pair[{[c]}]{d}$",
+                "(x, b) (a, b) ([c], d)",
             ),
-            (
-                r"$\newcommand{\pair}[2][x]{(#1, #2)}\pair{b} \pair[a]{b}$",
-                "({x}, {b}) ({a}, {b})",
-            ),
-            (r"$\def\abs#1{\left|#1\right|}\abs{x}$", r"\left|{x}\right|"),
+            (r"$\def\abs#1{\left|#1\right|}\abs{x}$", r"\left|x\right|"),
+            (r"$\def\p(#1,#2){#1+#2}\p({a,b},c)$", "a,b+c"),
             (r"$\let\eps\varepsilon \eps$", r"\varepsilon"),
+            (r"$\def\a{x}\let\b\a \def\a{y}\b$", "x"),
             (r"$\def\x{y}\alpha\x$", r"\alpha y"),
+            (
+                r"$\newcommand{\abs}[1]{\left|#1\right|}\newcommand{\nn}[1]{\abs{\abs{#1}}}\nn{x}$",
+                r"\left|\left|x\right|\right|",
+            ),
+            (
+                r"$\newcommand{\twice}[1]{\def\inner##1{#1##1}}\twice{a}\inner{b}$",
+                "ab",
+            ),
+            (r"$\newcommand{\f}[1]{\alpha#1}\f{x}$", r"\alpha x"),
+            (r"$\newcommand{\g}[1]{#1x}\g{\beta}$", r"\beta x"),
+            (r"$\newcommand{\h}[1]{\gamma}\h{1}y$", r"\gamma y"),
         ] {
             assert_eq!(formulas_of(page), [mathml(plain, false).unwrap()], "{page}");
             assert!(math_errors(page).is_empty(), "{page}");
         }
+    }
+
+    /// `\let` names what a command is at the time: a swap of two names through a third holds.
+    #[test]
+    fn let_keeps_what_a_command_was() {
+        let swap = r"\let\t\phi \let\phi\varphi \let\varphi\t \phi\varphi";
+        assert_eq!(mathml(swap, false), mathml(r"\varphi\phi", false));
+    }
+
+    /// A macro's arguments are put in before the formula is read, so a class command on one is
+    /// spaced as it is anywhere, an argument is no group, and a macro standing alone as the
+    /// argument of what precedes it takes its own arguments and is that whole argument.
+    #[test]
+    fn a_macro_is_expanded_before_its_formula_is_read() {
+        let defs = r"$\newcommand{\op}[1]{\mathbin{#1}}\newcommand{\p}[1]{(#1)}\def\abs#1{|#1|}$";
+        for (tex, plain) in [
+            (r"a\op{\times}b", r"a\mathbin{\times}b"),
+            (r"\p{+}", "(+)"),
+            (r"x^\abs{y}", r"x^{|y|}"),
+            (r"\frac\abs{a}2", r"\frac{|a|}2"),
+            (r"\mathop{A}_\abs{y} x", r"\mathop{A}_{|y|} x"),
+        ] {
+            let page = format!("{defs} ${tex}$\n");
+            let math = formulas_of(&page);
+            assert_eq!(math[1], mathml(plain, false).unwrap(), "{tex}");
+            assert!(math_errors(&page).is_empty(), "{tex}");
+        }
+    }
+
+    /// A formula may use a macro any number of times.
+    #[test]
+    fn a_macro_may_be_used_often() {
+        let page = format!(
+            "$\\newcommand{{\\R}}{{\\mathbb{{R}}}}{}\\R$\n",
+            r"\R + ".repeat(300)
+        );
+        assert!(math_errors(&page).is_empty(), "{:?}", math_errors(&page));
+        assert_eq!(formulas_of(&page).len(), 1);
     }
 
     /// The same macro defined in two formulas, or a command pulldown-latex has built in defined
@@ -642,16 +695,31 @@ mod tests {
         let math = formulas_of(src);
         let ab: Vec<bool> = math[..3].iter().map(|m| m.contains("A")).collect();
         assert_eq!(ab, [true, false, false], "{math:?}");
-        assert_eq!(math[3], mathml(r"\mathbf{{v}}", false).unwrap());
+        assert_eq!(math[3], mathml(r"\mathbf{v}", false).unwrap());
     }
 
-    /// A macro that names itself stops at pulldown-latex's depth limit, which the editor reports;
-    /// a definition that does not hold breaks its own formula alone.
+    /// A macro that uses itself stops, however it grows, and so does one used without the
+    /// arguments it takes, which the editor reports; a definition that does not hold breaks its
+    /// own formula alone.
     #[test]
     fn a_broken_definition_breaks_only_its_formula() {
-        let errors = math_errors("$\\newcommand{\\x}{\\x}\\x$");
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].1.contains("depth limit"), "{errors:?}");
+        for (page, reason) in [
+            (r"$\newcommand{\x}{\x}\x$", "limit exceeded"),
+            (r"$\newcommand{\d}{\d\d}\d$", "limit exceeded"),
+            (r"$\newcommand{\d}[1]{\d{#1#1}}\d{x}$", "limit exceeded"),
+            (r"$\newcommand{\x}{\mathbin{\x}}\x$", "limit exceeded"),
+            (
+                r"$\newcommand{\pair}[2]{(#1,#2)}\pair{a}$",
+                "expected an argument",
+            ),
+            (r"$\def\p(#1){#1}\p x$", "expected an argument"),
+            (r"$\def\S#2{S}\S$", "parameter #2 but expected #1"),
+            (r"$\newcommand{\x}[1]{#2}\x$", "parameter #2 but expected"),
+        ] {
+            let errors = math_errors(page);
+            assert_eq!(errors.len(), 1, "{page}: {errors:?}");
+            assert!(errors[0].1.contains(reason), "{page}: {errors:?}");
+        }
         let src =
             "$\\newcommand{\\R}[x]{\\mathbb{R}}\\R$ and $\\newcommand{\\N}{\\mathbb{N}}\\N$\n";
         let errors = math_errors(src);
@@ -707,7 +775,8 @@ mod tests {
     }
 
     /// braket's simple forms, which MathJax loads by itself, and `\bm` are known without a
-    /// definition; commands their names begin are not theirs, and a page may define them again.
+    /// definition, `\set`'s first bar a `\mid` as MathJax's braket sets it; commands their names
+    /// begin are not theirs, and a page may define them again.
     #[test]
     fn braket_and_bm_are_known() {
         for (tex, plain) in [
@@ -715,7 +784,14 @@ mod tests {
             (r"\ket{0}", r"{|{0}\rangle}"),
             (r"\braket{a|b}", r"{\langle{a|b}\rangle}"),
             (r"\set{x}", r"{\{\,{x}\,\}}"),
-            (r"\bm{x}", r"\boldsymbol{{x}}"),
+            (r"\set{x | x>0}", r"{\{\,{x }\mid{ x>0}\,\}}"),
+            (r"\set{x | |x|<1}", r"{\{\,{x }\mid{ |x|<1}\,\}}"),
+            (
+                r"\set{\left|x\right| < 1}",
+                r"{\{\,{\left|x\right| < 1}\,\}}",
+            ),
+            (r"\set{\big| x | y}", r"{\{\,{\big| x }\mid{ y}\,\}}"),
+            (r"\bm{x}", r"\boldsymbol{x}"),
         ] {
             assert_eq!(mathml(tex, false), mathml(plain, false), "{tex}");
         }
@@ -723,7 +799,7 @@ mod tests {
         assert!(m.contains("mod") && m.contains('∖'), "{m}");
         for def in [r"\newcommand{\ket}[1]{K#1}", r"\renewcommand{\ket}[1]{K#1}"] {
             let src = format!("${def}\\ket{{0}}$ $\\ket{{0}}$\n");
-            let k = mathml("K{0}", false).unwrap();
+            let k = mathml("K0", false).unwrap();
             assert_eq!(formulas_of(&src), [k.clone(), k], "{def}");
         }
     }

@@ -731,8 +731,8 @@ mod tests {
         );
         assert_eq!(
             read("n.ipynb", &json).unwrap().declarations(),
-            "\\DeclareMathOperator{\\rank}{rank}\\DeclareMathOperator*{\\nul}{null}\
-             \\newcommand{\\R}{\\mathbb{R}}"
+            "\\newcommand{\\R}{\\mathbb{R}}\\DeclareMathOperator{\\rank}{rank}\
+             \\DeclareMathOperator*{\\nul}{null}"
         );
     }
 
