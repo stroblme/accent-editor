@@ -88,9 +88,12 @@ data class OpenImage(
     override val back: Back? = null,
 ) : Doc
 
-/** The document a note was reached from, which Back from the note returns to. */
+/** The document another was reached from, which Back from that one returns to. */
 sealed interface Back {
-    /** A PDF, by a tap on a highlight the note's link paints, kept where the reader was in it. */
+    /**
+     * A PDF, by a tap on a highlight a note's link paints or on its own link into another PDF, kept
+     * where the reader was in it.
+     */
     data class Pdf(val pdf: OpenPdf) : Back
 
     /** Reopen a backlink source at its last PDF or note position; images open fitted. */
@@ -229,11 +232,11 @@ data class VaultState(
         front in gone && note?.dirty(typed) != true
 
     /**
-     * The document in front closed: back to the PDF the note was reached from, which no tab holds
-     * any more, else nothing.
+     * The document in front closed: back to the PDF it was reached from, which no tab holds any
+     * more, else nothing.
      */
     fun closed(): VaultState {
-        val pdf = (note?.back as? Back.Pdf)?.pdf ?: return copy(doc = null)
+        val pdf = (doc?.back as? Back.Pdf)?.pdf ?: return copy(doc = null)
         return copy(doc = pdf, tabs = tabs.filter { it.rel != pdf.rel })
     }
 

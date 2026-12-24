@@ -358,6 +358,30 @@ pub enum Theme {
 pub enum LinkTarget {
     Page { page: u32, top: Option<f32> },
     Uri { uri: String },
+    File { to: Elsewhere },
+}
+
+/// A place in another PDF ([`pdf::Elsewhere`]), which [`crate::ffi::Vault::follow_pdf`] finds.
+#[derive(uniffi::Record)]
+pub struct Elsewhere {
+    pub file: String,
+    pub dest: Remote,
+}
+
+#[derive(uniffi::Enum)]
+pub enum Remote {
+    Page { page: u32, y: Option<f32> },
+    Named { name: Vec<u8> },
+}
+
+/// Where a link into another PDF leads: the file, and the page and how far down it.
+#[derive(uniffi::Record)]
+pub struct Landing {
+    pub rel: String,
+    pub page: u32,
+    pub top: Option<f32>,
+    /// That the file has not what the link names, in words for the reader.
+    pub missing: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -371,6 +395,8 @@ pub struct Outline {
     pub depth: u32,
     pub title: String,
     pub page: Option<u32>,
+    /// The place in another PDF it leads to instead.
+    pub file: Option<Elsewhere>,
 }
 
 /// An existing `/Highlight` annotation read out of the document. `color` is `0xRRGGBBAA`.
@@ -551,12 +577,9 @@ impl From<Theme> for pdf::Theme {
     }
 }
 
-/// A link Android can follow: one into another PDF it cannot yet.
-impl TryFrom<pdf::Link> for PdfLinkBox {
-    type Error = ();
-
-    fn try_from(l: pdf::Link) -> Result<Self, ()> {
-        Ok(PdfLinkBox {
+impl From<pdf::Link> for PdfLinkBox {
+    fn from(l: pdf::Link) -> Self {
+        PdfLinkBox {
             rect: l.rect,
             target: match l.target {
                 pdf::LinkTarget::Page { page, top } => LinkTarget::Page {
@@ -564,9 +587,36 @@ impl TryFrom<pdf::Link> for PdfLinkBox {
                     top,
                 },
                 pdf::LinkTarget::Uri(uri) => LinkTarget::Uri { uri },
-                pdf::LinkTarget::File(_) => return Err(()),
+                pdf::LinkTarget::File(to) => LinkTarget::File { to: to.into() },
             },
-        })
+        }
+    }
+}
+
+impl From<pdf::Elsewhere> for Elsewhere {
+    fn from(to: pdf::Elsewhere) -> Self {
+        Elsewhere {
+            file: to.file,
+            dest: match to.dest {
+                pdf::Remote::Page { page, y } => Remote::Page {
+                    page: page as u32,
+                    y,
+                },
+                pdf::Remote::Named(name) => Remote::Named { name },
+            },
+        }
+    }
+}
+
+impl From<Remote> for pdf::Remote {
+    fn from(dest: Remote) -> Self {
+        match dest {
+            Remote::Page { page, y } => pdf::Remote::Page {
+                page: page as usize,
+                y,
+            },
+            Remote::Named { name } => pdf::Remote::Named(name),
+        }
     }
 }
 
@@ -576,6 +626,7 @@ impl From<pdf::Outline> for Outline {
             depth: o.depth as u32,
             title: o.title,
             page: o.page.map(|p| p as u32),
+            file: o.file.map(Into::into),
         }
     }
 }

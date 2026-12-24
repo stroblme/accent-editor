@@ -10,9 +10,12 @@ class DocTest {
     private val pdf = OpenPdf("Papers/paper.pdf", "/v/Papers/paper.pdf", PdfPlace(4, zoom = 2f))
 
     @Test
-    fun `closing a note reached from a PDF highlight returns to the PDF where it was`() {
+    fun `closing what was reached from a PDF returns to the PDF where it was`() {
         val note = VaultState(doc = Open("Notes/a.md", back = Back.Pdf(pdf)))
         assertEquals(pdf, note.closed().doc)
+
+        val other = OpenPdf("Papers/other.pdf", "/v/Papers/other.pdf", back = Back.Pdf(pdf))
+        assertEquals("by a link into another PDF", pdf, VaultState(doc = other).closed().doc)
 
         assertNull("opened any other way", VaultState(doc = Open("Notes/a.md")).closed().doc)
         assertNull("the PDF itself", VaultState(doc = pdf).closed().doc)

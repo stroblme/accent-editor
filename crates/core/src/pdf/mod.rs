@@ -374,6 +374,16 @@ pub enum Remote {
     Named(Vec<u8>),
 }
 
+/// What the file is said not to have: "page 3" or "destination results".
+impl std::fmt::Display for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Remote::Page { page, .. } => write!(f, "page {}", page + 1),
+            Remote::Named(name) => write!(f, "destination {}", String::from_utf8_lossy(name)),
+        }
+    }
+}
+
 /// A `/Link` annotation: the clickable box and where it leads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Link {

@@ -78,6 +78,7 @@ import io.github.stroblme.accent.PdfPlace
 import io.github.stroblme.accent.VaultModel
 import io.github.stroblme.accent.failure
 import io.github.stroblme.accent.ffi.Comment
+import io.github.stroblme.accent.ffi.Elsewhere
 import io.github.stroblme.accent.ffi.InkStyle
 import io.github.stroblme.accent.ffi.LinkTarget
 import io.github.stroblme.accent.ffi.Outline
@@ -137,6 +138,7 @@ fun PdfScreen(model: VaultModel, pdf: OpenPdf, indexing: Boolean, chrome: Chrome
         at = pdf.at,
         notes = notes,
         onNote = model::openFromPdf,
+        onFile = model::followPdf,
         onPlace = { model.reading(pdf.rel, at = it) },
         finding = pdf.finding,
         onFinding = model::finding,
@@ -224,6 +226,8 @@ private fun Reader(
     /** The note links into it, which paint as highlights; none for a document from outside. */
     notes: List<PdfLink> = emptyList(),
     onNote: (PdfLink, PdfPlace) -> Unit = { _, _ -> },
+    /** Follows a link into another PDF, answering where in this one it leads; none from outside. */
+    onFile: (suspend (Elsewhere) -> PdfPlace?)? = null,
     /** Where the reader is, said as it changes, for Back from a backlink to return to. */
     onPlace: (PdfPlace) -> Unit = {},
     /** Whether its find bar is open. */
@@ -242,6 +246,18 @@ private fun Reader(
     /** A page something outside the column has asked for, until the column has gone there. */
     var wanted by remember(doc) { mutableStateOf<Int?>(null) }
     val inverted = invertKey in Inverted.files
+
+    /** Follow a link or a bookmark into another PDF, [jump] taking it where it is this one. */
+    fun into(to: Elsewhere, jump: (PdfPlace) -> Unit) {
+        scope.launch {
+            if (onFile != null) {
+                onFile(to)?.let(jump)
+            } else {
+                val name = to.file.substringAfterLast('/')
+                snackbar.showSnackbar("Cannot open $name: this PDF is not in a vault")
+            }
+        }
+    }
 
     if (failed != null) {
         Column(
@@ -308,6 +324,7 @@ private fun Reader(
                     at,
                     notes,
                     onNote,
+                    ::into,
                     clear,
                     finding,
                     onFinding,
@@ -331,8 +348,9 @@ private fun Reader(
             // way out of it.
             BackHandler(enabled = contents) { contents = false }
             if (contents) {
-                Contents(marks, onClose = { contents = false }) { page ->
-                    wanted = page
+                Contents(marks, onClose = { contents = false }) { mark ->
+                    mark.page?.let { wanted = it.toInt() }
+                        ?: mark.file?.let { to -> into(to) { wanted = it.page } }
                     contents = false
                     // Somewhere new is shown with its bar up, the same rule a followed link takes.
                     chrome.show()
@@ -347,7 +365,7 @@ private fun Reader(
 
 /** Show the PDF outline in a pull-to-close panel, indenting rows by bookmark depth. */
 @Composable
-private fun Contents(marks: List<Outline>, onClose: () -> Unit, onGo: (Int) -> Unit) {
+private fun Contents(marks: List<Outline>, onClose: () -> Unit, onGo: (Outline) -> Unit) {
     PullDownPanel(onClose) {
         ScreenBar("Contents")
         LazyColumn(Modifier.fillMaxSize()) {
@@ -362,7 +380,7 @@ private fun Contents(marks: List<Outline>, onClose: () -> Unit, onGo: (Int) -> U
                     colors = flatRow(),
                     modifier = Modifier
                         .padding(start = (mark.depth.toInt() * INDENT_DP).dp)
-                        .let { if (page == null) it else it.row { onGo(page) } },
+                        .let { if (page == null && mark.file == null) it else it.row { onGo(mark) } },
                 )
             }
         }
@@ -395,6 +413,7 @@ private fun Pages(
     opening: PdfPlace?,
     notes: List<PdfLink>,
     onNote: (PdfLink, PdfPlace) -> Unit,
+    onFile: (Elsewhere, jump: (PdfPlace) -> Unit) -> Unit,
     /** How much of the top of the screen the document's bar covers, in pixels. */
     clear: Float,
     finding: Boolean,
@@ -485,6 +504,7 @@ private fun Pages(
         when (target) {
             is LinkTarget.Page -> view.jump(target.page.toInt(), target.top ?: 0f)
             is LinkTarget.Uri -> leave(context, target.uri, onSay)
+            is LinkTarget.File -> onFile(target.to) { view.jump(it.page, it.top) }
         }
     }
 

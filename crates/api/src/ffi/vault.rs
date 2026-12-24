@@ -11,9 +11,13 @@ use accent_core::fs::Etag;
 use accent_core::index::{Backlink, FileRow, OutLink};
 use accent_core::markdown::LinkKind;
 use accent_core::order::Order;
+use accent_core::path::{self, FileType};
+use accent_core::pdf::{self, PdfDoc};
 
-use crate::ffi::convert::{self, Ebook, LinkedFile, Note, NoteAlias, PdfLink, SearchHit, TagCount};
-use crate::ffi::error::Answer;
+use crate::ffi::convert::{
+    self, Ebook, Elsewhere, Landing, LinkedFile, Note, NoteAlias, PdfLink, SearchHit, TagCount,
+};
+use crate::ffi::error::{AccentError, Answer};
 use crate::ffi::event::{self, Event};
 
 #[derive(uniffi::Object)]
@@ -178,6 +182,34 @@ impl Vault {
     /// resolved within the local vault.
     pub fn path_of(&self, rel: String) -> Answer<String> {
         Ok(self.inner.fetch(&rel)?.to_string_lossy().into_owned())
+    }
+
+    /// Where a link or a bookmark of the PDF at `from` into another file leads, as the desktop
+    /// follows one. A file outside the vault, one that is not there and one that is no PDF are
+    /// refused, and a page or a destination that file has not is said. Blocking.
+    pub fn follow_pdf(&self, from: String, to: Elsewhere) -> Answer<Landing> {
+        let refused = |why: &str| AccentError::Failed {
+            reason: why.to_string(),
+        };
+        let root = self.inner.root();
+        let dir = root.join(path::parent_dir(&from));
+        let rel = path::linked(Some((&root, true)), &dir, &to.file)
+            .ok_or_else(|| refused("not in this vault"))?;
+        if path::file_type(&rel) != FileType::Pdf {
+            return Err(refused("not a PDF"));
+        }
+        if !self.inner.exists(&rel) {
+            return Err(refused("not in this vault"));
+        }
+        let dest = pdf::Remote::from(to.dest);
+        let found = PdfDoc::open(&self.inner.fetch(&rel)?)?.destination(&dest)?;
+        let (page, top) = found.unwrap_or_default();
+        Ok(Landing {
+            page: page as u32,
+            top,
+            missing: (found.is_none()).then(|| format!("No {dest} in {}", path::basename(&rel))),
+            rel,
+        })
     }
 
     // ------------------------------------------------------------------------------- the index
@@ -420,6 +452,85 @@ mod tests {
                 if current == Etag::of(&path).unwrap()
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
+    }
+
+    /// A PDF's link into another file finds the page or the destination it names there, and says
+    /// what is not there: that place in it, or the file itself, in the vault.
+    #[test]
+    fn a_link_into_another_pdf_leads_to_its_place() {
+        if !pdf::available() {
+            eprintln!("skipping: no libpdfium");
+            return;
+        }
+        use crate::ffi::convert::{LinkTarget, Remote};
+        let (base, index) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = base.path().join("vault");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        let page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]";
+        let paper = crate::tests::pdf_of(&[
+            "<</Type/Catalog/Pages 2 0 R/Outlines 4 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+            format!(
+                "{page}/Annots[<</Subtype/Link/Rect[0 0 9 9]/A<</S/GoToR/F(../b.pdf)/D[1/XYZ 0 150 0]>>>>]>>"
+            ),
+            "<</Type/Outlines/First 5 0 R/Last 5 0 R/Count 1>>".to_string(),
+            "<</Title(There)/Parent 4 0 R/A<</S/GoToR/F(../b.pdf)/D(end)>>>>".to_string(),
+        ]);
+        std::fs::write(root.join("a/paper.pdf"), &paper).unwrap();
+        std::fs::write(base.path().join("out.pdf"), &paper).unwrap();
+        std::fs::write(root.join("n.md"), "").unwrap();
+        let other = crate::tests::pdf_of(&[
+            "<</Type/Catalog/Pages 2 0 R/Dests<</end[4 0 R/XYZ 0 50 0]>>>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>".to_string(),
+            format!("{page}>>"),
+            format!("{page}>>"),
+        ]);
+        std::fs::write(root.join("b.pdf"), other).unwrap();
+        let v = opened(&root, index.path());
+        let session =
+            crate::ffi::PdfSession::open(v.path_of("a/paper.pdf".into()).unwrap()).unwrap();
+        let follow = |to| v.follow_pdf("a/paper.pdf".into(), to);
+
+        let LinkTarget::File { to } = session.links(0).unwrap().remove(0).target else {
+            panic!("no link into another file")
+        };
+        let led = follow(to).unwrap();
+        assert_eq!(
+            (led.rel.as_str(), led.page, led.top),
+            ("b.pdf", 1, Some(50.0))
+        );
+        assert_eq!(led.missing, None);
+        let marked = session.outline().unwrap().remove(0).file.unwrap();
+        let led = follow(marked).unwrap();
+        assert_eq!((led.page, led.top), (1, Some(150.0)));
+
+        let to = |file: &str, dest| Elsewhere {
+            file: file.into(),
+            dest,
+        };
+        let page = |page| Remote::Page { page, y: None };
+        assert_eq!(
+            follow(to("../b.pdf", page(8))).unwrap().missing.as_deref(),
+            Some("No page 9 in b.pdf")
+        );
+        let name = Remote::Named {
+            name: b"gone".to_vec(),
+        };
+        assert_eq!(
+            follow(to("../b.pdf", name)).unwrap().missing.as_deref(),
+            Some("No destination gone in b.pdf")
+        );
+        for (file, why) in [
+            ("../../out.pdf", "not in this vault"),
+            ("gone.pdf", "not in this vault"),
+            ("../n.md", "not a PDF"),
+        ] {
+            let refused = follow(to(file, page(0)));
+            assert!(
+                matches!(&refused, Err(AccentError::Failed { reason }) if reason == why),
+                "{file}"
+            );
+        }
     }
 
     #[test]

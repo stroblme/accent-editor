@@ -184,6 +184,19 @@ pub fn resolve(dir: &str, target: &str) -> String {
     parts.join("/")
 }
 
+/// The file a PDF or a diagram in the folder `dir`, an absolute path, names as `file`, from there
+/// unless absolute: its path in the vault, `vault` being the root and whether nothing outside it
+/// can be opened, or outside it its absolute path, `None` where that cannot be.
+pub fn linked(vault: Option<(&Path, bool)>, dir: &Path, file: &str) -> Option<String> {
+    let path = PathBuf::from(format!("/{}", resolve(dir.to_str()?, file)));
+    let inside = vault.and_then(|(root, _)| path.strip_prefix(root).ok());
+    match (inside, vault) {
+        (Some(rel), _) => rel.to_str().map(str::to_string),
+        (None, Some((_, true))) => None,
+        (None, _) => path.to_str().map(str::to_string),
+    }
+}
+
 /// Whether a link written inside the note at `dir` stays in the vault without [`resolve`]'s help:
 /// relative, and never more `..` than there are folders to climb out of.
 pub fn stays_inside(dir: &str, target: &str) -> bool {

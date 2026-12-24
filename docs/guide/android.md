@@ -50,6 +50,7 @@ Pinch to zoom, then drag to pan a zoomed page.
 Long-press a word to select it, and move the handles to extend the selection.
 Choose **Copy link** to paste a passage link into a note; that link makes a highlight in the PDF.
 Tap a highlight to open its note, then press Back to return to the page.
+A link into another PDF of the vault opens that file, and Back returns to it in the same way.
 Use **Print…** in Command to print a note or PDF, or choose Save as PDF in Android's print screen.
 
 PDF drawing and page editing are currently available in the [desktop app](pdf.md).

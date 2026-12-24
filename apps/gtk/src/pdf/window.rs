@@ -231,15 +231,7 @@ impl App {
         pdf.connect_nowhere(glib::clone!(
             #[weak(rename_to = app)]
             self,
-            move |pdf, dest| {
-                let what = match dest {
-                    Remote::Page { page, .. } => format!("page {}", page + 1),
-                    Remote::Named(name) => {
-                        format!("destination {}", String::from_utf8_lossy(name))
-                    }
-                };
-                app.toast(&format!("No {what} in {}", doc::file_name(&pdf.key())));
-            }
+            move |pdf, dest| app.toast(&format!("No {dest} in {}", doc::file_name(&pdf.key())))
         ));
         let page = pdf.page.clone();
         self.mark_loose(&page, key);
@@ -1115,22 +1107,14 @@ fn dragged(target: &gtk::DropTarget, value: Option<&glib::Value>) -> Option<Stri
     carried.get::<String>().ok()
 }
 
-/// The key of the file a link in the document `from` names as `file`, relative to `from`'s folder
-/// unless absolute: its path in the vault, `vault` being its root and whether it is remote, or
-/// outside it its absolute path, a loose file, which a remote vault has no way to open.
+/// The key of the file a link in the document `from` names as `file` ([`accent_core::path::linked`]),
+/// `vault` being its root and whether it is remote, which has no way to open a loose file.
 fn linked_key(vault: Option<(&Path, bool)>, from: &str, file: &str) -> Option<String> {
     let dir = match (doc::is_loose_key(from), vault) {
         (false, Some((root, _))) => root.join(accent_core::path::parent_dir(from)),
         _ => Path::new(from).parent()?.to_path_buf(),
     };
-    let resolved = accent_core::path::resolve(dir.to_str()?, file);
-    let path = PathBuf::from(format!("/{resolved}"));
-    let inside = vault.and_then(|(root, _)| path.strip_prefix(root).ok());
-    match (inside, vault) {
-        (Some(rel), _) => rel.to_str().map(str::to_string),
-        (None, Some((_, true))) => None,
-        (None, _) => path.to_str().map(str::to_string),
-    }
+    accent_core::path::linked(vault, &dir, file)
 }
 
 #[cfg(test)]

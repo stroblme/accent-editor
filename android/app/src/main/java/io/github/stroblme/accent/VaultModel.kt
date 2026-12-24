@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.stroblme.accent.ffi.AccentException
 import io.github.stroblme.accent.ffi.Backlink
+import io.github.stroblme.accent.ffi.Elsewhere
 import io.github.stroblme.accent.ffi.Etag
 import io.github.stroblme.accent.ffi.Event
 import io.github.stroblme.accent.ffi.LinkedFile
@@ -704,6 +705,28 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         val from = _state.value.doc as? OpenPdf ?: return
         val back = Back.Pdf(from.copy(at = place, finding = false))
         openFile(link.srcRelPath, find = link.alias, back = back)
+    }
+
+    /**
+     * Follow [to], a link or a bookmark of the PDF in front into another, opened where it leads for
+     * Back to return here. Answers the place where that is this same file, for its screen to go to.
+     */
+    suspend fun followPdf(to: Elsewhere): PdfPlace? {
+        val v = vault ?: return null
+        val from = _state.value.doc as? OpenPdf ?: return null
+        val led = withContext(Dispatchers.IO) { runCatching { v.followPdf(from.rel, to) } }
+        // Gone elsewhere since: nobody waits for it any more.
+        if (vault !== v || _state.value.doc?.rel != from.rel) return null
+        val there = led.getOrElse {
+            fail("Cannot open ${to.file.substringAfterLast('/')}", it)
+            return null
+        }
+        there.missing?.let { said(it) }
+        val at = PdfPlace(there.page.toInt(), there.top ?: 0f).takeIf { there.missing == null }
+        if (there.rel == from.rel) return at
+        val back = Back.Pdf(from.copy(at = backTo(from.rel, here).at, finding = false))
+        openFile(there.rel, at = at, back = back)
+        return null
     }
 
     /** Last document position for returning from a backlink; kept outside UI state. */
