@@ -82,6 +82,7 @@ pub(crate) fn narrow(e: crate::Event) -> Option<Event> {
         // kernels and the watch on unindexed folders: none of them run on a phone, so nothing
         // here ever has to match them. A file added matters there only once it counts as used.
         crate::Event::GitChanged(_)
+        | crate::Event::FileWritten { .. }
         | crate::Event::FilesAdded(_)
         | crate::Event::UnindexedChanged(_)
         | crate::Event::Connecting { .. }

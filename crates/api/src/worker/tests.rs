@@ -6,6 +6,7 @@ use crate::tests::*;
 use crate::{Etag, Event, VaultConfig, fs};
 use accent_core::index::{Index, Phase};
 use accent_core::watch::VaultEvent;
+use accent_core::watch::opened::Files;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,6 +15,9 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 mod aliases;
+// No other kernel tells of a close (`accent_core::watch::opened`).
+#[cfg(target_os = "linux")]
+mod opened;
 
 /// Verify pause retains rows and ignores other scan triggers until resume
 /// finishes indexing. Enough files keep the walk active when `open` returns.
@@ -284,6 +288,7 @@ fn a_burst_handed_over_in_parts_is_counted_whole() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -908,6 +913,7 @@ fn a_worker_that_panics_says_it_is_gone() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -948,6 +954,7 @@ fn an_own_save_stays_quiet_behind_a_late_echo_of_another_change() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -1437,6 +1444,7 @@ fn saves_of_a_gitignore_inside_the_floor_are_one_walk() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -1501,6 +1509,7 @@ fn a_write_just_before_the_watch_set_changes_is_still_indexed() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -1543,6 +1552,7 @@ fn a_watched_unindexed_folder_is_relisted_and_never_indexed() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -1626,6 +1636,7 @@ fn the_inbox_is_read_between_the_batches_of_a_walk() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
 

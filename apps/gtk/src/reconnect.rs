@@ -163,6 +163,8 @@ impl App {
         // PDF drawn on meanwhile sends what it holds instead. The session's are read fresh.
         for file in self.docs().iter().filter_map(Doc::file) {
             self.changed_on_disk(&file);
+            // The new server is asked to tell of it as it is written.
+            self.watch_folder_of(&file);
         }
         self.restore_session();
         self.sync_active();

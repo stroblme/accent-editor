@@ -183,6 +183,8 @@ pub struct SaveState {
     pub save_again: Cell<Option<bool>>,
     /// Watcher event during a save; restat after landing establishes the saved etag.
     pub recheck: Cell<bool>,
+    /// The etag a watcher said the file has, during a save whose own it may be.
+    pub news: Cell<Option<Etag>>,
     /// Reloads begun, so that a read answered after a newer one began is dropped.
     pub reloads: Cell<u64>,
 }
@@ -753,6 +755,17 @@ impl Tab {
         self.page.set_title(&self.tab_title());
     }
 
+    /// Whether the buffer holds edits nobody has saved, for which the banner then asks about the
+    /// file's change on disk.
+    pub(crate) fn asks_instead(&self) -> bool {
+        let modified = self.save.modified.get();
+        if modified {
+            self.save.disk_changed.set(true);
+            self.show_alert(Alert::Compare);
+        }
+        modified
+    }
+
     /// Reload a clean tab on a worker, up to `cap` bytes ([`crate::App::read_cap`]), and call `done`
     /// once with the result.
     ///
@@ -762,18 +775,8 @@ impl Tab {
         self: &Rc<Self>,
         vault: Option<Arc<Vault>>,
         cap: Option<u64>,
-        done: impl Fn(&Rc<Tab>, accent_api::Result<()>) + 'static,
+        done: impl Fn(accent_api::Result<()>) + 'static,
     ) {
-        // Where the caret and the page are, measured before the read: replacing the buffer empties
-        // it, which drops the view to line one, and a scroll to the caret from there parks it
-        // against whichever edge is nearer instead of putting the page back.
-        let (top_iter, _) = self.view.line_at_y(self.view.visible_rect().y());
-        let anchor = Anchor {
-            offset: caret(&self.buffer).offset(),
-            top_line: top_iter.line(),
-            top_y: self.view.line_yrange(&top_iter).0,
-            scrolled: self.view.vadjustment().map_or(0.0, |v| v.value()),
-        };
         let (rel, path) = (self.rel(), self.path());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -789,30 +792,40 @@ impl Tab {
             })
             .await;
             let Some(tab) = weak.upgrade() else { return };
-            let text = match read {
-                Some(Ok(fs::Read::Text(text))) => text,
-                // It stopped being text while we had it open. The buffer keeps the last readable
-                // version rather than showing the user a screen of replacement characters.
-                Some(Ok(_)) => {
-                    return done(&tab, Err(Core::Invalid("not text any more".into()).into()));
-                }
-                Some(Err(e)) => return done(&tab, Err(e)),
-                None => return done(&tab, Err(Core::Io("the reader stopped".into()).into())),
-            };
-            // Typed into while the file was read: the buffer holds the only copy of that, so it
-            // asks as a dirty tab does (`App::refresh_tab`) rather than being replaced.
-            if tab.save.modified.get() {
-                tab.save.disk_changed.set(true);
-                tab.show_alert(Alert::Compare);
-                return done(&tab, Ok(()));
-            }
-            tab.adopt_reload(text, anchor);
-            done(&tab, Ok(()));
+            let stopped = || Err(Core::Io("the reader stopped".into()).into());
+            done(tab.adopt_read(read.unwrap_or_else(stopped)));
         });
     }
 
+    /// Put what was read of the file in the buffer. Typed into while it was read, the buffer holds
+    /// the only copy of that, and the banner asks.
+    pub(crate) fn adopt_read(
+        self: &Rc<Self>,
+        read: accent_api::Result<fs::Read>,
+    ) -> accent_api::Result<()> {
+        // It stopped being text while we had it open. The buffer keeps the last readable version
+        // rather than showing the user a screen of replacement characters.
+        let fs::Read::Text(text) = read? else {
+            return Err(Core::Invalid("not text any more".into()).into());
+        };
+        if !self.asks_instead() {
+            self.adopt_reload(text);
+        }
+        Ok(())
+    }
+
     /// Put a reload's text in the buffer and the reader back where they were looking.
-    fn adopt_reload(self: &Rc<Self>, text: fs::Text, anchor: Anchor) {
+    fn adopt_reload(self: &Rc<Self>, text: fs::Text) {
+        // Where the caret and the page are, measured before the text goes: replacing the buffer
+        // empties it, which drops the view to line one, and a scroll to the caret from there parks
+        // it against whichever edge is nearer instead of putting the page back.
+        let (top_iter, _) = self.view.line_at_y(self.view.visible_rect().y());
+        let anchor = Anchor {
+            offset: caret(&self.buffer).offset(),
+            top_line: top_iter.line(),
+            top_y: self.view.line_yrange(&top_iter).0,
+            scrolled: self.view.vadjustment().map_or(0.0, |v| v.value()),
+        };
         self.crlf.set(text.crlf);
         self.lossy.set(text.lossy);
         let etag = text.etag;

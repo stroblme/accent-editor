@@ -1554,7 +1554,7 @@ impl App {
             tab.watch_file(glib::clone!(
                 #[weak(rename_to = app)]
                 self,
-                move |tab| app.file_changed(tab)
+                move |tab| app.file_changed(tab, None)
             ));
         }
         self.mark_loose(&tab.page, &tab.rel());

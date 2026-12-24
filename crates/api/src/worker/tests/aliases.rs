@@ -224,6 +224,7 @@ fn news_of_a_second_path_makes_it_an_alias() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
@@ -313,6 +314,7 @@ fn news_of_a_link_into_a_folder_linked_elsewhere_makes_it_an_alias() {
         Arc::new(AtomicU8::new(RUN)),
         Arc::new(Ignored::new(PathBuf::new())),
         None,
+        Files::default(),
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());

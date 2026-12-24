@@ -16,6 +16,7 @@ use crate::Result;
 use accent_core::index::{Change, Index};
 use accent_core::path::{is_note, is_under, parent_dir};
 use accent_core::walk::{self, FileKind, ScanOptions};
+use accent_core::watch::opened::Files;
 use accent_core::watch::{DEBOUNCE, VaultEvent, Watcher};
 
 use crate::local::Ignored;
@@ -28,7 +29,8 @@ use crate::{Etag, Event};
 /// Disable `watch` on Android storage where inotify drops events; the app sends
 /// [`Msg::Rescan`] on foregrounding instead. `stop` holds [`RUN`], [`PAUSE`] or
 /// [`CLOSE`] and interrupts scans while the inbox waits between batches.
-/// See [`Worker::reconcile`]. `pdf_text` wakes the pass reading PDFs' text, if one runs.
+/// See [`Worker::reconcile`]. `pdf_text` wakes the pass reading PDFs' text, if one runs, and
+/// `opened` knows which files are being written.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn(
     root: PathBuf,
@@ -40,6 +42,7 @@ pub(crate) fn spawn(
     stop: Arc<AtomicU8>,
     ignored: Arc<Ignored>,
     pdf_text: Option<Sender<()>>,
+    opened: Files,
 ) -> Result<JoinHandle<()>> {
     let worker = Worker {
         root,
@@ -66,6 +69,7 @@ pub(crate) fn spawn(
         due: None,
         ignored,
         pdf_text,
+        opened,
     };
     std::thread::Builder::new()
         .name("accent-vault".to_string())
@@ -233,6 +237,9 @@ struct Worker {
     /// Wakes the pass that reads PDFs' text: after a walk that finished, and after a batch that
     /// wrote a PDF's row.
     pdf_text: Option<Sender<()>>,
+    /// Holds back the news of an opened file a program has written half of, which comes again as
+    /// [`Msg::Fs`] once it is due.
+    opened: Files,
 }
 
 /// What one batch has accumulated: the directories whose children changed, and the paths it took
@@ -311,6 +318,8 @@ impl Worker {
         let (settled, batch): (Vec<Msg>, Vec<Msg>) = batch
             .into_iter()
             .partition(|m| matches!(m, Msg::Settled(_)));
+        let held = |m: &Msg| matches!(m, Msg::Fs(VaultEvent::Changed(p)) if self.opened.holds(p));
+        let batch = batch.into_iter().filter(|m| !held(m)).collect();
         self.process_batch(batch);
         for msg in settled {
             if let Msg::Settled(reply) = msg {
@@ -1267,8 +1276,12 @@ impl Worker {
         }
     }
 
-    /// [`changed`](Self::changed) with the vault's aliases in hand, for a walk's many rows.
+    /// [`changed`](Self::changed) with the vault's aliases in hand, for a walk's many rows. One a
+    /// walk read half of is told of once it is written.
     fn emit_changed(&self, rel: String, aliases: &[(String, String)]) {
+        if self.opened.holds(&self.root.join(&rel)) {
+            return;
+        }
         for (_, alias) in aliases.iter().filter(|(row, _)| *row == rel) {
             self.emit(Event::FileChanged(alias.clone()));
         }

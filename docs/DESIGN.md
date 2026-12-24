@@ -130,6 +130,14 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   An open tab reads again only a file its etag says moved.
   A reconnect is news no walk brings — the old server or another accent on the host may have taken the change in first, and the new server's report can land before the window may ask — so every document open across the drop looks at its file again once the host answers.
   A first index of the generated vault is 39 010 such events, one 20 ms turn of the window's event pump, and 4.5 MB over a remote link.
+- **A write to an open file reaches its tab as its writer closes it** (`watch::opened`, `Event::FileWritten`).
+  The folders of the files opened in a tab have an inotify watch of their own without the debounce, and its news goes to the file's text, diagram or notebook tab alone, while the tree, the Git pane, Search and every other view still wait for the index.
+  The news names the etag the write left, so a tab knows its own save by it without a look at the disk and any other write is read once, however many events a rename makes of it.
+  A write took about 400 ms to show and takes 2 to 5 ms now, during a walk too, which it used to wait out, and 0.16 s in a note of 900 KB (measured 2026-12-24).
+  News of a file written to but not closed yet waits for the close, on its way to the index too, so nothing is shown half of one.
+  A file kept open for longer than two seconds, as a log is, is told of by the vault's watcher with each write from then on, until it is closed.
+  macOS does not tell of a close, so there a write shows after the debounce as before, and so it does where inotify refuses this watch, in a polled vault after the next poll.
+  An image is read again on the index's news, and a PDF once it has been left alone, since the tools that build one write it several times.
 - **Delete** is the system trash (`gio::File::trash`) — Syncthing propagates the deletion and Files restores it; on a remote vault it is permanent behind a dialog, the static server having no trash portal.
 - **Moves keep their links**: a rename or move rewrites every wikilink, embed, markdown link, reference definition and HTML `src`/`href` it would leave naming the wrong place, in the notes pointing at what moved and in the moved notes, after one Update Links? question naming only the notes that change.
   One question per link: from its note's place after the move, does it still find the file it found before?

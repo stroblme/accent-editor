@@ -142,18 +142,29 @@ impl App {
         self.write_model(tab, tab.save_state().etag.get())
     }
 
-    /// The watcher says the file under a model moved, and not by our own write
-    /// ([`App::check_disk`]): a tab with no edits reloads, and one with edits asks.
-    pub(crate) fn model_changed<T: SavesModel>(self: &Rc<Self>, tab: &Rc<T>) {
-        self.check_disk(tab, |app, tab| match tab.save_state().modified.get() {
-            true => tab.show_changed(),
-            false => app.reload_model(tab),
+    /// The watcher says the file under a model moved, to `news` where it said so, and not by our
+    /// own write ([`App::check_disk`]): a tab with no edits reloads, and one with edits asks.
+    pub(crate) fn model_changed<T: SavesModel>(self: &Rc<Self>, tab: &Rc<T>, news: Option<Etag>) {
+        self.check_disk(tab, news, |app, tab, read| {
+            match tab.save_state().modified.get() {
+                true => tab.show_changed(),
+                false => app.take_model(tab, Some(read)),
+            }
         });
     }
 
     /// Read the file again into the tab, unless the tab changed while it was read
     /// ([`editor::Reloaded`]).
     pub(crate) fn reload_model<T: SavesModel>(self: &Rc<Self>, tab: &Rc<T>) {
+        self.take_model(tab, None);
+    }
+
+    /// [`reload_model`](Self::reload_model) with `read`, where the file was read already.
+    fn take_model<T: SavesModel>(
+        self: &Rc<Self>,
+        tab: &Rc<T>,
+        read: Option<accent_api::Result<Read>>,
+    ) {
         let vault = self
             .vault()
             .filter(|_| !doc::is_loose_key(&tab.key()))
@@ -165,10 +176,7 @@ impl App {
         let (app, reloading) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let read = crate::work::off_thread(&reader, move || {
-                let read = match vault {
-                    Some(vault) => vault.read_text_within(&key, cap),
-                    None => accent_core::fs::read_text_within(&path, cap).map_err(Into::into),
-                };
+                let read = read.unwrap_or_else(|| read_disk(vault.as_deref(), &key, &path, cap));
                 #[cfg(feature = "bench")]
                 crate::bench::hold(&crate::bench::SLOW_RELOAD_MS);
                 T::parse(&key, read, whole)

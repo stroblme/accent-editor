@@ -80,6 +80,14 @@ drill_close() {
 	launch 60 ACCENT_BENCH_CLOSE=1
 }
 
+# A note written from outside while its tab holds no edits is read into it once, and not at all for
+# a save of its own, for the same bytes, or half written (DESIGN.md, States).
+drill_reload() {
+	printf '# Note\n\nalpha\n' >"$vault/note.md"
+	launch 60 ACCENT_BENCH_ANSWER=reload:note.md >"$dir/reload"
+	expect reload reload
+}
+
 drill_goto() {
 	echo "# Alpha" >"$vault/alpha.md"
 	echo "# Beta" >"$vault/beta.md"

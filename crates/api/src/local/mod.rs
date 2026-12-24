@@ -2,7 +2,7 @@
 //! of its own reads), one writing worker and shared path validation. [`Local`] also serves remote RPC requests through
 //! `accent-cli serve`; [`files`] handles files and [`index`] handles queries.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -12,10 +12,12 @@ use std::thread::JoinHandle;
 use crate::Result;
 
 use accent_core::index::{Index, InterruptHandle};
+use accent_core::watch::VaultEvent;
+use accent_core::watch::opened::{News, Opened};
 
 use crate::paths::outside;
 use crate::worker::{self, Msg};
-use crate::{Event, VaultConfig, debug, kernel, language, locked};
+use crate::{Etag, Event, VaultConfig, debug, kernel, language, locked};
 
 mod files;
 mod ignored;
@@ -70,6 +72,8 @@ pub(crate) struct Local {
     shell_files: Mutex<HashSet<String>>,
     /// The folders outside the vault a caller named, which the file tree lists ([`outside`]).
     outside: outside::Outside,
+    /// What tells of a file open in a tab as it is written, in a watched vault.
+    opened: Option<Opened>,
     /// The saves sent in parts ([`Local::save_part`]) that no commit has landed yet, removed with
     /// the vault: what a window that went mid-save leaves.
     staged: Mutex<Vec<PathBuf>>,
@@ -143,6 +147,23 @@ impl Local {
         let debug = Arc::new(debug::Debugs::new(root.clone(), events.clone()));
         let kernels = Arc::new(kernel::Kernels::new(root.clone(), events.clone()));
         let stop = Arc::new(AtomicU8::new(worker::RUN));
+        let opened = watch.then(|| {
+            let (root, tx, events) = (root.clone(), tx.clone(), events.clone());
+            // Many programs, a save of ours too, close a file only after renaming it into place,
+            // which is the one write still.
+            let told = Mutex::new(HashMap::new());
+            Opened::new(move |news| match news {
+                News::Written(rel) => {
+                    // One gone again already is the watcher's to tell of.
+                    if let Ok(etag) = Etag::of(&root.join(&rel))
+                        && locked(&told).insert(rel.clone(), etag) != Some(etag)
+                    {
+                        let _ = events.send(Event::FileWritten { rel, etag });
+                    }
+                }
+                News::Due(path) => drop(tx.send(Msg::Fs(VaultEvent::Changed(path)))),
+            })
+        });
         let handle = worker::spawn(
             root.clone(),
             writer,
@@ -153,6 +174,7 @@ impl Local {
             stop.clone(),
             lang.ignored.clone(),
             pdf_text.as_ref().map(pdf_text::PdfText::waker),
+            opened.as_ref().map(Opened::files).unwrap_or_default(),
         )?;
 
         Ok((
@@ -174,6 +196,7 @@ impl Local {
                 undo: Mutex::new(None),
                 shell_files: Mutex::default(),
                 outside,
+                opened,
                 staged: Mutex::default(),
             },
             event_rx,
@@ -252,6 +275,9 @@ impl Local {
 
     /// See [`Vault::keep_opened`](crate::Vault::keep_opened).
     pub fn keep_opened(&self, rel: &str) -> Result<()> {
+        if let Some(opened) = &self.opened {
+            opened.add(rel, &self.resolve(rel)?);
+        }
         self.post(Msg::KeepOpened(rel.to_string()));
         Ok(())
     }

@@ -255,6 +255,30 @@ fn an_event_on_the_far_side_arrives_as_a_notification() {
     assert!(w.wait(|e| matches!(e, Event::FilesUsed(rels) if rels == &["c.md"])));
 }
 
+/// A write to an opened file on the host reaches its tab at the etag it left, and the watch that
+/// tells of it does not keep `serve` from ending once the window has gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_to_an_opened_file_crosses_the_wire_and_serve_still_ends() {
+    let mut w = Wired::open();
+    assert!(w.wait(|e| matches!(e, Event::Reconciled(_))));
+    let path = w._root.path().join("a.md");
+    w.client.call::<()>("keep_opened", json!(["a.md"])).unwrap();
+    std::fs::write(&path, "written on the host\n").unwrap();
+    let left = Etag::of(&path).unwrap();
+    assert!(
+        w.wait(|e| matches!(e, Event::FileWritten { rel, etag } if rel == "a.md" && *etag == left))
+    );
+
+    let server = w.server.take().unwrap();
+    w.client.shutdown();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !server.is_finished() {
+        assert!(Instant::now() < deadline, "serve did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A commit on the host reaches the window naming the git dir it was in, as the host has it.
 #[test]
 fn a_git_write_on_the_far_side_names_its_repository() {

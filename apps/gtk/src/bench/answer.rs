@@ -74,20 +74,15 @@ pub(super) fn bench_answer(app: &Rc<App>, rel: &str) {
                 "gone" => "rm -rf \"$(dirname {})\"".to_string(),
                 _ => format!("printf '{case} theirs\\n' > {{}}"),
             };
-            // Typed first where the file goes: a clean tab closes with its file.
+            // Typed first: a clean tab closes with its file, and takes a write to it at once.
             let typed = format!("{case} mine\n");
             let deletes = matches!(case, "restore" | "reborn" | "gone");
-            if deletes {
-                tab.buffer.insert(&mut tab.buffer.end_iter(), &typed);
-            }
+            tab.buffer.insert(&mut tab.buffer.end_iter(), &typed);
             let changed = crate::work::off_thread("bench", {
                 let (vault, rel) = (vault.clone(), rel.clone());
                 move || behind(&vault, &rel, &script)
             })
             .await;
-            if !deletes {
-                tab.buffer.insert(&mut tab.buffer.end_iter(), &typed);
-            }
             let wanted = match deletes {
                 true => Alert::Restore,
                 false => Alert::Compare,
@@ -219,6 +214,12 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
                 "inplace" => Some("cp {} {}.same && cat {}.same > {} && rm {}.same"),
                 _ => Some("printf 'changed theirs\\n' >> {}"),
             };
+            let typed = format!("{case} mine\n");
+            let type_mine = || tab.buffer.insert(&mut tab.buffer.end_iter(), &typed);
+            // Before the change, which a clean tab takes at once.
+            if case == "changed" {
+                type_mine();
+            }
             if let Some(script) = script {
                 crate::work::off_thread("bench", {
                     let (vault, rel) = (vault.clone(), rel.clone());
@@ -230,13 +231,14 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
             if case == "late" {
                 glib::timeout_future(Duration::from_millis(1500)).await;
             }
-            let opened_dirty = tab.save.modified.get();
+            let opened_dirty = tab.save.modified.get() && case != "changed";
             // The read a watcher's news starts, still out when the key lands.
             if case == "racing" {
                 app.refresh_tab(&tab);
             }
-            let typed = format!("{case} mine\n");
-            tab.buffer.insert(&mut tab.buffer.end_iter(), &typed);
+            if case != "changed" {
+                type_mine();
+            }
             if case == "save" {
                 app.save_tab(&tab, true);
             }
@@ -264,6 +266,71 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
             tab.discard();
             app.close_page(&tab.page);
             glib::timeout_future(Duration::from_millis(300)).await;
+        }
+        bench_quit(&app);
+    });
+}
+
+/// `ACCENT_BENCH_ANSWER=reload:<rel_note>` writes the note from outside while its tab holds no
+/// edits, and counts the times its text is read into the tab: none for a save of its own (`own`)
+/// and for the bytes it holds (`same`), and one for a write in place, a rename over it, and a
+/// program that stops halfway for a second (`paused`), whose half is never shown. The time to the
+/// text is on a `reload_ms` line of its own. Writes the file; use a scratch vault.
+pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
+    scratch_only(app, "ACCENT_BENCH_ANSWER");
+    let (app, rel) = (app.clone(), rel.to_string());
+    glib::spawn_future_local(async move {
+        until("reload", "reconciled", 60_000, || app.reconciled.get()).await;
+        let Some(tab) = opened_tab(&app, "reload", &rel, 5000).await else {
+            return bench_quit(&app);
+        };
+        // The watch on its folder is asked for on a worker.
+        glib::timeout_future(Duration::from_millis(500)).await;
+        for case in ["own", "same", "in_place", "renamed", "paused"] {
+            let text = match case {
+                "same" => tab.text(),
+                _ => format!("{case}\n\n{}", tab.text()),
+            };
+            if case == "own" {
+                tab.buffer.insert(&mut tab.buffer.start_iter(), "own\n\n");
+                app.save_tab(&tab, true);
+            }
+            let read = tab.save.edits.get();
+            let mut half = false;
+            let mut t = Instant::now();
+            match case {
+                "own" => {}
+                "renamed" => {
+                    let beside = tab.path().with_extension("new");
+                    std::fs::write(&beside, &text).expect("the note's folder");
+                    std::fs::rename(&beside, tab.path()).expect("the note");
+                }
+                "paused" => {
+                    use std::io::Write as _;
+                    let mut writer = std::fs::File::create(tab.path()).expect("the note");
+                    writer.write_all(&text.as_bytes()[..4]).expect("the note");
+                    glib::timeout_future(Duration::from_millis(1000)).await;
+                    half = tab.save.edits.get() != read;
+                    writer.write_all(&text.as_bytes()[4..]).expect("the note");
+                    t = Instant::now();
+                }
+                _ => std::fs::write(tab.path(), &text).expect("the note"),
+            }
+            let reads = || tab.save.edits.get() - read;
+            if !matches!(case, "own" | "same") {
+                let shown = || reads() > 0;
+                until_every("reload", case, 10_000, 1, First::Look, shown).await;
+                println!("bench reload_ms {case} {:.1}", ms_since(t));
+            }
+            // Past the watcher's own news of it, and the index's.
+            glib::timeout_future(Duration::from_millis(1500)).await;
+            println!(
+                "bench reload {case} reads={} shown={} half={half} modified={} alert={:?}",
+                reads(),
+                tab.text() == text,
+                tab.save.modified.get(),
+                tab.alert(),
+            );
         }
         bench_quit(&app);
     });

@@ -162,7 +162,7 @@ impl App {
         };
         match &doc {
             Doc::Text(tab) => {
-                self.file_changed(tab);
+                self.file_changed(tab, None);
                 if self.is_active(tab) {
                     self.sync_active();
                 }
@@ -205,8 +205,8 @@ impl App {
                     }
                 });
             }
-            Doc::Diagram(d) => self.model_changed(d),
-            Doc::Notebook(n) => self.model_changed(n),
+            Doc::Diagram(d) => self.model_changed(d, None),
+            Doc::Notebook(n) => self.model_changed(n, None),
             // A read that failed, the link down perhaps, is tried again; one on its way reads
             // the file as it is when it gets there. One held for a comparison waits for it.
             Doc::Loading(held) if !held.unread() => self.read_again(held),
@@ -465,6 +465,14 @@ impl App {
                 }
             }
             Event::FileChanged(rel) => self.changed_on_disk(&rel),
+            // Ahead of the news above, for a file's own text alone. A picture is read again on that,
+            // once, and a PDF, which is built in several writes, once it has been left alone.
+            Event::FileWritten { rel, etag } => match self.doc_for(&rel) {
+                Some(Doc::Text(tab)) => self.file_changed(&tab, Some(etag)),
+                Some(Doc::Diagram(diagram)) => self.model_changed(&diagram, Some(etag)),
+                Some(Doc::Notebook(notebook)) => self.model_changed(&notebook, Some(etag)),
+                _ => {}
+            },
             // A note's picture that was missing is shown once its file comes, a checkout's or a
             // sync's too, whatever counts as used.
             Event::FilesAdded(rels) => {

@@ -1,0 +1,5 @@
+bench reload own reads=0 shown=true half=false modified=false alert=None
+bench reload same reads=0 shown=true half=false modified=false alert=None
+bench reload in_place reads=1 shown=true half=false modified=false alert=None
+bench reload renamed reads=1 shown=true half=false modified=false alert=None
+bench reload paused reads=1 shown=true half=false modified=false alert=None

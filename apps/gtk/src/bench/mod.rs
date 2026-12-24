@@ -101,7 +101,7 @@ mod user_commands;
 mod wheel;
 
 pub(crate) use answer::{OFFLINE_WRITE, REFUSED_WRITE, SLOW_RELOAD_MS, SLOW_WRITE_MS, hold};
-use answer::{bench_answer, bench_answer_doc, bench_answer_same};
+use answer::{bench_answer, bench_answer_doc, bench_answer_reload, bench_answer_same};
 use attach::bench_attach;
 use chrome::{bench_chrome, bench_chrome_find, bench_chrome_keys};
 use compare::{
@@ -484,7 +484,8 @@ use user_commands::bench_commands;
 ///   tab, a note renamed between markdown and org, a notebook and a diagram, and a formatted drop
 ///   (`paste::bench_paste`).
 /// - `ACCENT_BENCH_ANSWER=<rel_note>`: conflict responses and main-loop timing;
-///   `same:<rel_note>`: etag-only change during typing; `doc:<rel_ipynb>,<rel_drawio>`: a
+///   `same:<rel_note>`: etag-only change during typing; `reload:<rel_note>`: writes from outside
+///   under a tab with no edits (`answer::bench_answer_reload`); `doc:<rel_ipynb>,<rel_drawio>`: a
 ///   notebook's and a diagram's saves and reloads on a slow host (`answer::bench_answer_doc`).
 /// - `ACCENT_BENCH_EXPORT=pdf:<rel_pdf>`: annotated export and print copy;
 ///   `note:<rel_note>`, `notebook:<rel_notebook>`: HTML export. Outputs use `$TMPDIR`.
@@ -1070,6 +1071,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(rel) = answer.as_deref().and_then(|a| a.strip_prefix("same:")) {
             return bench_answer_same(&app, rel);
+        }
+        if let Some(rel) = answer.as_deref().and_then(|a| a.strip_prefix("reload:")) {
+            return bench_answer_reload(&app, rel);
         }
         if let Some(rels) = answer.as_deref().and_then(|a| a.strip_prefix("doc:")) {
             return bench_answer_doc(&app, rels);

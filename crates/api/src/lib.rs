@@ -90,6 +90,14 @@ pub enum Event {
     UnindexedChanged(Vec<String>),
     /// Someone else changed this note's content. Never fires for our own saves.
     FileChanged(String),
+    /// A program is done writing a file opened as `rel` ([`Vault::keep_opened`]), which left it at
+    /// `etag`: told past the index as it happens, for the file's own tab, the
+    /// [`FileChanged`](Self::FileChanged) once the index has taken the change in being for all
+    /// else. Fires for our own saves too, at the etag they answer. Linux alone.
+    FileWritten {
+        rel: String,
+        etag: Etag,
+    },
     /// Files that appeared in the vault while it was open, whoever made them, this vault included,
     /// in the order the index took them in. Never a file a move brought, nor one the vault's
     /// opening walk found.

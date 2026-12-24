@@ -20,6 +20,7 @@ use crate::fs::{is_sync_conflict, is_syncthing_temp};
 
 #[cfg(target_os = "macos")]
 mod fsevents;
+pub mod opened;
 
 /// The kernel's own watcher: inotify on Linux, and on macOS FSEvents behind [`fsevents::Native`].
 #[cfg(not(target_os = "macos"))]

@@ -955,7 +955,7 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
                 // The editor is the working-tree side, and a tab can be behind its file: a change
                 // a walk took into the index first reaches the watcher as no change at all. Asked
                 // here, a tab that is reads the file again, and the comparison with it.
-                app.file_changed(tab);
+                app.file_changed(tab, None);
             };
             match restored {
                 // The tab the restore has just put back, where it is and behind what its pane
@@ -985,7 +985,7 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
                     }
                 });
                 // As a comparison's: the tab may be behind the disk, where the markers are.
-                app.file_changed(tab);
+                app.file_changed(tab, None);
             };
             match here {
                 // The tab showing the file, where it is: a restore's, or a comparison's.

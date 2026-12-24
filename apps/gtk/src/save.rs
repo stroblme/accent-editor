@@ -156,11 +156,11 @@ impl App {
     ///
     /// The first caller applies the result. A following write suppresses reporting because it
     /// will report any refusal itself. `apply` receives whether Ctrl+S requested the save;
-    /// `recheck` handles a watcher stat deferred behind it.
+    /// `recheck` looks at the disk for what a watcher said meanwhile, unless that was this save.
     pub(crate) fn land_flight<T: Saves>(
         self: &Rc<Self>,
         tab: &Rc<T>,
-        recheck: fn(&Rc<Self>, &Rc<T>),
+        recheck: fn(&Rc<Self>, &Rc<T>, Option<Etag>),
         apply: impl FnOnce(&Rc<Self>, &Rc<T>, editor::Landing, bool),
     ) -> Option<bool> {
         let save = tab.save_state();
@@ -186,8 +186,9 @@ impl App {
         }
         let landed_ok = !matches!(landed, editor::Landing::Failed(_));
         apply(self, tab, landed, flight.explicit);
-        if save.recheck.take() {
-            recheck(self, tab);
+        let news = save.news.take();
+        if save.recheck.take() || (news.is_some() && news != save.etag.get()) {
+            recheck(self, tab, None);
         }
         Some(landed_ok)
     }
@@ -389,39 +390,62 @@ impl App {
         self.write_tab(tab, tab.save.etag.get())
     }
 
-    /// A watcher says the file under a note moved ([`Self::check_disk`]).
+    /// A watcher says the file under a note moved, to `news` where it said so
+    /// ([`Self::check_disk`]).
     ///
     /// Only for a watcher. Every other caller of [`Self::refresh_tab`] is answering a question
     /// the user was asked, and has to reload whatever the etag says.
-    pub fn file_changed(self: &Rc<Self>, tab: &Rc<Tab>) {
-        self.check_disk(tab, |app, tab| {
-            app.refresh_tab(tab);
+    pub fn file_changed(self: &Rc<Self>, tab: &Rc<Tab>, news: Option<Etag>) {
+        self.check_disk(tab, news, |app, tab, read| {
+            if !tab.asks_instead() {
+                app.refreshed(tab.adopt_read(read));
+            }
         });
     }
 
-    /// Check watcher changes off-thread and call `moved` only for different file contents.
+    /// Check watcher changes off-thread and call `moved` with the file as read, only for
+    /// different file contents.
     ///
     /// Matching saved etags identify our atomic writes, avoiding spurious reloads and banners.
-    /// Different etags with unchanged bytes update the etag without raising a conflict.
+    /// Different etags with unchanged bytes update the etag without raising a conflict. News
+    /// naming the etag the write left ([`Event::FileWritten`]) saves the stat, and costs one of
+    /// our own saves nothing.
     ///
     /// Failed stats provide no answer, including remote disconnects. Leave state unchanged;
     /// future watcher events and the save etag gate still protect external changes. Reads and
     /// stats run on workers because remote calls cost round trips.
-    pub(crate) fn check_disk<T: Saves>(self: &Rc<Self>, tab: &Rc<T>, moved: fn(&Rc<Self>, &Rc<T>)) {
+    pub(crate) fn check_disk<T: Saves>(
+        self: &Rc<Self>,
+        tab: &Rc<T>,
+        news: Option<Etag>,
+        moved: Moved<T>,
+    ) {
+        let save = tab.save_state();
+        if news.is_some() {
+            if save.etag.get() == news {
+                return;
+            }
+            // Perhaps this very save's, which its landing tells.
+            if save.flight.borrow().is_some() {
+                return save.news.set(news);
+            }
+        }
         let (rel, path) = (tab.key(), tab.path());
         let vault = self.vault().filter(|_| on_vault(&rel)).cloned();
-        let (ours, base) = (tab.save_state().etag.get(), tab.save_state().digest.get());
+        let (ours, base) = (save.etag.get(), save.digest.get());
         let cap = self.read_cap(&rel);
         let (app, watched) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let looked = crate::work::off_thread("stat", move || {
-                let disk = stat(vault.as_deref(), &rel, &path)?;
-                Ok(match disk {
-                    Some(_) if disk != ours => {
-                        let same = unchanged(vault.as_deref(), &rel, &path, base, cap);
-                        (disk, same)
-                    }
-                    _ => (disk, None),
+                if news.is_none() && stat(vault.as_deref(), &rel, &path)? == ours {
+                    return Ok(Look::Ours);
+                }
+                Ok(match read_disk(vault.as_deref(), &rel, &path, cap) {
+                    Ok(Read::Text(text)) if Some(text.digest()) == base => Look::Same(text.etag),
+                    // Gone again already, or the link down: what else the watcher says of it
+                    // follows.
+                    Err(e) if news.is_some() => return Err(e),
+                    read => Look::Moved(read),
                 })
             })
             .await
@@ -432,15 +456,14 @@ impl App {
         });
     }
 
-    /// What [`check_disk`](Self::check_disk) does once the stat is in: `ours` is the etag it
-    /// looked against, and `looked` what is on disk and, where that is another etag over the
-    /// same bytes, the etag they were read at.
+    /// What [`check_disk`](Self::check_disk) does once the file is looked at: `ours` is the etag
+    /// it looked against.
     fn compare_disk<T: Saves>(
         self: &Rc<Self>,
         tab: &Rc<T>,
         ours: Option<Etag>,
-        looked: accent_api::Result<(Option<Etag>, Option<Etag>)>,
-        moved: fn(&Rc<Self>, &Rc<T>),
+        looked: accent_api::Result<Look>,
+        moved: Moved<T>,
     ) {
         let save = tab.save_state();
         // A save still on its way has not put its etag in the tab yet, so our own write would
@@ -451,9 +474,9 @@ impl App {
         }
         // A save or a reload landed meanwhile: the look was against what the tab held before.
         if save.etag.get() != ours {
-            return self.check_disk(tab, moved);
+            return self.check_disk(tab, None, moved);
         }
-        let (disk, same) = match looked {
+        let look = match looked {
             Ok(looked) => looked,
             Err(e) => {
                 return tracing::debug!(
@@ -465,15 +488,14 @@ impl App {
             target: SAVES,
             rel = %tab.key(),
             ?ours,
-            ?disk,
-            ?same,
+            moved = matches!(look, Look::Moved(_)),
             modified = save.modified.get(),
             "watcher"
         );
-        match same {
-            Some(etag) => save.etag.set(Some(etag)),
-            None if ours != disk => moved(self, tab),
-            None => {}
+        match look {
+            Look::Ours => {}
+            Look::Same(etag) => save.etag.set(Some(etag)),
+            Look::Moved(read) => moved(self, tab, read),
         }
     }
 
@@ -481,9 +503,7 @@ impl App {
     /// buffer is the only copy of them, so the banner asks instead of the reload deciding.
     /// Returns whether the tab was refreshed.
     pub fn refresh_tab(self: &Rc<Self>, tab: &Rc<Tab>) -> bool {
-        if tab.save.modified.get() {
-            tab.save.disk_changed.set(true);
-            tab.show_alert(Alert::Compare);
+        if tab.asks_instead() {
             return false;
         }
         let vault = self
@@ -498,15 +518,17 @@ impl App {
             glib::clone!(
                 #[weak(rename_to = app)]
                 self,
-                move |_: &Rc<Tab>, read: accent_api::Result<()>| {
-                    if let Err(e) = read {
-                        app.cannot("reload", e);
-                    }
-                    app.sync_status();
-                }
+                move |read: accent_api::Result<()>| app.refreshed(read)
             ),
         );
         true
+    }
+
+    fn refreshed(self: &Rc<Self>, read: accent_api::Result<()>) {
+        if let Err(e) = read {
+            self.cannot("reload", e);
+        }
+        self.sync_status();
     }
 
     fn ask_overwrite(self: &Rc<Self>, tab: &Rc<Tab>) {
@@ -1333,14 +1355,36 @@ fn unchanged(
     cap: Option<u64>,
 ) -> Option<Etag> {
     let base = base?;
-    let read = match vault {
-        Some(vault) => read_within(vault, rel, cap),
-        None => accent_core::fs::read_text_within(path, cap).map_err(Into::into),
-    };
-    match read {
-        Ok(accent_core::fs::Read::Text(text)) if text.digest() == base => Some(text.etag),
+    match read_disk(vault, rel, path, cap) {
+        Ok(Read::Text(text)) if text.digest() == base => Some(text.etag),
         _ => None,
     }
+}
+
+/// The file at `rel`, at `path` outside a vault.
+fn read_disk(
+    vault: Option<&Vault>,
+    rel: &str,
+    path: &Path,
+    cap: Option<u64>,
+) -> accent_api::Result<Read> {
+    match vault {
+        Some(vault) => read_within(vault, rel, cap),
+        None => accent_core::fs::read_text_within(path, cap).map_err(Into::into),
+    }
+}
+
+/// What [`App::check_disk`] hands a file that moved to, as it was read.
+type Moved<T> = fn(&Rc<App>, &Rc<T>, accent_api::Result<Read>);
+
+/// The file under a tab, as [`App::check_disk`] finds it.
+enum Look {
+    /// At the etag the tab has.
+    Ours,
+    /// At another, over the same bytes.
+    Same(Etag),
+    /// Holding something else, or no longer to be read.
+    Moved(accent_api::Result<Read>),
 }
 
 /// One write's outcome, on the `SAVES` target the save path has always logged to.

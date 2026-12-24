@@ -85,7 +85,7 @@ impl App {
             tab.watch_file(glib::clone!(
                 #[weak(rename_to = app)]
                 self,
-                move |tab| app.model_changed(tab)
+                move |tab| app.model_changed(tab, None)
             ));
         }
         let page = tab.page.clone();

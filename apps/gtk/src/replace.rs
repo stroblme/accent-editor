@@ -119,12 +119,12 @@ impl App {
     fn models_rewritten(self: &Rc<Self>, rels: &[String]) {
         for diagram in self.diagrams() {
             if rels.contains(&diagram.key()) {
-                self.model_changed(&diagram);
+                self.model_changed(&diagram, None);
             }
         }
         for notebook in self.notebooks() {
             if rels.contains(&notebook.key()) {
-                self.model_changed(&notebook);
+                self.model_changed(&notebook, None);
             }
         }
     }

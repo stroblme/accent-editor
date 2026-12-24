@@ -179,7 +179,7 @@ impl App {
             tab.watch_file(glib::clone!(
                 #[weak(rename_to = app)]
                 self,
-                move |tab| app.model_changed(tab)
+                move |tab| app.model_changed(tab, None)
             ));
             // Nor the pictures beside it, told as the worker tells of a vault's.
             tab.watch_pictures(glib::clone!(
