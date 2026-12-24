@@ -198,7 +198,7 @@ private fun Caption(text: String, modifier: Modifier) = Text(
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
-private fun hasAllFiles(): Boolean =
+internal fun hasAllFiles(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
 /** Resolve a tree URI document ID to a shared-storage or removable-volume path. */

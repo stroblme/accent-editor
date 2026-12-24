@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
       A vault is a Syncthing folder anywhere on shared storage, holding tens of thousands of
@@ -42,6 +43,29 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          The sheet over an app that shares, in a task of its own (MOBILE_DESIGN.md, Share). A
+          sender has to be able to read what it shares, which Android 15 and later check here.
+        -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:requireContentUriPermissionFromCaller="read"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Accent.Share"
+            android:windowSoftInputMode="adjustResize"
+            tools:targetApi="35">
+
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>

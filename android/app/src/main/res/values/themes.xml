@@ -8,4 +8,10 @@
     <style name="Theme.Accent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>
     </style>
+
+    <!-- The share sheet's window, which leaves the app that shares in sight behind it. -->
+    <style name="Theme.Accent.Share">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

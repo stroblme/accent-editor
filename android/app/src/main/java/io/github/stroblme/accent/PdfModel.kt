@@ -32,6 +32,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -267,13 +268,19 @@ internal suspend fun <T> throughCopy(dir: File, stream: () -> InputStream, open:
     }
 }
 
-/** [InputStream.copyTo] that stops between blocks once its coroutine is cancelled. */
-private suspend fun InputStream.copyCancellably(out: OutputStream) {
+/**
+ * [InputStream.copyTo] that stops between blocks once its coroutine is cancelled, and fails at a
+ * stream of more than [most] bytes.
+ */
+internal suspend fun InputStream.copyCancellably(out: OutputStream, most: Long = Long.MAX_VALUE) {
     val block = ByteArray(DEFAULT_BUFFER_SIZE)
+    var copied = 0L
     while (true) {
         currentCoroutineContext().ensureActive()
         val n = read(block)
         if (n < 0) return
+        copied += n
+        if (copied > most) throw IOException("it is larger than ${most / 1_000_000} MB")
         out.write(block, 0, n)
     }
 }
