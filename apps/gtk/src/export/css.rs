@@ -487,8 +487,6 @@ mod tests {
         assert!(!print.contains("display: block"), "{print}");
     }
 
-    /// On paper the page is the paper's width, a long code line wraps rather than running off it,
-    /// and no heading is left at the foot of a page away from what it heads.
     /// `height: auto` over a height alone would show the picture at its full size.
     #[test]
     fn theme_css_leaves_a_picture_the_height_it_gives_alone() {
@@ -503,6 +501,8 @@ mod tests {
         }
     }
 
+    /// On paper the page is the paper's width, a long code line wraps rather than running off it,
+    /// and no heading is left at the foot of a page away from what it heads.
     #[test]
     fn theme_css_lays_the_note_out_for_print() {
         let css = theme_css(
