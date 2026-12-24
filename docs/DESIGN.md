@@ -340,7 +340,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A folder in a question narrows it, so its files lead and what lies outside is pointed at alone.
   A question in plain words is answered by the places that hold the most of it together, its rarer words weighing more, be that a few lines in a row or a declaration with the doc comment above it, its name counting twice and a long body less.
   Where it asks how, when or who, a function goes before a type that holds as much.
-  The outline of a long file names the declarations nearest the question instead of its first ones.
+  The outline of a long file names the declarations or the sections nearest the question instead of its first ones.
   So one common word never leads the answer, and a capitalised word of a sentence (`Open`), which may be a name as well, counts as the word it is.
   The best declarations that hold half of such a question are followed one step, to what calls them and what they call, but for one whose name is a plain word (`end`), which is written everywhere.
   A test or a drill counts half of what the code it tests does, unless the question asks for a test, a drill or a bench.
@@ -348,6 +348,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A note whose title is the question comes before everything its words find, as it does in a search.
   A path beside words asks them of that file first, so its declarations of those names stand whole on a card of up to three quarters of the answer, and other files take what is left.
   A function the question names stands whole up to 120 lines, its card taking the room it needs, and a longer one shows its head and the lines asked about.
+  Where code answers best, a note says the one entry that holds the most of the question beside it, whole and under its heading, and leaves its outline and links out.
+  A note asked by its path and a heading (`docs/DESIGN.md Bibliography`) shows that section from its start.
   A card too small for every passage keeps the best ones and shows them in the file's order.
   By name, a function's callers are the places that call its name, or name it by its path, in its own language, so a variable or a parameter of that name is none. A type, a const or a trait counts every reference instead and lists what implements or extends it, which the scanner keeps as rows of their own (`SymbolKind::Impl`).
   A name a string puts in is a use too, `{name}` in a Rust format string or an f-string, `${name}` in a Kotlin or JavaScript template.

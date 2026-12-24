@@ -53,8 +53,10 @@ const CLOSE: f64 = 0.85;
 const THIN: f64 = 0.6;
 /// What a file named, by its path, a declaration, a phrase or its title, scores at least.
 const SURE: f64 = 10.0;
-/// Show sections up to this length in full; show longer sections around matching lines.
+/// Show sections up to this length, in lines and in characters, in full; show longer sections
+/// around matching lines.
 const WHOLE: usize = 40;
+const WHOLE_CHARS: usize = 3_000;
 const AROUND: usize = 2;
 /// Lines shown for unmatched files and the head of long declarations.
 const HEAD: usize = 8;
@@ -72,8 +74,10 @@ const POINTERS: usize = 4;
 /// Files of one name or module shown, and those named beside them.
 const NAMED: usize = 3;
 const ALSO: usize = 8;
-/// Line length limits, including longer limits for matches that may contain data URIs.
+/// Line length limits: longer in a note, where a line is a paragraph, and for a match, which may
+/// contain a data URI.
 const LINE: usize = 300;
+const NOTE_LINE: usize = 1_200;
 const FOUND_LINE: usize = 2_000;
 
 /// Words ignored when searching for files.
@@ -176,8 +180,12 @@ struct Found {
     hits: usize,
     /// The 1-based lines of its best passages, the best first.
     lines: Vec<usize>,
+    /// How many of them are the one passage shown of a note in an answer about code, 0 for all.
+    brief: usize,
     /// Byte offsets of the headings holding one.
     headings: Vec<usize>,
+    /// That of the first holding each of them.
+    titled: Option<usize>,
     /// Number of top files linked to or from this file, when at least two.
     near: usize,
     /// Whether the question names it beside other words, which are then asked of it first.
@@ -907,6 +915,9 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
                 let e = found.entry(h.rel_path).or_default();
                 e.score += 0.5 * h.words as f64 / q.words.len() as f64;
                 e.headings.push(h.byte_start as usize);
+                if h.words >= q.words.len() {
+                    e.titled = e.titled.or(Some(h.byte_start as usize));
+                }
             }
         }
     }
@@ -979,6 +990,9 @@ fn passages(
     };
     let for_tests = for_tests(words);
     let mut described: Vec<(f64, CodeSymbol)> = Vec::new();
+    // The best score of a code file and of a note, and how many lines each note's best passage has.
+    let (mut code, mut prose) = (0.0, 0.0);
+    let mut entries: Vec<(&String, usize)> = Vec::new();
     for rel in candidates {
         let pdf = path::file_type(rel) == FileType::Pdf;
         let text = match pdf {
@@ -1024,9 +1038,24 @@ fn passages(
             tests[(c.line as usize - 1).min(end)..end].fill(true);
         }
         let held = |lines: &[u32]| lines.iter().fold(0, |a, m| a | m);
+        // A line longer than a passage is one of its own: a paragraph, an entry of a list.
+        let end = |i: usize| {
+            let long = all[i..].iter().scan(0, |sum, l| {
+                *sum += l.len();
+                Some(*sum)
+            });
+            i + long
+                .take(PASSAGE)
+                .filter(|sum| *sum <= WORDY as usize)
+                .count()
+                .max(1)
+        };
         let windows: Vec<f64> = (0..lines.len())
             .map(|i| {
-                let at = i..(i + PASSAGE).min(lines.len());
+                if held(&lines[i..(i + PASSAGE).min(lines.len())]) == 0 {
+                    return 0.0;
+                }
+                let at = i..end(i);
                 let m = held(&lines[at.clone()]);
                 if m == 0 {
                     return 0.0;
@@ -1084,14 +1113,28 @@ fn passages(
             .filter(|&i| lines[i] != 0 && windows[i] >= 0.75 * line)
             .collect();
         top.sort_by(|a, b| windows[*b].total_cmp(&windows[*a]));
-        for i in top.into_iter().take(PASSAGES) {
-            let end = (i + PASSAGE).min(lines.len());
+        let quoted = e.lines.len();
+        for (n, i) in top.into_iter().take(PASSAGES).enumerate() {
             e.lines
-                .extend((i..end).filter(|&j| lines[j] != 0).map(|j| j + 1));
+                .extend((i..end(i)).filter(|&j| lines[j] != 0).map(|j| j + 1));
+            if n == 0 && outlined(rel) && !e.asked && quoted == 0 {
+                entries.push((rel, e.lines.len()));
+            }
+        }
+        match outlined(rel) {
+            true => prose = f64::max(prose, best),
+            false if !declared.is_empty() => code = f64::max(code, best),
+            false => {}
         }
         heads.retain(|(head, _)| *head >= CLOSE * best);
         e.symbols
             .extend(heads.iter().take(BEST).map(|(_, c)| (*c).clone()));
+    }
+    // Where code answers best, a note says its one thing beside it.
+    for (rel, lines) in entries.into_iter().filter(|_| code >= prose) {
+        if let Some(e) = found.get_mut(rel) {
+            e.brief = lines;
+        }
     }
     described.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(described)
@@ -1213,42 +1256,53 @@ fn card(
         } else {
             "#"
         };
-        let outline = a.headings.iter().map(|h| {
+        let rows = a.headings.iter().map(|h| {
             let marks = mark.repeat(h.level as usize);
-            format!("{}  {marks} {}", line_of(h.range.start), h.text)
+            (line_of(h.range.start), format!("{marks} {}", h.text))
         });
-        list(&mut out, "Outline", outline.collect(), max);
+        let at = f.headings.iter().map(|&b| line_of(b));
+        let near = (f.lines.iter().copied().chain(at))
+            .filter_map(|n| heads.iter().rev().find(|&&h| h <= n).copied());
+        if f.brief == 0 {
+            outline(&mut out, rows.collect(), near.collect(), max);
+        }
     }
     let symbols = match code::lang_of(rel) {
         Some(_) => s.vault.file_symbols(rel).map_err(fail)?,
         None => Vec::new(),
     };
-    // Those nearest the question, else the first.
-    let near = |c: &&CodeSymbol| whole || f.nearest.is_empty() || f.nearest.contains(&c.line);
-    let mut outline: Vec<String> = (symbols.iter().filter(near).take(max))
-        .map(|c| format!("{}  {} {}", c.line, c.kind.label(), graph::label(c)))
+    let rows = (symbols.iter())
+        .map(|c| {
+            (
+                c.line as usize,
+                format!("{} {}", c.kind.label(), graph::label(c)),
+            )
+        })
         .collect();
-    let more = symbols.len() - outline.len();
-    outline.extend((more > 0).then(|| format!("+{more} more")));
-    list(&mut out, "Outline", outline, usize::MAX);
-    let links = s.vault.links_from(rel).map_err(fail)?;
-    let links = links
-        .into_iter()
-        .filter(|l| l.kind != LinkKind::External)
-        .map(|l| {
-            // A link into an external symlink target leads nowhere shown, as `resolve_link` says.
-            let to = match l.path.as_ref().filter(|p| s.shown(p)) {
-                Some(p) => format!("`{p}`"),
-                None => format!("{} (missing)", l.target),
-            };
-            let anchor = l.anchor.map(|a| format!(" #{a}")).unwrap_or_default();
-            format!("{} → {to}{anchor}", line_of(l.byte_start as usize))
-        });
-    list(&mut out, "Links out", links.collect(), max);
-    backlinks(s, rel, &mut out, max)?;
-
+    let near = f.nearest.iter().map(|&n| n as usize).collect();
+    outline(&mut out, rows, near, max);
     let mut ranked = f.lines.clone();
-    ranked.extend(f.headings.iter().map(|&b| line_of(b)));
+    if f.brief == 0 {
+        let links = s.vault.links_from(rel).map_err(fail)?;
+        let links = links
+            .into_iter()
+            .filter(|l| l.kind != LinkKind::External)
+            .map(|l| {
+                // A link into an external symlink target leads nowhere shown, as `resolve_link`
+                // says.
+                let to = match l.path.as_ref().filter(|p| s.shown(p)) {
+                    Some(p) => format!("`{p}`"),
+                    None => format!("{} (missing)", l.target),
+                };
+                let anchor = l.anchor.map(|a| format!(" #{a}")).unwrap_or_default();
+                format!("{} → {to}{anchor}", line_of(l.byte_start as usize))
+            });
+        list(&mut out, "Links out", links.collect(), max);
+        backlinks(s, rel, &mut out, max)?;
+        ranked.extend(f.headings.iter().map(|&b| line_of(b)));
+    } else {
+        ranked.truncate(f.brief);
+    }
     let lines: BTreeSet<usize> = ranked.iter().copied().collect();
     let all: Vec<&str> = text.lines().collect();
     let fence = "`".repeat(longest_tick_run(&text).max(2) + 1);
@@ -1258,10 +1312,15 @@ fn card(
         (_, true) => SYMBOL_NAMED,
         _ => SYMBOL,
     };
+    let width = |n: usize| match (whole || lines.contains(&n), analysis.is_some()) {
+        (true, _) => FOUND_LINE,
+        (_, true) => NOTE_LINE,
+        _ => LINE,
+    };
     let named = (f.symbols[..f.named].iter())
         .filter(|c| ((c.end_line - c.line) as usize) < long(true))
         .map(|c| doc_start(&all, c.line as usize)..=c.end_line as usize)
-        .map(|r| cost(&r, &all, &lines));
+        .map(|r| cost(&r, &all, &width));
     let frame = out.len() + 2 * fence.len() + cut.len() + 20;
     let cap = cap.max(frame + named.sum::<usize>()).min(most);
     // The whole file is one run of lines, and the list of runs below holds just it.
@@ -1271,14 +1330,27 @@ fn card(
         (false, none) => {
             let room = cap.saturating_sub(frame);
             let ranges = match none {
-                true => shown_lines(all.len(), &heads, &ranked),
+                true if f.brief > 0 => entry(&heads, &ranked),
+                true => {
+                    // The section asked of a file by its heading comes before its passages.
+                    let start = f.titled.filter(|_| f.asked).map(line_of);
+                    let end = |start| {
+                        heads
+                            .iter()
+                            .find(|&&h| h > start)
+                            .map_or(all.len(), |h| h - 1)
+                    };
+                    let titled = start.map(|start| start..=end(start));
+                    let others = shown_lines(&all, &heads, &ranked);
+                    titled.into_iter().chain(others).collect()
+                }
                 false => {
                     let show = f.symbols.iter().enumerate();
                     let show = show.map(|(i, c)| (c, long(i < f.named)));
                     code_lines(&all, &symbols, show.collect(), &ranked, long(false))
                 }
             };
-            fitting(ranges, &all, &lines, room)
+            fitting(ranges, &all, width, room)
         }
     };
     let lang = match (note, source_view) {
@@ -1301,12 +1373,7 @@ fn card(
             } else {
                 ""
             };
-            let room = if whole || lines.contains(&n) {
-                FOUND_LINE
-            } else {
-                LINE
-            };
-            let shown = &line[..line.floor_char_boundary(room)];
+            let shown = &line[..line.floor_char_boundary(width(n))];
             let more = if shown.len() < line.len() { "…" } else { "" };
             let row = format!("{gap}{n}\t{shown}{more}\n");
             if out.len() + row.len() + cut.len() + end.len() > cap {
@@ -1366,9 +1433,36 @@ fn list(out: &mut String, title: &str, rows: Vec<String>, max: usize) {
     }
 }
 
+/// The outline of a file, `rows` by their lines: of more than `max` those on the lines `near`, else
+/// the first.
+fn outline(out: &mut String, rows: Vec<(usize, String)>, near: BTreeSet<usize>, max: usize) {
+    let all = rows.len();
+    let every = all <= max || near.is_empty();
+    let mut shown: Vec<String> = (rows.into_iter())
+        .filter(|(n, _)| every || near.contains(n))
+        .take(max)
+        .map(|(n, row)| format!("{n}  {row}"))
+        .collect();
+    let more = all - shown.len();
+    shown.extend((more > 0).then(|| format!("+{more} more")));
+    list(out, "Outline", shown, usize::MAX);
+}
+
+/// The 1-based lines of one passage, `found`, and the heading they are under.
+fn entry(heads: &[usize], found: &[usize]) -> Vec<RangeInclusive<usize>> {
+    let (Some(&first), Some(&last)) = (found.iter().min(), found.iter().max()) else {
+        return Vec::new();
+    };
+    let head = heads.iter().rev().find(|&&h| h <= first);
+    let head = head.map(|&h| h..=h);
+    std::iter::once(first..=last).chain(head).collect()
+}
+
 /// Choose 1-based line ranges around matches in their order, showing short sections whole and long
-/// sections around matches. Show the file head when nothing matches.
-fn shown_lines(len: usize, heads: &[usize], found: &[usize]) -> Vec<RangeInclusive<usize>> {
+/// sections around matches, a paragraph on one line by itself. Show the file head when nothing
+/// matches.
+fn shown_lines(all: &[&str], heads: &[usize], found: &[usize]) -> Vec<RangeInclusive<usize>> {
+    let len = all.len();
     if len == 0 {
         return Vec::new();
     }
@@ -1376,10 +1470,12 @@ fn shown_lines(len: usize, heads: &[usize], found: &[usize]) -> Vec<RangeInclusi
     for &n in found.iter().filter(|&&n| n >= 1 && n <= len) {
         let start = heads.iter().rev().find(|&&h| h <= n).copied().unwrap_or(1);
         let end = heads.iter().find(|&&h| h > n).map_or(len, |&h| h - 1);
-        match end - start < WHOLE {
+        let chars = all[start - 1..end].iter().map(|l| l.len()).sum::<usize>();
+        match end - start < WHOLE && chars <= WHOLE_CHARS {
             true => ranges.push(start..=end),
             false => {
-                ranges.push(n.saturating_sub(AROUND).max(start)..=(n + AROUND).min(end));
+                let around = if all[n - 1].len() > LINE { 0 } else { AROUND };
+                ranges.push(n.saturating_sub(around).max(start)..=(n + around).min(end));
                 ranges.push(start..=start);
             }
         }
@@ -1437,11 +1533,11 @@ fn code_lines(
 }
 
 /// `ranges` in their order while their lines fit `room` characters together, the first whatever
-/// its length, merged into line order; a line `found` is shown longer.
+/// its length, merged into line order; `width` is how much of a line is shown.
 fn fitting(
     ranges: Vec<RangeInclusive<usize>>,
     all: &[&str],
-    found: &BTreeSet<usize>,
+    width: impl Fn(usize) -> usize,
     room: usize,
 ) -> Vec<RangeInclusive<usize>> {
     let mut used = 0;
@@ -1453,7 +1549,7 @@ fn fitting(
         {
             continue;
         }
-        let c = cost(&r, all, found);
+        let c = cost(&r, all, &width);
         if kept.is_empty() || used + c <= room {
             used += c;
             kept.push(r);
@@ -1462,12 +1558,11 @@ fn fitting(
     merge(kept)
 }
 
-/// The characters the lines `r` take: each its number, a tab and a newline beside its text, longer
-/// where it is `found`, and the run its gap line.
-fn cost(r: &RangeInclusive<usize>, all: &[&str], found: &BTreeSet<usize>) -> usize {
+/// The characters the lines `r` take: each its number, a tab and a newline beside its text, as much
+/// of it as `width` says, and the run its gap line.
+fn cost(r: &RangeInclusive<usize>, all: &[&str], width: &impl Fn(usize) -> usize) -> usize {
     let lines = r.clone().filter_map(|n| Some((n, all.get(n - 1)?)));
-    let shown = |n| if found.contains(&n) { FOUND_LINE } else { LINE };
-    let lines = lines.map(|(n, l)| l.len().min(shown(n)) + 8);
+    let lines = lines.map(|(n, l)| l.len().min(width(n)) + 8);
     lines.sum::<usize>() + 14
 }
 
@@ -1523,7 +1618,9 @@ mod tests {
     // A section's lines are a range, and a list of one of them is what some cases expect.
     #[allow(clippy::single_range_in_vec_init)]
     fn sections_are_shown_whole_or_around_the_line() {
-        let shown = |len, heads: &[usize], found: &[usize]| merge(shown_lines(len, heads, found));
+        let all = vec!["x"; 100];
+        let shown =
+            |len, heads: &[usize], found: &[usize]| merge(shown_lines(&all[..len], heads, found));
         assert_eq!(shown(20, &[1, 4, 10], &[6, 5]), [4..=9]);
         assert_eq!(shown(100, &[1, 2], &[60]), [2..=2, 58..=62]);
         assert_eq!(shown(30, &[], &[]), [1..=HEAD]);
@@ -1534,7 +1631,7 @@ mod tests {
     fn a_small_card_keeps_the_first_range() {
         let all = vec!["x"; 20];
         assert_eq!(
-            fitting(vec![10..=12, 1..=3, 5..=5], &all, &BTreeSet::new(), 70),
+            fitting(vec![10..=12, 1..=3, 5..=5], &all, |_| LINE, 70),
             [5..=5, 10..=12]
         );
     }

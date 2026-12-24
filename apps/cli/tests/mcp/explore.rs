@@ -811,3 +811,45 @@ fn explore_shows_a_named_function_whole() {
     assert!(!answer.contains("\n255\t}\n"), "{answer}");
     c.close();
 }
+
+/// Beside the code that answers, a note says its one matching entry, whole and without the entries
+/// around it. A heading asked of the note is answered from the section's start.
+#[test]
+fn explore_shows_one_entry_of_a_note_beside_code() {
+    let scratch = Scratch::new("entry");
+    let vault = scratch.dir.join("vault");
+    let mut note = "# Log\n\nSee [[hive]].\n\n## Open\n\n".to_string();
+    for n in 0..50 {
+        let of = if n == 30 {
+            "The queen leaves the swarm before winter."
+        } else {
+            "A frame is due."
+        };
+        note += &format!(
+            "- Entry {n}. {of} {}End {n}.\n",
+            "It took a while to see. ".repeat(20)
+        );
+    }
+    note += "\n## Later\n\nPaint the lid.\n";
+    std::fs::write(vault.join("log.md"), note).unwrap();
+    let code =
+        "/// The queen leaves the swarm before the winter.\nfn leave_swarm() {\n    close();\n}\n";
+    std::fs::write(vault.join("hive.rs"), code).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+    let answer = said("when does the queen leave the swarm before winter");
+    assert!(answer.contains("### `hive.rs`"), "{answer}");
+    assert!(
+        answer.contains("5\t## Open\n... (gap) ...\n37\t- Entry 30."),
+        "{answer}"
+    );
+    assert!(answer.contains("End 30.\n```"), "{answer}");
+    assert!(!answer.contains("Links out:"), "{answer}");
+    let answer = said("log.md Later");
+    assert!(
+        answer.contains("58\t## Later\n59\t\n60\tPaint the lid."),
+        "{answer}"
+    );
+    c.close();
+}
