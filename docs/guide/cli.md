@@ -57,14 +57,14 @@ Its default code relationships match names within the same language, and a call 
 It also lists implementations or subtypes where the scanner finds them.
 Set `precise` to request a language server's call hierarchy and a trait's implementations when available.
 
-Comparing the same method with [CodeGraph](https://github.com/colbymchenry/codegraph) on seven questions about this repository yields following benchmark results:
+Comparing the same method with [CodeGraph](https://github.com/colbymchenry/codegraph) on seven questions about this repository yields following benchmark results (24 December 2026, both on one busy machine):
 
 |                                  | accent       | CodeGraph    |
 | -------------------------------- | ------------ | ------------ |
-| Index build                      | 3.0 s        | 11.0 s       |
-| Index size                       | 47 MB        | 95 MB        |
-| Median answer                    | 3,800 tokens | 6,200 tokens |
-| Median answer time               | 90 ms        | 300 ms       |
+| Index build                      | 5.2 s        | 17.3 s       |
+| Index size                       | 65 MB        | 129 MB       |
+| Median answer                    | 2,800 tokens | 6,200 tokens |
+| Median answer time               | 50 ms        | 410 ms       |
 | Answers that need no second call | 6 of 7       | 3 of 7       |
 
 You can run the benchmark yourself via `build-aux/explore-bench.py`.
