@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use super::{remove_with_edges, translate};
+use crate::Error;
 use crate::geom::{Point, Rect};
 use crate::model::{Cell, CellId, Page};
 use crate::shapes::DEFAULT_STARTSIZE;
@@ -31,14 +32,14 @@ impl Cells for Page {
 
 /// Where each cell of a page is and what each holds, in document order, read once for the many
 /// lookups of an edit over a chain of groups. It holds while no cell is put in or taken out.
-struct Index {
+pub(super) struct Index {
     at: HashMap<CellId, usize>,
     held: HashMap<CellId, Vec<usize>>,
     count: usize,
 }
 
 impl Index {
-    fn of(p: &Page) -> Index {
+    pub(super) fn of(p: &Page) -> Index {
         let (mut at, mut held) = (HashMap::new(), HashMap::<CellId, Vec<usize>>::new());
         for (i, cell) in p.cells.iter().enumerate() {
             // The first of a duplicate id, as `Page::cell` finds it.
@@ -51,7 +52,7 @@ impl Index {
         Index { at, held, count }
     }
 
-    fn on<'a>(&'a self, page: &'a Page) -> Indexed<'a> {
+    pub(super) fn on<'a>(&'a self, page: &'a Page) -> Indexed<'a> {
         Indexed { page, index: self }
     }
 
@@ -61,7 +62,7 @@ impl Index {
 }
 
 /// A page looked up through its [`Index`].
-struct Indexed<'a> {
+pub(super) struct Indexed<'a> {
     page: &'a Page,
     index: &'a Index,
 }
@@ -602,10 +603,39 @@ fn fit(p: &mut Page, index: &Index, id: &str, changed: &HashSet<CellId>) -> bool
     true
 }
 
+/// Put vertex `id` at `rect` in its parent, what it holds scaled with it unless resized `alone`
+/// ([`scales_children`]).
+pub(super) fn set_rect(
+    p: &mut Page,
+    index: &Index,
+    id: &str,
+    rect: Rect,
+    alone: bool,
+) -> Result<(), Error> {
+    let page = index.on(p);
+    let cell = (page.cell(id)).ok_or_else(|| Error::NoCell(id.to_string()))?;
+    if is_transparent(cell) {
+        return Err(Error::Refused(
+            "a group sized by what it holds is not resized",
+        ));
+    }
+    let scaled = !alone && scales_children(&page, cell);
+    let Some(g) = index.cell_mut(p, id).and_then(|c| c.geometry.as_mut()) else {
+        return Ok(());
+    };
+    let ratio = |new: f64, old: f64| if old != 0.0 { new / old } else { 1.0 };
+    let by = (ratio(rect.w, g.width), ratio(rect.h, g.height));
+    (g.x, g.y, g.width, g.height) = (rect.x, rect.y, rect.w, rect.h);
+    if scaled {
+        scale_children(p, index, id, by);
+    }
+    Ok(())
+}
+
 /// Whether resizing vertex `cell` scales what it holds with it, as draw.io's handles and Arrange
 /// panel do (`Graph.isRecursiveVertexResize`): a shape holding cells, but not a swimlane, one
 /// collapsed, one laid out by a `childLayout` or one with `recursiveResize=0`.
-pub(super) fn scales_children(p: &Page, cell: &Cell) -> bool {
+fn scales_children(p: &impl Cells, cell: &Cell) -> bool {
     let style = cell.style.resolve(false);
     cell.vertex
         && p.children(&cell.id).next().is_some()
@@ -615,21 +645,20 @@ pub(super) fn scales_children(p: &Page, cell: &Cell) -> bool {
         && style.get("childLayout").is_none()
 }
 
-/// Scale what vertex `id` holds by `sx` across and `sy` down from its corner, as draw.io's
+/// Scale what vertex `id` holds by `by`, across and down, from its corner, as draw.io's
 /// `mxGraph.resizeChildCells` does (`mxGraph.scaleCell`, `mxGeometry.scale`): each shape's place
 /// and size, by the smaller factor for one with `aspect=fixed`, a line's waypoints and loose
 /// ends, and what each shape holds by its own change in turn. `resizeWidth` and `resizeHeight`
 /// scale a side or keep it, and a shape locked or with `movable=0` keeps its place, with
 /// `resizable=0` its size. What a group with `transparentBounds=1` holds is scaled with its
 /// group's other cells, the group keeping its 0,0,0,0, where draw.io leaves it as it is.
-pub(super) fn scale_children(p: &mut Page, id: &str, sx: f64, sy: f64) {
+fn scale_children(p: &mut Page, index: &Index, id: &str, by: (f64, f64)) {
     // A list of the shapes still to scale instead of a recursion, as a file bounds no chain of
     // parents, each shape scaled once so that a `parent` loop ends.
-    let (mut next, mut seen) = (vec![(id.to_string(), sx, sy)], HashSet::new());
-    let index = Index::of(p);
+    let (mut next, mut seen) = (vec![(id.to_string(), by.0, by.1)], HashSet::new());
     while let Some((id, sx, sy)) = next.pop() {
         if seen.insert(id.clone()) {
-            scale_held(p, &index, &id, (sx, sy), &mut next);
+            scale_held(p, index, &id, (sx, sy), &mut next);
         }
     }
 }

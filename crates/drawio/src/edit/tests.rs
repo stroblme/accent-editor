@@ -1443,6 +1443,84 @@ fn a_shape_resized_scales_what_it_holds_as_draw_io_s_handles_do() {
     assert_eq!(geometry(&e, "c").rect(), Rect::new(10.0, 30.0, 20.0, 20.0));
 }
 
+/// Shapes given one frame at once are where they land given it one after another: loose, in a
+/// group, in a container, on an arrow's label and with a shape that holds one of them, the groups
+/// fitted round them, as one step.
+#[test]
+fn shapes_placed_at_once_are_where_each_placed_alone_lands() {
+    let shape = |id, parent, r, style| Cell::new_vertex(id, parent, r, style, "");
+    let square = |x, y| Rect::new(x, y, 20.0, 20.0);
+    let mut arrow = Cell::new_edge(
+        "e",
+        "1",
+        (None, Point::new(0.0, 400.0)),
+        (None, Point::new(200.0, 400.0)),
+        "",
+    );
+    arrow.geometry.as_mut().unwrap().relative = true;
+    let mut label = shape("l", "e", Rect::new(0.0, 0.0, 60.0, 60.0), "text");
+    label.geometry.as_mut().unwrap().relative = true;
+    let page = || {
+        open([
+            shape("a", "1", square(0.0, 0.0), ""),
+            shape("G", "1", Rect::new(100.0, 0.0, 100.0, 20.0), "group"),
+            shape("g", "G", Rect::new(40.0, 0.0, 60.0, 20.0), "group"),
+            shape("b", "G", square(0.0, 0.0), ""),
+            shape("c", "g", square(0.0, 0.0), ""),
+            shape("d", "g", square(40.0, 0.0), ""),
+            shape("s", "1", Rect::new(300.0, 0.0, 100.0, 60.0), "swimlane"),
+            shape("f", "s", square(80.0, 40.0), ""),
+            shape("o", "1", Rect::new(0.0, 100.0, 60.0, 60.0), "container=1;"),
+            shape("i", "o", square(20.0, 20.0), ""),
+            arrow.clone(),
+            label.clone(),
+            shape("j", "l", square(10.0, 10.0), ""),
+        ])
+    };
+    let agree = |ids: &[&str], frame: &dyn Fn(Rect) -> Rect| {
+        let (mut at_once, mut alone) = (page(), page());
+        at_once.place(0, &list(ids), frame).unwrap();
+        for id in ids {
+            let o = alone.page(0).unwrap().origin_of(id);
+            let rect = frame(geometry(&alone, id).rect()).translate(o.x, o.y);
+            alone.resize(0, id, rect, false).unwrap();
+        }
+        assert_eq!(at_once.page(0).unwrap(), alone.page(0).unwrap(), "{ids:?}");
+        assert!(at_once.undo() && !at_once.can_undo(), "one step");
+        assert_eq!(at_once.page(0).unwrap(), page().page(0).unwrap());
+    };
+    // A size reaches every shape, `o` before the shape it scales, and the groups it grows.
+    let sized = |r: Rect| Rect::new(r.x, r.y, 30.0, 30.0);
+    agree(&["a", "b", "c", "d", "f", "o", "i", "j"], &sized);
+    // A place, of one shape a group.
+    let moved = |r: Rect| Rect::new(120.0, 90.0, r.w, r.h);
+    agree(&["a", "d", "f", "i", "j"], &moved);
+}
+
+/// Where groups fitted once at the end make a difference: shapes of one group given one place
+/// are on it together, where the group fitted after the first moved the corner the second counts
+/// from.
+#[test]
+fn shapes_of_a_group_given_one_place_land_on_it_together() {
+    let shape = |id, parent, r, style| Cell::new_vertex(id, parent, r, style, "");
+    let mut e = open([
+        shape("g", "1", Rect::new(100.0, 0.0, 100.0, 60.0), "group"),
+        shape("a", "g", Rect::new(0.0, 0.0, 20.0, 20.0), ""),
+        shape("b", "g", Rect::new(80.0, 40.0, 20.0, 20.0), ""),
+    ]);
+    let left = |r: Rect| Rect::new(30.0, r.y, r.w, r.h);
+    e.place(0, &list(&["a", "b"]), left).unwrap();
+    assert_eq!(at(&e, "a"), Rect::new(130.0, 0.0, 20.0, 20.0));
+    assert_eq!(at(&e, "b"), Rect::new(130.0, 40.0, 20.0, 20.0));
+    assert_eq!(at(&e, "g"), Rect::new(130.0, 0.0, 20.0, 60.0));
+    // An arrow and a group sized by what it holds take no rectangle, and nothing changes.
+    assert!(matches!(
+        e.place(0, &list(&["a", "1"]), left),
+        Err(Error::Refused(_))
+    ));
+    assert_eq!(geometry(&e, "a").x, 0.0);
+}
+
 /// A page measured at once places each vertex as `bounds` and `anchors` measure it alone: in
 /// groups, under a chain of groups with `transparentBounds=1`, as a port and on one, hidden, and
 /// on an edge. A cell in a `parent` loop or under no root has no place.

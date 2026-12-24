@@ -407,22 +407,7 @@ impl DiagramTab {
         if ids.is_empty() {
             return;
         }
-        self.edit(|e, page| {
-            e.at_once(|e| {
-                for id in &ids {
-                    let (rect, o) = {
-                        let p = e.page(page)?;
-                        let g = p.cell(id).and_then(|c| c.geometry.as_ref());
-                        let Some(g) = g.map(|g| g.rect()) else {
-                            continue;
-                        };
-                        (given(g, frame, aspect), p.origin_of(id))
-                    };
-                    e.resize(page, id, rect.translate(o.x, o.y), false)?;
-                }
-                Ok(())
-            })
-        });
+        self.edit(|e, page| e.place(page, &ids, |g| given(g, frame, aspect)));
     }
 }
 

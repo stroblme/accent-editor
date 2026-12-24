@@ -13,8 +13,8 @@ use crate::style::{EDGE_LOOK, LOOK, Style, TEXT_LOOK};
 mod fit;
 
 pub(crate) use fit::{Cells, moved_by, port_place, port_size, transparent_all};
+use fit::{Index, group_bounds, shift};
 pub use fit::{Placed, bounds, fit_groups, is_transparent};
-use fit::{group_bounds, shift};
 
 /// Where [`Editor::reorder`] moves cells among their siblings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +259,16 @@ impl Editor {
     /// [`resize`] on page `page`.
     pub fn resize(&mut self, page: usize, id: &str, rect: Rect, alone: bool) -> Result<(), Error> {
         self.edit(page, |p, _| resize(p, id, rect, alone))
+    }
+
+    /// [`place`] on page `page`, as one step.
+    pub fn place(
+        &mut self,
+        page: usize,
+        ids: &[CellId],
+        frame: impl Fn(Rect) -> Rect,
+    ) -> Result<(), Error> {
+        self.edit(page, |p, _| place(p, ids, frame))
     }
 
     /// [`turn_edge`] on page `page`.
@@ -1145,27 +1155,38 @@ pub fn add_edge(
 /// draw.io's handles resize it with Alt (`mxVertexHandler.isRecursiveResize`).
 pub fn resize(page: &mut Page, id: &str, rect: Rect, alone: bool) -> Result<(), Error> {
     check(page, [id])?;
-    let was = page
-        .absolute_rect(id)
-        .ok_or(Error::Refused("only a shape can be resized"))?;
-    let cell = page.cell(id).expect("checked above");
-    if fit::is_transparent(cell) {
-        return Err(Error::Refused(
-            "a group sized by what it holds is not resized",
-        ));
+    if page.absolute_rect(id).is_none() {
+        return Err(NO_SHAPE);
     }
-    let scaled = !alone && fit::scales_children(page, cell);
-    let origin = page.origin_of(id);
-    if let Some(g) = page.cell_mut(id).and_then(|c| c.geometry.as_mut()) {
-        (g.x, g.y) = (rect.x - origin.x, rect.y - origin.y);
-        (g.width, g.height) = (rect.w, rect.h);
-    }
-    if scaled {
-        let ratio = |new: f64, old: f64| if old != 0.0 { new / old } else { 1.0 };
-        fit::scale_children(page, id, ratio(rect.w, was.w), ratio(rect.h, was.h));
+    let o = page.origin_of(id);
+    let index = Index::of(page);
+    fit::set_rect(page, &index, id, rect.translate(-o.x, -o.y), alone)
+}
+
+/// Give each of the shapes `ids` the rectangle in its parent that `frame` makes of its own, one
+/// after another as [`resize`] gives one its, so a shape held by one before it is scaled with
+/// that first. All in the frames they are in as the edit begins, since the groups round them fit
+/// once it is done ([`fit_groups`]) and not after each shape: shapes of one group given one
+/// place land on it together, where fitted in between the next would count from the corner the
+/// one before had moved. Looked up through one index and measuring no parent, so thousands of
+/// shapes cost a few walks of the page.
+pub fn place(page: &mut Page, ids: &[CellId], frame: impl Fn(Rect) -> Rect) -> Result<(), Error> {
+    let index = Index::of(page);
+    for id in ids {
+        let read = index.on(page);
+        let cell = read.cell(id).ok_or_else(|| Error::NoCell(id.clone()))?;
+        let g = cell
+            .geometry
+            .as_ref()
+            .filter(|g| cell.vertex && !g.relative);
+        let rect = frame(g.ok_or(NO_SHAPE)?.rect());
+        fit::set_rect(page, &index, id, rect, false)?;
     }
     Ok(())
 }
+
+/// What an edge, or a shape placed on another, says to a rectangle.
+const NO_SHAPE: Error = Error::Refused("only a shape can be resized");
 
 /// Connect the source or target of edge `id` to shape `on.0`, pinned by `constraint`
 /// or floating on its outline (`mxEdgeHandler.connect`). Without a shape, use the
