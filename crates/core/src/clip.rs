@@ -309,7 +309,7 @@ const LONGEST: usize = 4 << 20;
 /// The article of the page `html` as Markdown, without the `title` it may open with: its only
 /// `<article>`, else its `<main>`, empty where it marks neither.
 fn article(html: &str, title: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
-    let markdown::Page(mut root) = markdown::Page::read(html, &|_, _| String::new());
+    let markdown::Page(mut root) = markdown::Page::read(html, &|_, _, _| String::new());
     let main = |e: &Element| e.name == "main" || attr(&e.attrs, "role") == Some("main");
     let mut found = outermost(&mut root, &|e| e.name == "article");
     if found.len() != 1 {

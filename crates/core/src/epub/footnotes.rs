@@ -542,7 +542,7 @@ mod tests {
     fn written(pages: &[&str], chapters: usize) -> Vec<String> {
         let mut read: Vec<Page> = pages
             .iter()
-            .map(|html| Page::read(html, &|_, _| String::new()))
+            .map(|html| Page::read(html, &|_, _, _| String::new()))
             .collect();
         let asides = number(&mut read, chapters, &|page, href| {
             let (to, id) = href.split_once('#')?;

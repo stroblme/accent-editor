@@ -64,17 +64,21 @@ pub(crate) struct Book<'a> {
     pub usual: Option<Usual>,
 }
 
-/// The size most of a book's text has and the room most of its paragraphs keep, in ems of a
-/// page's text.
+/// The size most of a book's text has, the room most of its paragraphs keep on the side with more
+/// of it and at `least`, how far in they stand and how much further their first line does, in ems
+/// of a page's text.
 #[derive(Clone, Copy)]
 pub(crate) struct Usual {
     pub size: f32,
     pub room: f32,
+    pub least: f32,
+    pub left: f32,
+    pub first: f32,
 }
 
-/// What an ebook's stylesheets and an element's own `style` declare of it, by its name and its
-/// attributes.
-pub(crate) type Styles<'a> = &'a dyn Fn(&str, &[(String, String)]) -> String;
+/// What an ebook's stylesheets and an element's own `style` declare of it, by its name, its
+/// attributes and the elements it is in, the page's root first.
+pub(crate) type Styles<'a> = &'a dyn Fn(&str, &[(String, String)], &[Element]) -> String;
 
 impl Page {
     pub(crate) fn read(html: &str, styles: Styles) -> Page {
@@ -153,13 +157,16 @@ pub(crate) struct Look {
     sub: bool,
     pub(crate) sup: bool,
     pre: bool,
-    /// An ebook's alone ([`Look::styled`]): capitals, small ones, how large it is and the room
-    /// above and below it, in ems of the page's text, and which side its paragraph is aligned to,
+    /// An ebook's alone ([`Look::styled`]): capitals, small ones, how large it is, the room above
+    /// and below it, how far in it stands from what it is in and how much further its paragraph's
+    /// first line does, in ems of the page's text, and which side its paragraph is aligned to,
     /// where that is not the left.
     caps: bool,
     small_caps: bool,
     pub(crate) size: f32,
     pub(crate) room: (f32, f32),
+    pub(crate) left: f32,
+    pub(crate) first: f32,
     align: Option<&'static str>,
 }
 
@@ -259,8 +266,24 @@ impl Look {
         // In ems of the element's own size, so after it.
         let usual = if name == "p" { self.size } else { 0.0 };
         self.room = (usual, usual);
+        let (mut margin, mut padding) = (0.0, 0.0);
         for (name, value) in &declared {
-            let side = |i| length(value.split_whitespace().nth(i)?, self.size);
+            let sides: Vec<&str> = value.split_whitespace().collect();
+            // The left one of four sides, of two or of one.
+            let left = || {
+                let value = sides.get(3).or(sides.get(1)).or(sides.first())?;
+                match value.strip_suffix('%') {
+                    Some(share) => Some(share.parse::<f32>().ok()? / 100.0 * COLUMN),
+                    None => length(value, self.size),
+                }
+            };
+            match *name {
+                "margin" | "margin-left" => margin = left().unwrap_or(0.0),
+                "padding" | "padding-left" => padding = left().unwrap_or(0.0),
+                "text-indent" => self.first = left().unwrap_or(self.first),
+                _ => {}
+            }
+            let side = |i: usize| length(sides.get(i)?, self.size);
             let (above, below) = match *name {
                 "margin" => (side(0), side(2).or(side(0))),
                 "margin-top" => (side(0), None),
@@ -269,9 +292,13 @@ impl Look {
             };
             self.room = (above.unwrap_or(self.room.0), below.unwrap_or(self.room.1));
         }
+        self.left = margin + padding;
         self
     }
 }
+
+/// How wide a page's text is taken to be where an indent is a share of it, in ems.
+const COLUMN: f32 = 30.0;
 
 /// A CSS length in ems of the page's text, one in ems of its own being `em` large each. A share
 /// is one of them, as a font's size has it.
@@ -533,7 +560,7 @@ fn parse(html: &str, styles: Option<Styles>) -> Element {
                 let parent = stack.last().map_or(Look::default(), |e| e.look);
                 let mut look = Look::of(&tag, &attrs, parent);
                 if let Some(styles) = styles {
-                    look = look.styled(name, &styles(name, &attrs), parent);
+                    look = look.styled(name, &styles(name, &attrs, &stack), parent);
                 }
                 let element = Element {
                     look,
@@ -806,12 +833,52 @@ mod tests {
             usual: None,
         };
         assert_eq!(
-            Page::read(html, &|_, _| String::new()).write(&book).0,
+            Page::read(html, &|_, _, _| String::new()).write(&book).0,
             "a![](55)b![](6)cd"
         );
         assert_eq!(
             from_html("<b>a</b><svg><text>t</text></svg>b").unwrap(),
             "**a**b"
+        );
+    }
+
+    /// Lines set in by their own `<span>`s stay as far in as each starts, in a quote too, and an
+    /// indent is held against the book's own. Lines that all start alike are a paragraph as any
+    /// other, and one with room after a line starts a stanza.
+    #[test]
+    fn an_ebook_s_lines_are_set_in_from_the_text_around_them() {
+        let html = "<p style='margin-left:20%'>Far</p><blockquote><p><span>One</span><br/>\
+                    <span style='margin-left:2em'>two</span></p><p><i>Three</i><br/>four<br/><br/>\
+                    five<br/></p></blockquote><p>Then</p><div>a line</div>\
+                    <p style='margin:1em 0 0'>under</p><p style='margin:0.5em 0'>it</p>";
+        let book = Book {
+            resolve: &|_| None,
+            drawing: &|_| None,
+            usual: Some(Usual {
+                size: 1.0,
+                room: 1.0,
+                least: 1.0,
+                left: 3.0,
+                first: 0.0,
+            }),
+        };
+        let own = |_: &str, attrs: &[(String, String)], _: &[Element]| {
+            attr(attrs, "style").unwrap_or_default().to_string()
+        };
+        let line = |inset: u8, md: &str| {
+            format!(
+                "<span style=\"display: block; margin-left: {inset}em; text-indent: 0\">{md}</span>"
+            )
+        };
+        assert_eq!(
+            Page::read(html, &own).write(&book).0,
+            format!(
+                "<br>\n\n<span style=\"display: block; margin-left: 3em\">Far</span>\n\n\
+                 > {}\n> {}\n>\n> *Three*\\\n> four\n>\n> five\n\nThen\n\n\
+                 a line\n\n<br>\n\nunder\n\nit",
+                line(0, "One"),
+                line(2, "two")
+            )
         );
     }
 

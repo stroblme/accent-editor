@@ -166,24 +166,52 @@ enum Piece {
     /// Finished Markdown: a link, a picture, inline code, a footnote's mark.
     Markdown(String, Look),
     Break,
+    /// Where a `<span>` an ebook sets in begins a line, in ems from the paragraph's left.
+    Start(f32),
 }
 
 /// A finished block, and whether it is a list, which follows a list item's own text without the
-/// blank line other blocks keep.
+/// blank line other blocks keep, or one of an ebook's lines.
+#[derive(Default)]
 pub(super) struct Block {
     md: String,
     list: bool,
+    line: Option<Line>,
 }
 
+/// A line of a poem or an address, which starts `inset` ems in from the text around it, and
+/// whether it goes on under the line before it.
+struct Line {
+    inset: u8,
+    under: bool,
+}
+
+/// How far in a book's paragraph or line is set at most, in ems, as a phone's page has room for.
+const MAX_INSET: f32 = 8.0;
+
 /// Blocks as a note holds them, a blank line between two; `tight` writes a list straight under
-/// the text before it, as a list item's nested list.
+/// the text before it, as a list item's nested list. Lines under one another are one paragraph,
+/// each in a `<span>` of its own, which one alone needs only to be set in.
 pub(super) fn join(blocks: &[Block], tight: bool) -> String {
+    let under = |i: usize| match blocks.get(i.saturating_sub(1)..=i) {
+        Some([Block { line: Some(_), .. }, Block { line: Some(l), .. }]) => l.under,
+        _ => false,
+    };
     let mut out = String::new();
     for (i, block) in blocks.iter().enumerate() {
         if i > 0 {
-            out.push_str(if tight && block.list { "\n" } else { "\n\n" });
+            let close = under(i) || tight && block.list;
+            out.push_str(if close { "\n" } else { "\n\n" });
         }
-        out.push_str(&block.md);
+        match block.line {
+            Some(Line { inset, .. }) if inset > 0 || under(i) || under(i + 1) => {
+                out.push_str(&format!(
+                    "<span style=\"display: block; margin-left: {inset}em; text-indent: 0\">{}</span>",
+                    block.md
+                ));
+            }
+            _ => out.push_str(&block.md),
+        }
     }
     out
 }
@@ -211,6 +239,10 @@ pub(super) struct Writer<'a, S> {
     pub(super) notes: Vec<Block>,
     /// The room since the last paragraph, or `None` where something else came last.
     pub(super) room: Option<f32>,
+    /// How far in the block being written stands, and whether the last paragraph was lines
+    /// ([`Writer::set`]).
+    pub(super) left: f32,
+    pub(super) lines: bool,
     /// The page holds a formula, so every dollar of its text is escaped.
     pub(super) math: bool,
     pub(super) syntax: PhantomData<S>,
@@ -275,7 +307,10 @@ impl<S: Syntax> Writer<'_, S> {
             }
             md.push_str(line);
         }
-        self.notes.push(Block { md, list: false });
+        self.notes.push(Block {
+            md,
+            ..Block::default()
+        });
     }
 
     /// The picture a drawing of an ebook's page is kept as, or nothing.
@@ -293,11 +328,14 @@ impl<S: Syntax> Writer<'_, S> {
             match node {
                 Node::Text(text) => push_text(&mut line, text, parent.look),
                 Node::Element(e) if is_block(&e.name) || e.holds_block => {
-                    self.paragraphs(&mut line, parent.look.align, &mut out);
+                    self.paragraphs(&mut line, parent.look, &mut out);
                     self.anchor(e);
                     let (above, below) = e.look.room;
                     self.room = self.room.map(|room| room.max(above));
+                    let left = self.left;
+                    self.left += e.look.left;
                     self.block(e, parent, &mut out);
+                    self.left = left;
                     self.room = self.room.map(|room| room.max(below));
                 }
                 Node::Element(e) => self.inline(e, &mut line),
@@ -308,7 +346,7 @@ impl<S: Syntax> Writer<'_, S> {
                 Node::Mark(n) => line.push(Self::mark(*n, parent.look)),
                 Node::Note(n, e) => {
                     if is_block(&e.name) {
-                        self.paragraphs(&mut line, parent.look.align, &mut out);
+                        self.paragraphs(&mut line, parent.look, &mut out);
                     }
                     self.note(*n, e);
                 }
@@ -317,27 +355,32 @@ impl<S: Syntax> Writer<'_, S> {
                 out.append(&mut self.notes);
             }
         }
-        self.paragraphs(&mut line, parent.look.align, &mut out);
+        self.paragraphs(&mut line, parent.look, &mut out);
         if self.nested == 0 && !self.cell {
             out.append(&mut self.notes);
         }
         out
     }
 
-    /// [`Writer::blocks`] in a list item or a quote.
+    /// [`Writer::blocks`] in a list item or a quote, which is set in by itself.
     fn nested_blocks(&mut self, nodes: &[Node], parent: &Element) -> Vec<Block> {
-        let room = self.room;
+        let (room, left) = (self.room, self.left);
+        self.left = self.usual().map_or(0.0, |usual| usual.left);
+        self.lines = false;
         self.nested += 1;
         let blocks = self.blocks(nodes, parent);
         self.nested -= 1;
-        self.room = room;
+        (self.room, self.left, self.lines) = (room, left, false);
         blocks
     }
 
     /// A block element, a child of `parent`. A heading where the syntax can hold none is its
     /// text, bold as a heading's look is.
     fn block(&mut self, e: &Element, parent: &Element, out: &mut Vec<Block>) {
-        let paragraph = |md: String| Block { md, list: false };
+        let paragraph = |md: String| Block {
+            md,
+            ..Block::default()
+        };
         match e.name.as_str() {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
                 if !self.cell && (S::NESTED_HEADINGS || self.nested == 0) =>
@@ -369,6 +412,7 @@ impl<S: Syntax> Writer<'_, S> {
                     out.push(Block {
                         md: list,
                         list: true,
+                        ..Block::default()
                     });
                 }
             }
@@ -422,7 +466,11 @@ impl<S: Syntax> Writer<'_, S> {
                     self.nested += 1;
                     let md = self.list(nested);
                     self.nested -= 1;
-                    let block = Block { md, list: true };
+                    let block = Block {
+                        md,
+                        list: true,
+                        ..Block::default()
+                    };
                     match found.last_mut() {
                         Some(item) => item.push(block),
                         None => found.push(vec![block]),
@@ -531,7 +579,7 @@ impl<S: Syntax> Writer<'_, S> {
         md.extend(written[1..].iter().map(line));
         out.push(Block {
             md: md.join("\n"),
-            list: false,
+            ..Block::default()
         });
         out
     }
@@ -539,6 +587,9 @@ impl<S: Syntax> Writer<'_, S> {
     /// The inline content of `e` added to `line`.
     fn inline(&mut self, e: &Element, line: &mut Vec<Piece>) {
         self.anchor(e);
+        if e.look.left != 0.0 && matches!(line.last(), None | Some(Piece::Break)) {
+            line.push(Piece::Start(e.look.left + e.look.first.min(0.0)));
+        }
         match e.name.as_str() {
             "br" => line.push(Piece::Break),
             // Beside a formula no TeX says, whose text is kept.
@@ -621,48 +672,122 @@ impl<S: Syntax> Writer<'_, S> {
         }
     }
 
-    /// `line` as paragraphs: each run between two line breaks or more is one, a single break in
-    /// it a hard line break, a cell's in a cell. One of an ebook page's own keeps the side it is
-    /// `align`ed to, and an empty line above it where it is an em or more further from the last
-    /// than usual.
-    fn paragraphs(&mut self, line: &mut Vec<Piece>, align: Option<&str>, out: &mut Vec<Block>) {
-        let pieces = std::mem::take(line);
+    /// The pieces of a paragraph, or of a line of one, as Markdown, of any size but a small one.
+    fn paragraph(&self, pieces: &[Piece]) -> String {
+        let base = Look {
+            size: f32::INFINITY,
+            ..Look::default()
+        };
         let breaks = if self.cell { S::CELL_BREAK } else { S::BREAK };
+        self.render(pieces, base, breaks)
+    }
+
+    /// `line`, of a block with this `look`, as paragraphs: each run between two line breaks or
+    /// more is one, a single break in it a hard line break, a cell's in a cell.
+    fn paragraphs(&mut self, line: &mut Vec<Piece>, look: Look, out: &mut Vec<Block>) {
+        let pieces = std::mem::take(line);
         let mut rest = pieces.as_slice();
         while !rest.is_empty() {
             let end = (0..rest.len())
                 .find(|&i| matches!(rest[i..], [Piece::Break, Piece::Break, ..]))
                 .unwrap_or(rest.len());
-            // Of any size but a small one.
-            let base = Look {
-                size: f32::INFINITY,
-                ..Look::default()
-            };
-            let mut md = self.render(&rest[..end], base, breaks);
+            let md = self.paragraph(&rest[..end]);
             if !md.is_empty() {
-                let page = self.nested == 0 && !self.cell;
-                if let Some(usual) = self.usual().filter(|_| page) {
-                    let picture = md.trim_start_matches('[').starts_with("![") && md.ends_with(')');
-                    if !picture && self.room.is_some_and(|room| room > usual.room + 0.95) {
-                        let md = "<br>".into();
-                        out.push(Block { md, list: false });
-                    }
-                    self.room = (!picture).then_some(0.0);
-                    if let Some(side) = align {
-                        md = format!(
-                            "<span style=\"display: block; text-align: {side}\">{md}</span>"
-                        );
-                    }
+                match self.usual().filter(|_| !self.cell) {
+                    Some(usual) => self.set(&rest[..end], md, look, usual, out),
+                    None => out.push(Block {
+                        md,
+                        ..Block::default()
+                    }),
                 }
                 self.place();
-                out.push(Block { md, list: false });
             }
             let skip = rest[end..]
                 .iter()
                 .take_while(|p| matches!(p, Piece::Break))
                 .count();
+            if skip > 1 && self.lines {
+                self.room = Some(1.0);
+            }
             rest = &rest[end + skip..];
         }
+    }
+
+    /// The paragraph `md`, which `run` reads as, the way the book sets it.
+    ///
+    /// One of the page's own keeps the side it is aligned to, and an empty line above it where it
+    /// is an em or more further from the last than `usual`. One further in than usual stays so, in
+    /// whole ems. One the book gives neither the indent of a first line nor the room its paragraphs
+    /// are told apart by is a line, as a poem's and an address's are, and goes on under a line
+    /// right above it. One broken into lines that start at different places is as many of them.
+    fn set(
+        &mut self,
+        run: &[Piece],
+        mut md: String,
+        look: Look,
+        usual: Usual,
+        out: &mut Vec<Block>,
+    ) {
+        let page = self.nested == 0;
+        let picture = md.trim_start_matches('[').starts_with("![") && md.ends_with(')');
+        let align = look.align.filter(|_| page);
+        let left = self.left - usual.left;
+        let inset = |start: f32| (left + start).round().clamp(0.0, MAX_INSET) as u8;
+        let own = inset(look.first.min(0.0));
+        let broken = md.contains(S::BREAK);
+        let staggered = broken
+            && (run.iter()).any(|p| matches!(p, Piece::Start(start) if inset(*start) != own));
+        let (above, below) = look.room;
+        let bare = usual.first > 0.0
+            || usual.room > 0.45 && above.max(below) < 0.2
+            || usual.least > 0.45 && above.min(below) < 0.2;
+        let flush = look.first <= 0.0 && (broken || bare);
+        let line = !picture && align.is_none() && (staggered || flush);
+        let after = line && self.lines;
+        // Between two lines any room is a stanza's end, and so is the end of a stanza's paragraph.
+        let apart = self.room.is_some_and(|room| match after {
+            true => broken || room > 0.45,
+            false => !picture && room > usual.room + 0.95,
+        });
+        if page && apart {
+            out.push(Block {
+                md: "<br>".into(),
+                ..Block::default()
+            });
+        }
+        let mut under = after && !apart && self.room.is_some();
+        self.room = (!picture).then_some(0.0);
+        self.lines = line;
+        if let Some(side) = align {
+            md = format!("<span style=\"display: block; text-align: {side}\">{md}</span>");
+        } else if line {
+            let lines: Vec<&[Piece]> = match staggered {
+                true => run.split(|p| matches!(p, Piece::Break)).collect(),
+                false => vec![run],
+            };
+            for line in lines {
+                let inset = match line.first() {
+                    Some(Piece::Start(start)) => inset(*start),
+                    _ => own,
+                };
+                let md = self.paragraph(line);
+                if !md.is_empty() {
+                    out.push(Block {
+                        md,
+                        line: Some(Line { inset, under }),
+                        ..Block::default()
+                    });
+                    under = true;
+                }
+            }
+            return;
+        } else if own > 0 && !picture {
+            md = format!("<span style=\"display: block; margin-left: {own}em\">{md}</span>");
+        }
+        out.push(Block {
+            md,
+            ..Block::default()
+        });
     }
 
     fn usual(&self) -> Option<Usual> {
@@ -676,6 +801,7 @@ impl<S: Syntax> Writer<'_, S> {
         let mut open = [false; 8];
         for piece in pieces {
             match piece {
+                Piece::Start(_) => {}
                 Piece::Break => {
                     mark::<S>(&mut out, &mut open, [false; 8]);
                     let kept = out.trim_end_matches(' ').len();
@@ -795,7 +921,7 @@ fn mark<S: Syntax>(out: &mut String, open: &mut [bool; 8], want: [bool; 8]) {
 /// of a line, nor two in a row.
 fn push_text(line: &mut Vec<Piece>, text: &str, look: Look) {
     let at_start = match line.last() {
-        None | Some(Piece::Break) => true,
+        None | Some(Piece::Break | Piece::Start(_)) => true,
         Some(Piece::Text(last, _)) => last.ends_with(' '),
         Some(Piece::Markdown(..)) => false,
     };

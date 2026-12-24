@@ -1030,7 +1030,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The HTML export and Android's page leave the attributes to the browser, a `height` alone among them, whose picture keeps its shape inside that height where its width would pass the page.
   An SVG shown larger than its own size is drawn again at the size it shows at, so it stays as sharp as one at its own.
   A block with `align="center"` (or `text-align: center`) is centred, and a `<div>` so set centres the markdown up to its `</div>` as well, as a README's title and badges stand (`Node::Center`).
-  A `<span>` sets small capitals (`font-variant: small-caps`) or a whole line in the middle or at the right (`display: block; text-align: right`), as an ebook's note has them, and any other shows its text alone.
+  A `<span>` sets small capitals (`font-variant: small-caps`) or a whole line in the middle, at the right or set in (`display: block; margin-left: 2em`), as an ebook's note has them, and any other shows its text alone.
   A `<details>` block is always open, its summary a bold line: GtkTextView cannot hide text safely.
   A named character in it (`&middot;`, `&mdash;`) is read as the HTML standard names it, as one in the prose and in a diagram's HTML label is.
 - A picture takes a size after its bar as Obsidian reads one, so `![[map.png|300]]` is 300 pixels wide and `![[map.png|300x200]]` 200 high as well, within the limits of an `<img>`.
@@ -1867,7 +1867,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - What of a book's styling carries meaning is kept, since many books give it in CSS classes alone (user decision 2026-12-23).
   That is italic, bold, small capitals, capitals, centred and right-aligned paragraphs, text under nine tenths of the book's usual size, and an empty line where a paragraph stands an em or more further off than most.
   Fonts, colours and exact sizes stay the reader's.
-  The stylesheets a chapter links and holds are read for selectors that name one element by itself (`epub::style`), so what a book says in longer ones is missed.
+- **An indent that sets lines apart from the text around them is kept** in whole ems, at most eight, as a poem's staggered lines and a quoted letter have one, while a paragraph's ordinary first line stays the page's own (Preview).
+  Each line is an HTML `<span>` with `display: block` and a `margin-left`, held against how far in most of the book's text stands, so no preview or export has to learn a mark of its own.
+  A paragraph with neither the first-line indent nor the room the book's paragraphs have counts as a line, and lines right under one another form a stanza with an empty line before the next.
+  A wrapped line's hang, a step under half an em, an indent inside a table's cell and that of a line beside a bullet or a footnote's number are left out.
+- The stylesheets a chapter links and holds are read (`epub::style`) for selectors of elements, classes and ids, alone or inside one another by a space or a `>`, in CSS's own order of precedence.
+  What a book says by a sibling, an attribute or a pseudo-class is missed.
   Capitals are written as capitals, as they are drawn, searched and copied, though a chapter's title keeps its text.
   Convert to Note keeps the italic, the bold and the capitals, as Markdown has no syntax for the rest, which the note in the cache holds as the HTML every preview draws (Preview).
 - A book's text is not indexed until it is converted (user decision 2026-12-19).

@@ -9,7 +9,7 @@ bench ebook reopen hit=true
 bench ebook export pdf=true html_pictures=3 interlude=true
 bench ebook place line=15
 bench ebook back line=Some(15) place=Some(15)
-bench ebook look ["middle What Is Here", "middle 1. The First Shelf", "middle The lamp", "middle 2. The Second Shelf", "middle 1. The FIRST Shelf", "edge Dust settles on the patient.", "right A Housekeeper", "empty", "edge NOBODY HAD opened the cupboard since the spring.", "in It stuck, and it stayed shut.", "empty", "edge The lamp burned low, as it would.", "middle 2 The Second Shelf", "edge It held jars, as said.", "middle "]
+bench ebook look ["middle What Is Here", "middle 1. The First Shelf", "middle The lamp", "middle 2. The Second Shelf", "middle 1. The FIRST Shelf", "2.0em Dust settles on the patient.", "right A Housekeeper", "empty", "edge NOBODY HAD opened the cupboard since the spring.", "in It stuck, and it stayed shut.", "empty", "edge The lamp burned low, as it would.", "empty", "2.0em A moth went round the lamp,", "3.0em and round,", "2.0em and one came after.", "empty", "3.0em Neither was found.", "empty", "2.0em Dear keeper, the jars are yours.", "3.3em Leave the lamp.", "empty", "2.0em One jar is plum,", "4.0em two are none.", "empty", "edge She did not leave it.", "middle 2 The Second Shelf", "edge It held jars, as said.", "middle "]
 bench ebook tall whole=true less=true
 bench ebook convert book.md front=true source=true pictures=["cover.png", "figure.svg", "img 1.png", "img.png"]
 bench ebook convert book 1.md front=true source=true pictures=["cover.png", "figure.svg", "img 1.png", "img.png"]

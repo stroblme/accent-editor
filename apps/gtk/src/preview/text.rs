@@ -70,6 +70,10 @@ pub(super) struct Tags {
     /// Org's `#+begin_center` block and a centred line, and a line at the right.
     pub center: gtk::TextTag,
     pub right: gtk::TextTag,
+    /// A line set in by each whole em, on top of what the block it is in is, and one whose start
+    /// is no further in than the rest of it, a book's paragraph under another too.
+    pub insets: [gtk::TextTag; 8],
+    pub flush: gtk::TextTag,
     pub small: gtk::TextTag,
     pub small_caps: gtk::TextTag,
     /// A display formula's line right under another's, the margin between them collapsed.
@@ -170,6 +174,12 @@ impl Tags {
                 t.set_justification(gtk::Justification::Center)
             }),
             right: set("right", &|t| t.set_justification(gtk::Justification::Right)),
+            insets: std::array::from_fn(|i| {
+                set(&format!("inset{}", i + 1), &|t| {
+                    t.set_accumulative_margin(true)
+                })
+            }),
+            flush: set("flush", &|t| t.set_indent(0)),
             small: set("small", &|t| t.set_scale(0.85)),
             small_caps: set("small-caps", &|t| t.set_variant(pango::Variant::SmallCaps)),
             collapsed: set("collapsed", &|t| t.set_pixels_above_lines(0)),
@@ -273,6 +283,9 @@ impl Tags {
         self.callout_end.set_pixels_below_lines(em(0.8) * 2);
         for (i, list) in self.lists.iter().enumerate() {
             list.set_left_margin(list_text(px, gutter, i + 1));
+        }
+        for (i, inset) in self.insets.iter().enumerate() {
+            inset.set_left_margin(em(i as f64 + 1.0));
         }
         self.dd.set_left_margin(gutter + em(1.4));
         self.rule.set_pixels_above_lines(12);
@@ -591,7 +604,8 @@ mod glyph {
 /// What a run of raw HTML in a note shows (user decision 2026-10-22: unwrap). A comment, a
 /// `<style>` or `<script>` show nothing; `<br>` breaks the line, and is an empty one alone in a
 /// block; a few tags style their text, and a `<span>` sets it in small capitals or, `display:
-/// block`, its line in the middle or at the right, as an ebook's note has them (`epub::style`);
+/// block`, a line of its own in the middle, at the right or a few whole ems in, as an ebook's note
+/// has them (`epub::style`);
 /// `<a href>` is a link as Markdown's is, `<img>` a picture, in the size it asks for in whole
 /// pixels, `<iframe>` and `<video>` a link to their source; every other tag is dropped and its
 /// content shown, a block-level one breaking the paragraph.
@@ -602,7 +616,7 @@ pub(crate) enum Piece {
     Paragraph,
     Open(Style),
     Close(Style),
-    Span(Option<Style>),
+    Span(Vec<Style>),
     CloseSpan,
     Image {
         src: String,
@@ -629,6 +643,9 @@ pub(crate) enum Style {
     SmallCaps,
     Center,
     Right,
+    /// Set in by this many ems, 1 to 8, and a first line no further in than the rest.
+    Inset(u8),
+    Flush,
     /// A `<details>` block's `<summary>`: a bold line, the block always open (GtkTextView cannot
     /// hide text safely, ISSUES.md).
     Summary,
@@ -725,7 +742,14 @@ pub(crate) fn classify(html: &str) -> Vec<Piece> {
                     ("display:block;text-align:right", Style::Right),
                 ];
                 let look = looks.iter().find(|(look, _)| css.contains(look));
-                out.push(Piece::Span(look.map(|(_, style)| *style)));
+                let mut looks: Vec<Style> = look.map(|(_, style)| *style).into_iter().collect();
+                if let Some(line) = css.strip_prefix("display:block;margin-left:") {
+                    let inset = line.split("em").next().and_then(|n| n.parse().ok());
+                    let inset = inset.filter(|n| *n > 0).map(|n: u8| Style::Inset(n.min(8)));
+                    looks.extend(inset);
+                    looks.extend(line.ends_with(";text-indent:0").then_some(Style::Flush));
+                }
+                out.push(Piece::Span(looks));
             }
             (name, closing) => {
                 let style = match name {
@@ -945,6 +969,7 @@ pub(super) fn write(
         callout: String::new(),
         plate: markdown::is_plate(&laid.block),
         line_start: true,
+        led: 0,
         line: 0,
         facts: Facts::default(),
     };
@@ -1045,8 +1070,8 @@ pub(super) struct Writer<'a> {
     depth: usize,
     align: Vec<Alignment>,
     html: Option<String>,
-    /// The raw HTML `<span>`s open, and the tag of each that sets something.
-    spans: Vec<Option<gtk::TextTag>>,
+    /// The raw HTML `<span>`s open, the tags of each, and whether it is a line of its own.
+    spans: Vec<(Vec<gtk::TextTag>, bool)>,
     /// Whether the link open is a raw HTML `<a>`'s, which its `</a>` ends.
     html_link: bool,
     code: Option<(String, i32)>,
@@ -1055,6 +1080,9 @@ pub(super) struct Writer<'a> {
     /// Whether the block is a paragraph of pictures alone.
     plate: bool,
     line_start: bool,
+    /// Where the text after the last marker starts, an item's or a footnote's: a `<span>` that is
+    /// a line of its own goes on beside it.
+    led: i32,
     /// The line of the block the element last started is on ([`Node::Line`]).
     line: u32,
     facts: Facts,
@@ -1201,6 +1229,7 @@ impl Writer<'_> {
             self.push(&page.tags.marker);
             self.text(&marker);
             self.pop();
+            self.led = self.offset();
         }
         let item = OpenItem {
             start,
@@ -1234,6 +1263,7 @@ impl Writer<'_> {
         };
         let object = Object::new(format!("box {source}"), source.to_string());
         self.glyph(Mark::Task(task), object);
+        self.led = self.offset();
         if task == Task::Done {
             let page = self.page;
             self.push(&page.tags.taskdone);
@@ -1321,15 +1351,25 @@ impl Writer<'_> {
                         self.newline();
                     }
                 }
-                Piece::Span(look) => {
-                    let tag = look.map(|style| style_tag(tags, style).clone());
-                    self.tags.extend(tag.clone());
-                    self.spans.push(tag);
+                Piece::Span(looks) => {
+                    let line = !matches!(looks[..], [] | [Style::SmallCaps]);
+                    if line && self.led != self.offset() {
+                        self.newline();
+                    }
+                    let looks = looks.into_iter().map(|look| style_tag(tags, look).clone());
+                    let looks: Vec<_> = looks.collect();
+                    self.tags.extend(looks.iter().cloned());
+                    self.spans.push((looks, line));
                 }
                 Piece::CloseSpan => {
-                    let tag = self.spans.pop().flatten();
-                    if let Some(i) = tag.and_then(|tag| self.tags.iter().rposition(|t| *t == tag)) {
-                        self.tags.remove(i);
+                    let (looks, line) = self.spans.pop().unwrap_or_default();
+                    if line {
+                        self.newline();
+                    }
+                    for tag in looks {
+                        if let Some(i) = self.tags.iter().rposition(|t| *t == tag) {
+                            self.tags.remove(i);
+                        }
                     }
                 }
                 Piece::Image { src, alt, size } => figure::html_image(self, &src, &alt, size),
@@ -1551,6 +1591,7 @@ impl Writer<'_> {
                         self.close_link();
                     }
                     self.text(" ");
+                    self.led = self.offset();
                 }
             }
             Event::Start(Cm::MetadataBlock(_)) => self.meta = true,
@@ -1681,6 +1722,8 @@ impl Writer<'_> {
                     self.close_link();
                 }
             }
+            // None between two lines each of which is one of its own.
+            Event::SoftBreak if self.line_start => {}
             Event::SoftBreak => self.text(" "),
             Event::HardBreak => self.text("\u{2028}"),
             Event::Rule => {
@@ -1706,6 +1749,8 @@ fn style_tag(tags: &Tags, style: Style) -> &gtk::TextTag {
         Style::SmallCaps => &tags.small_caps,
         Style::Center => &tags.center,
         Style::Right => &tags.right,
+        Style::Inset(n) => &tags.insets[usize::from(n) - 1],
+        Style::Flush => &tags.flush,
         Style::Summary => &tags.summary,
     }
 }
@@ -1726,7 +1771,7 @@ mod tests {
             vec![
                 Piece::Paragraph,
                 text(" Hello "),
-                Piece::Span(None),
+                Piece::Span(vec![]),
                 text("there"),
                 Piece::CloseSpan,
                 text(" "),
@@ -1786,13 +1831,25 @@ mod tests {
         assert_eq!(
             classify("<span style=\"display: block; text-align: right\"><small>x</small></span>"),
             vec![
-                Piece::Span(Some(Style::Right)),
+                Piece::Span(vec![Style::Right]),
                 Piece::Open(Style::Small),
                 text("x"),
                 Piece::Close(Style::Small),
                 Piece::CloseSpan
             ]
         );
+        let inset = |css: &str| classify(&format!("<span style=\"display: block; {css}\">"));
+        for (css, looks) in [
+            ("margin-left: 2em", vec![Style::Inset(2)]),
+            (
+                "margin-left: 90em; text-indent: 0",
+                vec![Style::Inset(8), Style::Flush],
+            ),
+            ("margin-left: 0em; text-indent: 0", vec![Style::Flush]),
+            ("margin-left: 10%", vec![]),
+        ] {
+            assert_eq!(inset(css), vec![Piece::Span(looks)], "{css}");
+        }
         assert_eq!(
             classify("<img alt='a cat' src=\"cat.png\"/>"),
             vec![Piece::Image {

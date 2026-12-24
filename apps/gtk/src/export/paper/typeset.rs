@@ -103,7 +103,7 @@ impl Look {
 
     /// This look under `tags`, lowest priority first.
     fn merged(&self, tags: &[gtk::TextTag]) -> Look {
-        let mut look = self.clone();
+        let (mut look, mut inset) = (self.clone(), 0);
         for tag in tags {
             if let Some(font) = tag.font_desc() {
                 look.font.merge(Some(&font), true);
@@ -129,7 +129,11 @@ impl Look {
                 tag.letter_spacing(),
                 look.letter_spacing,
             );
-            look.left = set(tag.is_left_margin_set(), tag.left_margin(), look.left);
+            // One set in on top of the rest, as GTK adds its margin up last.
+            match tag.is_accumulative_margin() {
+                true => inset += tag.left_margin(),
+                false => look.left = set(tag.is_left_margin_set(), tag.left_margin(), look.left),
+            }
             look.right = set(tag.is_right_margin_set(), tag.right_margin(), look.right);
             look.indent = set(tag.is_indent_set(), tag.indent(), look.indent);
             look.above = set(
@@ -161,6 +165,7 @@ impl Look {
                 look.wrap = tag.wrap_mode();
             }
         }
+        look.left += inset;
         look
     }
 
@@ -256,7 +261,6 @@ pub(super) fn unread(tag: &gtk::TextTag) -> Vec<&'static str> {
         ("underline-rgba", tag.is_underline_rgba_set()),
         ("word", tag.is_word_set()),
         ("allow-breaks", tag.allows_breaks_set()),
-        ("accumulative-margin", tag.is_accumulative_margin()),
     ];
     set.into_iter()
         .filter(|(_, s)| *s)

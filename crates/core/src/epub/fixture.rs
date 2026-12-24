@@ -206,14 +206,17 @@ interlude</a>.</p><p><img src="../images/b/img.png" alt="second"/></p></div>"#,
 
 /// "A Plain Shelf", a book as page-layout programs export one, without a heading element in it: a
 /// contents page of paragraphs, a chapter's title a paragraph in a document of its own, and the
-/// chapter's text in the next, all their looks in classes.
+/// chapter's text in the next, a verse and a letter among it, all their looks in classes.
 pub fn styled() -> Vec<u8> {
     let sheet = "/* Set once for the whole book. */ p { margin: 0; text-indent: 1.2em }\n\
         p.entry { text-align: center }\n.label { font-size: 1.8em; font-weight: 700; \
         text-transform: uppercase }\n.motto { margin-left: 2em; font-style: italic }\n\
         .whence { font-size: 75%; font-variant: small-caps; text-align: right }\n\
         .upright { font-style: normal }\n.scene { margin: 1.5em 0 0 }\n\
-        .loud { text-transform: uppercase }\n.key { font-weight: 600 }";
+        .loud { text-transform: uppercase }\n.key { font-weight: 600 }\n\
+        div.verse, .letter, .rhyme { margin: 1em 5% 1em 2em }\ndiv.verse p { text-indent: 0 }\n\
+        .verse > p.in { margin-left: 1em }\ndiv p.next { margin-top: 1em }\n\
+        .rhyme > span { padding-left: 3em; text-indent: -3em }\n.rhyme .far { margin-left: 2em }";
     let page = |body: &str| {
         let linked = "<head><link rel=\"stylesheet\" href=\"looks.css\"/></head><body>";
         xhtml(body).replacen("<body>", linked, 1)
@@ -232,7 +235,16 @@ pub fn styled() -> Vec<u8> {
     let first_text = page(
         r##"<p><span class="loud">Nobody had</span> opened the cupboard since the spring.</p>
 <p>It <span class="key">stuck</span>, and it stayed shut.</p>
-<p class="scene" id="lamp">The lamp burned low, <a href="#lamp">as it would</a>.</p>"##,
+<p class="scene" id="lamp">The lamp burned low, <a href="#lamp">as it would</a>.</p>
+<div class="verse"><p>A moth went round the lamp,</p>
+<p class="in">and round,</p>
+<p>and one <em>came after</em>.</p>
+<p class="next in">Neither was found.</p></div>
+<div class="letter"><p>Dear keeper, the jars are yours.</p>
+<p>Leave the lamp.</p></div>
+<p class="rhyme"><span>One jar is plum,</span><br/>
+<span class="far">two are none.</span></p>
+<p>She did not leave it.</p>"##,
     );
     let second = page(
         r#"<p class="label">2 The Second Shelf</p>

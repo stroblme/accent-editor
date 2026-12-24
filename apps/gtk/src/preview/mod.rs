@@ -1563,29 +1563,34 @@ impl Preview {
             .collect()
     }
 
-    /// Where each block's first line starts, and how: at the `edge`, `in` as a book's paragraph
-    /// under another, in the `middle` or at the `right`, or `empty`.
+    /// Where each line of the page's text starts, and how: at the `edge`, `in` as a book's
+    /// paragraph under another, so many ems in as a line set in, in the `middle` or at the
+    /// `right`, or `empty`.
     pub fn starts(&self) -> Vec<String> {
         let (page, view) = (&self.page, &self.page.view);
-        let indent = (text::INDENT * page.px.get()).round() as i32;
-        let place = |s: &Shown| {
-            let start = page.buffer.iter_at_mark(&s.mark);
+        let px = page.px.get();
+        let indent = (text::INDENT * px).round() as i32;
+        let place = |line: i32| {
+            let start = page.buffer.iter_at_line(line)?;
             let mut end = start;
             if start.ends_line() {
-                return "empty".to_string();
+                return (!start.is_end()).then(|| "empty".to_string());
             }
             end.forward_to_line_end();
             let from = view.iter_location(&start).x() - view.left_margin();
             let to = view.iter_location(&end).x() - view.left_margin();
             let place = match from {
-                0 => "edge",
-                _ if from == indent => "in",
-                _ if (page.text_width() - to).abs() <= 2 => "right",
-                _ => "middle",
+                0 => "edge".to_string(),
+                _ if from == indent => "in".to_string(),
+                _ if page.tags.insets.iter().any(|t| start.has_tag(t)) => {
+                    format!("{:.1}em", f64::from(from) / px)
+                }
+                _ if (page.text_width() - to).abs() <= 2 => "right".to_string(),
+                _ => "middle".to_string(),
             };
-            format!("{place} {}", page.buffer.text(&start, &end, false))
+            Some(format!("{place} {}", page.buffer.text(&start, &end, false)))
         };
-        page.shown.borrow().iter().map(place).collect()
+        (0..page.buffer.line_count()).filter_map(place).collect()
     }
 
     /// The middle of the first `text` on the page, in the window's coordinates.

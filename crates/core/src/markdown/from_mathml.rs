@@ -347,7 +347,7 @@ mod tests {
             drawing: &|_| None,
             usual: None,
         };
-        Page::read(&format!("<p>{math}</p>"), &|_, _| String::new())
+        Page::read(&format!("<p>{math}</p>"), &|_, _, _| String::new())
             .write(&book)
             .0
     }

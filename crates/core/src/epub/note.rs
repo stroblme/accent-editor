@@ -152,7 +152,9 @@ impl Epub {
                 };
                 sheets.entry(path).or_insert_with_key(read).clone()
             });
-            Page::read(&html, &|name, attrs| style::declared(&sheets, name, attrs))
+            Page::read(&html, &|name, attrs, open| {
+                style::declared(&sheets, name, attrs, open)
+            })
         };
         for at in &self.spine {
             if stop() {
@@ -474,7 +476,8 @@ mod tests {
     /// A title set as a paragraph is the chapter's heading, said once, and a link leads to the
     /// heading its place stands under: in a document that has none the last one before it, and at
     /// an id nothing has the document's first. What the classes say is on the page the book is
-    /// read on, where a note of its own keeps the italic, the bold and the capitals.
+    /// read on, a verse's lines and a letter as far in as they stand, where a note of its own
+    /// keeps the italic, the bold and the capitals.
     #[test]
     fn a_book_of_styled_paragraphs_has_its_titles_its_links_and_its_looks() {
         let entry = |md: &str| {
@@ -485,10 +488,30 @@ mod tests {
             "[The lamp](#1-the-first-shelf)",
             "[2\\. The Second Shelf](#2-the-second-shelf)",
         ];
+        let line = |inset: usize, md: &str| {
+            format!(
+                "<span style=\"display: block; margin-left: {inset}em; text-indent: 0\">{md}</span>"
+            )
+        };
+        let verse = [
+            line(2, "A moth went round the lamp,"),
+            line(3, "and round,"),
+            line(2, "and one *came after.*"),
+        ];
+        let rhyme = [line(2, "One jar is plum,"), line(4, "two are none.")];
+        let set_in =
+            |md: &str| format!("<span style=\"display: block; margin-left: 2em\">{md}</span>\n\n");
+        let poems = [
+            format!("{}\n\n<br>\n\n", verse.join("\n")),
+            format!("{}\n\n<br>\n\n", line(3, "Neither was found.")),
+            set_in("Dear keeper, the jars are yours."),
+            set_in("Leave the lamp."),
+            format!("<br>\n\n{}\n\n<br>\n\n", rhyme.join("\n")),
+        ];
         let read = format!(
             "# What Is Here\n\n{}\
              # 1\\. The FIRST Shelf\n\n\
-             *Dust settles on the* patient.\n\n\
+             {}\
              <span style=\"display: block; text-align: right\">\
              <span style=\"font-variant: small-caps\"><small>A Housekeeper</small></span></span>\n\n\
              <br>\n\n\
@@ -496,9 +519,13 @@ mod tests {
              It **stuck**, and it stayed shut.\n\n\
              <br>\n\n\
              The lamp burned low, [as it would](#1-the-first-shelf).\n\n\
+             <br>\n\n{}\
+             She did not leave it.\n\n\
              # 2 The Second Shelf\n\n\
              It held jars, [as said](#what-is-here).\n\n{}\n",
             entries.map(entry).concat(),
+            set_in("*Dust settles on the* patient."),
+            poems.concat(),
             entry("![A ladder](book/figure.svg)").trim_end()
         );
         assert_eq!(note(&styled(), None).text, read);
@@ -512,6 +539,9 @@ mod tests {
              NOBODY HAD opened the cupboard since the spring.\n\n\
              It **stuck**, and it stayed shut.\n\n\
              The lamp burned low, [as it would](#1-the-first-shelf).\n\n\
+             A moth went round the lamp,\n\nand round,\n\nand one *came after.*\n\n\
+             Neither was found.\n\nDear keeper, the jars are yours.\n\nLeave the lamp.\n\n\
+             One jar is plum,\\\ntwo are none.\n\nShe did not leave it.\n\n\
              # 2 The Second Shelf\n\n\
              It held jars, [as said](#what-is-here).\n\n\
              ![A ladder](book/figure.svg)\n",
