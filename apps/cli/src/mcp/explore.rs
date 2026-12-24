@@ -26,8 +26,9 @@ const BUDGET_MAX: usize = 24_000;
 
 /// Maximum search terms taken from a question.
 const MAX_WORDS: usize = 16;
-/// Top-ranked files read for passages.
+/// Top-ranked files read for passages, and those looked through for a folder's own.
 const CANDIDATES: usize = 40;
+const EVERY: usize = 5_000;
 /// Passage length and maximum passages per card.
 const PASSAGE: usize = 3;
 const PASSAGES: usize = 6;
@@ -128,6 +129,8 @@ struct Query {
     whole: String,
     /// Files a path or a link names, in the question's order.
     pins: Vec<String>,
+    /// Folders a path names, whose files are what is asked about.
+    folders: Vec<String>,
     tags: Vec<String>,
     /// What to search for, a quoted phrase as one word.
     words: Vec<String>,
@@ -171,6 +174,8 @@ struct Found {
     asked: bool,
     /// Whether a tag the question names is on it.
     tagged: bool,
+    /// Whether it is in a folder the question names, or the question names none.
+    inside: bool,
     title: Option<String>,
     /// The declarations in it to show: named in the question, or calling or called by one.
     symbols: Vec<CodeSymbol>,
@@ -243,13 +248,15 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     // the first card that does not fit leaves to that list.
     let cap = (budget / 4).max(2_000);
     let (mut rest, mut full) = (Vec::new(), false);
-    let best = found.iter().map(|(_, f)| f.best).fold(0.0, f64::max);
+    let best = found.iter().filter(|(_, f)| f.inside).map(|(_, f)| f.best);
+    let best = best.fold(0.0, f64::max);
     for (i, (rel, f)) in found.iter().enumerate() {
         let room = budget.saturating_sub(out.len() + 80 * (found.len() - i - 1).min(10));
-        // One that holds little of the question beside the best is pointed at.
+        // One that holds little of the question beside the best, or is in none of its folders, is
+        // pointed at.
         let followed = seeds.iter().any(|s| s.sym.rel_path == *rel);
         let sure = f.score >= SURE || f.near > 0 || f.tagged || followed;
-        let thin = !sure && f.best < THIN * best;
+        let thin = !sure && (!f.inside || f.best < THIN * best);
         if !full && !thin && room >= 1_000 {
             let whole = files_alone && i < q.pins.len();
             let cap = match whole {
@@ -462,6 +469,10 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                 files.push((token, found));
                 continue;
             }
+            if names::is_folder(s, token)? {
+                q.folders.push(token.to_string());
+                continue;
+            }
         }
         let before = i.checked_sub(1).map_or("", |i| tokens[i]);
         let kind = KINDS.contains(&before);
@@ -487,6 +498,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                     if code || capital || strong || kind && of {
                         q.names.push(Name {
                             token: token.to_string(),
+                            close: found.len(),
                             found,
                             weak: !(strong || kind && of),
                         });
@@ -600,8 +612,8 @@ fn few(mut others: Vec<String>) -> Option<String> {
 }
 
 /// Put the declarations of each name nearest the rest of the question first: in or near the files
-/// it names and those of its other names, one that names few the most, and with its words in their
-/// path.
+/// and in the folders it names, near those of its other names, one that names few the most, and
+/// with its words in their path. Those less than half as near as the first are not followed.
 fn nearest_first(q: &mut Query) {
     let near = |i: usize, c: &CodeSymbol| -> f64 {
         let to = |rel: &str| graph::closeness(rel, &c.rel_path);
@@ -617,19 +629,31 @@ fn nearest_first(q: &mut Query) {
             .words
             .iter()
             .filter(|w| !own.contains(*w) && path.contains(*w));
-        pins + others.sum::<f64>() + 0.25 * words.count() as f64
+        let inside = !q.folders.is_empty() && in_any(&q.folders, &c.rel_path);
+        let inside = if inside { 2.0 } else { 0.0 };
+        pins + inside + others.sum::<f64>() + 0.25 * words.count() as f64
     };
-    let ranked: Vec<Vec<CodeSymbol>> = (q.names.iter().enumerate())
+    let ranked: Vec<(Vec<CodeSymbol>, usize)> = (q.names.iter().enumerate())
         .map(|(i, name)| {
             let mut found: Vec<(f64, &CodeSymbol)> =
                 name.found.iter().map(|c| (near(i, c), c)).collect();
             found.sort_by(|a, b| b.0.total_cmp(&a.0));
-            found.into_iter().map(|(_, c)| c.clone()).collect()
+            let best = found.first().map_or(0.0, |(near, _)| *near);
+            let close = found.iter().filter(|(near, _)| *near >= 0.5 * best).count();
+            (found.into_iter().map(|(_, c)| c.clone()).collect(), close)
         })
         .collect();
-    for (name, found) in q.names.iter_mut().zip(ranked) {
-        name.found = found;
+    for (name, (found, close)) in q.names.iter_mut().zip(ranked) {
+        (name.found, name.close) = (found, close);
     }
+}
+
+/// Whether `rel` is under one of `folders`, each a path from the vault's root or the tail of one;
+/// where there is none, everything is.
+fn in_any(folders: &[String], rel: &str) -> bool {
+    let rel = format!("/{}", rel.to_lowercase());
+    let under = |f: &String| rel.contains(&format!("/{}/", f.trim_matches('/').to_lowercase()));
+    folders.is_empty() || folders.iter().any(under)
 }
 
 /// Whether a declaration of `kind` is one the keyword `word` declares.
@@ -749,8 +773,16 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     }
 
     if !q.words.is_empty() {
-        // The files the words rank highest, each scored again by its best passage.
-        let ranked = s.vault.rank_files(&q.words, CANDIDATES).map_err(fail)?;
+        // The files the words rank highest, each scored again by its best passage; those in the
+        // folders named first, however many rank before them.
+        let most = if q.folders.is_empty() {
+            CANDIDATES
+        } else {
+            EVERY
+        };
+        let mut ranked = s.vault.rank_files(&q.words, most).map_err(fail)?;
+        ranked.sort_by_key(|(rel, _)| !in_any(&q.folders, rel));
+        ranked.truncate(CANDIDATES);
         let tests = for_tests(&q.words);
         let mut candidates: Vec<String> = Vec::new();
         for (rel, title) in ranked {
@@ -799,8 +831,9 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         // for one whose name is a plain word, `end`, which is written everywhere.
         let held = passages(s, q, &candidates, &mut found)?;
         if seeds.is_empty() && q.quoted.is_empty() && q.pins.is_empty() {
-            let best = held.into_iter().take(WORD_SEEDS).map(|(_, sym)| sym);
-            let telling = best.filter(|c| codey(&c.name));
+            let best = held.into_iter().map(|(_, sym)| sym);
+            let best = best.filter(|c| in_any(&q.folders, &c.rel_path));
+            let telling = best.take(WORD_SEEDS).filter(|c| codey(&c.name));
             seeds.extend(telling.map(|sym| Seed { sym, named: false }));
         }
         for h in s.vault.headings_matching(&q.words, 100).map_err(fail)? {
@@ -842,6 +875,10 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
     }
 
     let mut found: Ranked = found.into_iter().collect();
+    for (rel, f) in &mut found {
+        f.inside = in_any(&q.folders, rel);
+        f.score += if f.inside { SURE / 2.0 } else { 0.0 };
+    }
     found.sort_by(|a, b| {
         (b.1.score.total_cmp(&a.1.score))
             .then(b.1.hits.cmp(&a.1.hits))
@@ -903,12 +940,14 @@ fn passages(
         // Its name, a module's with the one it is in, and not the folders that many files share;
         // one of data says nothing.
         let own = names::module(rel);
+        let last = |n: usize| own[own.len().saturating_sub(n)..].join("/");
+        // A program's folder at the top, `android`, says which of several a file is of.
         let own = match (declared.is_empty(), outlined(rel)) {
-            (false, _) => &own[own.len().saturating_sub(2)..],
-            (_, true) => &own[own.len().saturating_sub(1)..],
-            _ => &[],
+            (false, _) => format!("{}/{}", own.first().unwrap_or(&""), last(2)),
+            (_, true) => last(1),
+            _ => String::new(),
         };
-        let mut path = mask(&own.join("/"), words);
+        let mut path = mask(&own, words);
         if drill && for_tests {
             path |= mask(&TESTS.join(" "), words);
         }

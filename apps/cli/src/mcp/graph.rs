@@ -56,7 +56,7 @@ pub(super) fn seeds(names: &[Name], weak: bool) -> Vec<Seed> {
     let mut out: Vec<Seed> = Vec::new();
     for i in 0..DEFS {
         let named = names.iter().filter(|n| n.weak == weak);
-        for sym in named.filter_map(|n| n.found.get(i)) {
+        for sym in named.filter_map(|n| n.found[..n.close].get(i)) {
             if !out.iter().any(|o| same(&o.sym, sym)) {
                 out.push(Seed {
                     sym: sym.clone(),

@@ -466,7 +466,7 @@ fn explore_tells_namesakes_apart() {
     c.close();
 }
 
-/// Of a name's declarations those nearest the question's other names come first and the rest are
+/// Of a name's declarations those nearest the question's other names are followed and the rest
 /// named, a keyword before a name says its kind, and a capitalised word of a longer question that
 /// is a declaration's name too does not outrank the file holding the other words.
 #[test]
@@ -500,7 +500,7 @@ fn explore_takes_the_declaration_the_question_is_about() {
     let of = "- `Placed` struct (draw/src/fit.rs:1)";
     assert!(first.is_some_and(|l| l.starts_with(of)), "{answer}");
     assert!(
-        answer.contains("`Placed` is also declared at c.rs:1.\n"),
+        answer.contains("`Placed` is also declared at a.rs:1, b.rs:1, c.rs:1.\n"),
         "{answer}"
     );
     let answer = said("fn form inside a content stream");
@@ -694,5 +694,37 @@ fn explore_shows_the_declaration_whose_body_answers() {
     let answer = c.call("explore", json!({ "query": query })).0.remove(0);
     assert!(answer.contains("56\tfn settle(hive: &Hive) {"), "{answer}");
     assert!(answer.contains("  56  fn settle\n  +"), "{answer}");
+    c.close();
+}
+
+/// A folder in a question narrows it: its files lead, of namesakes its own is followed, and what
+/// is outside is pointed at. The name of a folder at the top says which program is meant.
+#[test]
+fn explore_keeps_to_the_folder_named() {
+    let scratch = Scratch::new("folder");
+    let vault = scratch.dir.join("vault");
+    for dir in ["desk/src/view", "phone/view"] {
+        std::fs::create_dir_all(vault.join(dir)).unwrap();
+    }
+    let desk = "/// Open the picture in a window, the picture zoomed to the window.\npub fn \
+                open_picture() {\n    zoom();\n}\n";
+    std::fs::write(vault.join("desk/src/view/picture.rs"), desk).unwrap();
+    let phone = "/// Open the picture.\npub fn open_picture() {\n    tap();\n}\n";
+    std::fs::write(vault.join("phone/view/shown.rs"), phone).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+    for query in [
+        "phone/view open_picture zoomed to the window",
+        "how is a picture zoomed when it opens in a window, phone/view/",
+    ] {
+        let answer = said(query);
+        assert!(answer.contains("### `phone/view/shown.rs`"), "{answer}");
+        assert!(!answer.contains("### `desk/"), "{answer}");
+        assert!(answer.contains("- `desk/src/view/picture.rs`"), "{answer}");
+    }
+    let first = |answer: &str| answer.split("### `").nth(1).unwrap().to_string();
+    let answer = said("how does the phone open a picture");
+    assert!(first(&answer).starts_with("phone/"), "{answer}");
     c.close();
 }

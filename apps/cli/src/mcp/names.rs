@@ -22,6 +22,8 @@ const ENUMS: [Lang; 5] = [Lang::Rust, Lang::Kotlin, Lang::Java, Lang::Script, La
 pub(super) struct Name {
     pub token: String,
     pub found: Vec<CodeSymbol>,
+    /// How many of them, the first, are near enough the rest of the question to be followed.
+    pub close: usize,
     /// Whether it may be a word as well, `Open` in a sentence.
     pub weak: bool,
 }
@@ -91,6 +93,15 @@ pub(super) fn files(s: &Shared, tail: &str) -> Result<Vec<String>, String> {
     });
     files.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
     Ok(files)
+}
+
+/// Whether `path` is a folder with a shown file in it, by its whole path or the tail of it.
+pub(super) fn is_folder(s: &Shared, path: &str) -> Result<bool, String> {
+    let path = format!("{}/", path.trim_matches('/').to_lowercase());
+    let holds = |rel: &String| format!("/{}", rel.to_lowercase()).contains(&format!("/{path}"));
+    Ok(listed(s, &path)?
+        .iter()
+        .any(|rel| holds(rel) && s.shown(rel)))
 }
 
 /// `files`, those holding the most of `words` in their path or text first, the text of the first
