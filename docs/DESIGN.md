@@ -485,6 +485,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A reconnect names the folders to the host's new `serve` again and watches them again before listing them afresh.
   They are never indexed, its own `.gitignore` and dependency trees dimming what a walk would leave out and Show Hidden Files hiding its dot-named rows, and the Search pane greps the rest (Search).
   A link to a PDF there opens it at the page it names (`~/x.pdf#page=3`), from the editor, the preview and a notebook's cell alike, and so does a wikilink to its absolute path.
+  A link to a heading of a note there lands on it from each of them too.
   A file opens as a tab from outside the vault, editable as a loose file is, a host's written on the host with the save's etag gate (`save_named`), and the tree changes nothing there, taking no drop, move, mark, rename or trash.
   Its tab has Reveal in Sidebar, which a double-click on it does too.
   Its menu has Open, or Open in Terminal and Reload, then Copy Name, Copy Absolute Path and Show in Files (here alone), and the folder itself adds Open as Vault, a remote vault on the same host for a host's folder, and Remove from Sidebar.

@@ -28,7 +28,7 @@ mod pure;
 #[cfg(test)]
 mod tests;
 
-use pure::{Outline, checked_target, escapes, outside_path, target_of};
+use pure::{Outline, checked_target, escapes, names_lines, outside_path, target_of};
 pub(crate) use pure::{folds_of, placed, symbols_of};
 
 /// Rows the popup offers before the user has to type more.
@@ -285,8 +285,7 @@ impl Notes {
                 }
             }
         };
-        // An org file link's digits are a line of whatever file it names (`org-link-open-as-file`).
-        let lines = Syntax::of(rel) == Syntax::Org && link.kind == LinkKind::Markdown;
+        let lines = names_lines(rel, link);
         let range = link
             .anchor
             .as_ref()
@@ -363,12 +362,20 @@ impl Notes {
         if meta.is_dir() {
             shown.push('/');
         }
-        // A heading's place would take reading the file, so only a PDF's page is said.
-        let page = (link.anchor.as_deref()).filter(|a| markdown::pdf_anchor(a).is_some());
+        let anchor = link.anchor.as_deref();
+        let line = (anchor.filter(|_| names_lines(rel, link))).and_then(org::line_number);
+        let start = Pos {
+            line: line.map_or(0, |n| (n - 1).min(i32::MAX as usize) as u32),
+            character: 0,
+        };
         Some(Location {
             path: shown,
-            anchor: page.map(|a| markdown::followed_anchor(a, link.alias.as_deref())),
-            ..Location::default()
+            range: Range { start, end: start },
+            // A heading or a block is the window's to find in the file it opens, which nothing
+            // has read here.
+            anchor: (anchor.filter(|_| line.is_none()))
+                .map(|a| markdown::followed_anchor(a, link.alias.as_deref())),
+            missing: false,
         })
     }
 

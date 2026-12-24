@@ -452,9 +452,7 @@ impl App {
         if anchor.is_none() && self.edit_at(&key, place, how) {
             return;
         }
-        // Any other anchor is a heading the note does not have.
-        let missed = anchor;
-        if missed.is_none()
+        if anchor.is_none()
             && accent_core::path::may_be_notebook(&key)
             && self.doc_for(&key).is_none()
         {
@@ -469,8 +467,11 @@ impl App {
             {
                 lang::join(tab, vault);
             }
-            match missed {
-                Some(anchor) => app.no_heading(tab, &anchor),
+            // Any other anchor is a heading the note does not have, or one of a file outside the
+            // vault, which is first read for its tab.
+            match anchor {
+                Some(anchor) if !tab.goto_heading(&anchor) => app.no_heading(tab, &anchor),
+                Some(_) => {}
                 None => tab.goto_pos(at),
             }
         });

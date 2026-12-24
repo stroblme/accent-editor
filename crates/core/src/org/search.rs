@@ -53,13 +53,18 @@ impl<'a> Search<'a> {
 /// The line a file link's search names in `text` when it is digits alone, counted from 1: past
 /// the last line the last, as `org-goto-line` goes to the end, so a line is never missing.
 pub fn file_line(text: &str, search: &str) -> Option<Range<usize>> {
+    let n = line_number(search)?;
+    let lines = super::lines(text);
+    Some(lines.get(n - 1).or(lines.last()).cloned().unwrap_or(0..0))
+}
+
+/// The line, counted from 1, that [`file_line`] looks for, for a file nobody has read yet.
+pub fn line_number(search: &str) -> Option<usize> {
     let s = search.trim();
     if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let lines = super::lines(text);
-    let n = s.parse::<usize>().unwrap_or(usize::MAX).max(1);
-    Some(lines.get(n - 1).or(lines.last()).cloned().unwrap_or(0..0))
+    Some(s.parse().unwrap_or(usize::MAX).max(1))
 }
 
 /// What the search looks for, for saying it is not there: "No line 255 in main.c".

@@ -17,9 +17,9 @@ use super::*;
 /// `<dir>/a.md` from its tab (`reveal`), follows a note's link to `<dir>/sub` in the preview
 /// (`preview`) and the same link in a notebook's markdown cell (`cell`), prints the page a PDF
 /// opens at, which it writes in HOME, from each and from the editor, by a path from home (`page`),
-/// an absolute one (`absolute`) and a wikilink's (`wikilink`), and last clicks the folder's ×
-/// through XTEST and prints whether the heading and the folder are gone (`removed`). Run it under
-/// a scratch HOME.
+/// an absolute one (`absolute`) and a wikilink's (`wikilink`), and the line a link to a heading of
+/// a note there puts the caret on (`heading`), and last clicks the folder's × through XTEST and
+/// prints whether the heading and the folder are gone (`removed`). Run it under a scratch HOME.
 pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
     let app = app.clone();
     let dir = std::fs::canonicalize(dir).map_or(dir.to_string(), |d| d.display().to_string());
@@ -166,10 +166,13 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         // A note's link climbing out of the vault, clicked in its preview.
         let paper = glib::home_dir().join("paper.pdf").display().to_string();
         let _ = std::fs::write(&paper, super::outline::outlined_pdf());
+        let far = glib::home_dir().join("far.md").display().to_string();
+        let _ = std::fs::write(&far, "# Far\n\nbody\n\n## Deep End\n");
         let links = [
             ("page", "[x](~/paper.pdf#page=3)".to_string()),
             ("absolute", format!("[x]({paper}#page=3)")),
             ("wikilink", format!("[[{paper}#page=3]]")),
+            ("heading", "[x](~/far.md#deep-end)".to_string()),
         ];
         let text = links.iter().map(|(_, link)| format!("\n{link}\n"));
         let text = format!("[sub](../../out/sub)\n{}", text.collect::<String>());
@@ -228,7 +231,7 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
             tree.selected().map(|r| r.rel.replace(&dir, "~"))
         );
 
-        // A PDF outside the vault, opened at the page the link names wherever it is followed.
+        // A file outside the vault, opened at the place the link names wherever it is followed.
         let everywhere = (links.iter().enumerate())
             .flat_map(|(n, link)| ["preview", "editor", "cell"].map(|from| (n + 1, link, from)));
         for (n, (what, link), from) in everywhere {
@@ -261,13 +264,15 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
                     app.go_to_definition();
                 }
             }
-            let at = || match app.doc_for(&paper) {
-                Some(Doc::Pdf(pdf)) => Some(pdf.current_page() + 1),
-                _ => None,
+            let opened = || app.doc_for(&paper).or_else(|| app.doc_for(&far));
+            let at = || match opened()? {
+                Doc::Pdf(pdf) => Some(pdf.current_page() + 1),
+                doc => doc.tab().map(|tab| tab.cursor_line() as usize),
             };
-            until("outside", from, 3_000, || at() == Some(3)).await;
+            let place = if *what == "heading" { 5 } else { 3 };
+            until("outside", from, 3_000, || at() == Some(place)).await;
             println!("bench outside {what} {from} {:?}", at());
-            if let Some(doc) = app.doc_for(&paper) {
+            if let Some(doc) = opened() {
                 app.close_page(doc.page());
             }
         }

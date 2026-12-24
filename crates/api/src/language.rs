@@ -55,7 +55,8 @@ pub struct Location {
     pub path: String,
     pub range: Range,
     /// A `#anchor` not represented by `range`, such as a PDF selection or a missing
-    /// heading/block. Missing text anchors leave `range` at the file start.
+    /// heading/block, or a place in a file outside the vault, which nobody has read. Missing text
+    /// anchors leave `range` at the file start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
     /// Nothing is there yet: `path` is the file following the link would create.

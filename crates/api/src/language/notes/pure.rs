@@ -7,6 +7,7 @@ use crate::Result;
 
 use accent_core::fuzzy;
 use accent_core::markdown::{self, LinkKind};
+use accent_core::note::Syntax;
 use accent_core::org;
 use accent_core::path::{self, FileType, basename, parent_dir, stem};
 
@@ -301,6 +302,12 @@ pub(super) fn outside_path(
         }
     }
     (!out.starts_with(root)).then_some(out)
+}
+
+/// Whether digits alone after `link` in `rel` are a line of whatever file it names, as an org file
+/// link's are (`org-link-open-as-file`).
+pub(super) fn names_lines(rel: &str, link: &markdown::Link) -> bool {
+    Syntax::of(rel) == Syntax::Org && link.kind == LinkKind::Markdown
 }
 
 /// Whether `link` in the note `rel` is a markdown path climbing out of the vault, which

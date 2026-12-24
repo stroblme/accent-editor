@@ -1030,15 +1030,25 @@ fn a_link_out_of_the_vault_names_its_absolute_path() {
     assert_eq!(out("a.md", LinkKind::External, "/x"), None);
 }
 
-/// Go to Definition on a link to a PDF outside the vault says the page it names.
+/// Go to Definition on a link to a file outside the vault says the PDF's page or the heading it
+/// names, which the window looks for in the file it opens, and the line an org link's digits do.
 #[test]
-fn a_link_to_a_pdf_outside_the_vault_keeps_its_page() {
+fn a_link_to_a_file_outside_the_vault_keeps_its_place() {
     let outside = tempfile::tempdir().unwrap();
-    let pdf = outside.path().canonicalize().unwrap().join("x.pdf");
-    std::fs::write(&pdf, "%PDF-").unwrap();
-    let pdf = pdf.to_str().unwrap();
+    let dir = outside.path().canonicalize().unwrap();
+    for name in ["x.pdf", "x.md", "x.c"] {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    let beside = dir.file_name().unwrap().display();
+    let dir = dir.to_str().unwrap();
     let vault = tempfile::tempdir().unwrap();
-    std::fs::write(vault.path().join("a.md"), format!("[x]({pdf}#page=3)\n")).unwrap();
+    for (note, link) in [
+        ("a.md", format!("[x]({dir}/x.pdf#page=3)\n")),
+        ("b.md", format!("[[{dir}/x.md#Deep End]]\n")),
+        ("c.org", format!("[[file:../{beside}/x.c::12]]\n")),
+    ] {
+        std::fs::write(vault.path().join(note), link).unwrap();
+    }
     let cache = tempfile::tempdir().unwrap();
     let db = cache.path().join("i.db");
     Index::open(&db)
@@ -1055,13 +1065,20 @@ fn a_link_to_a_pdf_outside_the_vault_keeps_its_page() {
     .unwrap();
     let at = Pos {
         line: 0,
-        character: 1,
+        character: 3,
     };
-    let found = notes.definition("a.md", at).unwrap();
-    assert_eq!(
-        (found[0].path.as_str(), found[0].anchor.as_deref()),
-        (pdf, Some("page=3"))
-    );
+    for (note, file, anchor, line) in [
+        ("a.md", "x.pdf", Some("page=3"), 0),
+        ("b.md", "x.md", Some("Deep End"), 0),
+        ("c.org", "x.c", None, 11),
+    ] {
+        let found = notes.definition(note, at).unwrap().remove(0);
+        assert_eq!(found.path, format!("{dir}/{file}"));
+        assert_eq!(
+            (found.anchor.as_deref(), found.range.start.line),
+            (anchor, line)
+        );
+    }
 }
 
 /// Go to Definition on a link to a folder outside the vault answers its path with a `/` after
