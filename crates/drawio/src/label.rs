@@ -48,12 +48,21 @@ pub struct Block {
     pub above: f64,
     /// How far in its lines start, by the lists and the left margins it stands in.
     pub indent: f64,
+    /// How far before the label's right edge they end, by the right margins.
+    pub right: f64,
     /// Its own `text-align`; `None` for the label's.
     pub align: Option<Align>,
     /// A list item's marker, which stands left of its first line, and its look; an empty one
     /// under `list-style-type: none`.
     pub marker: Option<(String, Marks)>,
+    /// A `<pre>`: in a monospace font, and only its own newlines break its lines.
+    pub pre: bool,
+    /// An `<hr>`, which has no text.
+    pub rule: Option<Rule>,
 }
+
+/// An `<hr>`'s upper and lower line, each so high in its colour.
+pub type Rule = [(f64, Color); 2];
 
 /// A label's blocks, each with the runs of its lines.
 pub fn blocks(runs: &[Run]) -> Vec<(Block, &[Run])> {
@@ -93,7 +102,7 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
 /// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
 /// `white-space: normal` has it, and there is no break at either end.
 pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
-    let mut page = Flow::default();
+    let (mut page, plain) = (Flow::default(), Marks::default());
     let mut rest = html;
     while let Some((c, len)) = html_char(rest) {
         if let Some(comment) = rest.strip_prefix("<!--") {
@@ -110,19 +119,32 @@ pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
             } else if name == "br" {
                 page.begin();
                 line_break(&mut page.runs);
+            } else if name == "hr" {
+                page.open(&tag, size);
+                page.begin();
+                page.close(page.open.len() - 1);
             } else if name == "script" || name == "style" {
                 // Code, not text: skip to the close tag, which is then ignored as unmatched.
                 let end = rest.to_ascii_lowercase().find(&format!("</{name}"));
                 rest = &rest[end.unwrap_or(rest.len())..];
             } else {
                 page.open(&tag, size);
+                // The newline a `<pre>` starts with is none of its text.
+                if name == "pre" {
+                    rest = rest.strip_prefix('\n').unwrap_or(rest);
+                }
             }
         } else {
-            if !c.is_ascii_whitespace() {
+            let pre = page.open.last().is_some_and(|e| e.block.pre);
+            if pre || !c.is_ascii_whitespace() {
                 page.begin();
             }
-            let marks = page.open.last().map(|e| &e.marks);
-            collapse(&mut page.runs, c, marks.unwrap_or(&Marks::default()));
+            let marks = page.open.last().map_or(&plain, |e| &e.marks);
+            match pre {
+                true if c == '\n' => line_break(&mut page.runs),
+                true => append(&mut page.runs, c.encode_utf8(&mut [0; 4]), marks),
+                false => collapse(&mut page.runs, c, marks),
+            }
             rest = &rest[len..];
         }
     }
@@ -146,13 +168,13 @@ pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
 }
 
 /// An open element: how the text in it is set, the margin below it, and for a list its
-/// `list-style-type` and how many items it has so far.
+/// `list-style-type` and the number of its last item.
 struct Element {
     name: String,
     marks: Marks,
     block: Block,
     below: f64,
-    list: Option<(String, u32)>,
+    list: Option<(String, i64)>,
 }
 
 /// An HTML label as it is read: its runs so far, the elements open, innermost last, and at the
@@ -181,7 +203,7 @@ impl Flow {
             marker: self.marker.take(),
             ..set.clone()
         };
-        if block != self.set {
+        if block != self.set || block.rule.is_some() {
             self.set = set;
             self.runs.push(Run::Block(block));
         }
@@ -205,7 +227,8 @@ impl Flow {
         // its own the margin above and below a block, none for a list in a list.
         let depth = self.open.iter().filter(|e| e.list.is_some()).count();
         let (times, margin) = match name {
-            "p" => (1.0, 1.0),
+            "p" | "blockquote" | "pre" => (1.0, 1.0),
+            "hr" => (1.0, 0.5),
             "ul" | "ol" if depth == 0 => (1.0, 1.0),
             "h1" => (2.0, 0.67),
             "h2" => (1.5, 0.83),
@@ -224,7 +247,8 @@ impl Flow {
         if is_block(name) {
             let attrs = attributes(tag.attrs);
             let is_list = matches!(name, "ul" | "ol");
-            let (mut above, mut left) = (below, 0.0);
+            let side = if name == "blockquote" { 40.0 } else { 0.0 };
+            let (mut above, mut left, mut right) = (below, side, side);
             let mut padding = if is_list { 40.0 } else { 0.0 };
             let mut align = attr(&attrs, "align").map(str::to_ascii_lowercase);
             let mut kind = attr(&attrs, "type").map(str::to_string);
@@ -234,6 +258,7 @@ impl Flow {
                 match (property.as_str(), sides.first()) {
                     ("margin", Some(&top)) => {
                         above = top;
+                        right = *sides.get(1).unwrap_or(&top);
                         below = *sides.get(2).unwrap_or(&top);
                         left = *sides.get(3).or(sides.get(1)).unwrap_or(&top);
                     }
@@ -255,17 +280,22 @@ impl Flow {
                 _ => block.align,
             };
             block.indent += left + padding;
+            block.right += right;
+            block.pre |= name == "pre";
+            block.rule = (name == "hr").then(|| rule(&attrs));
+            let number = |name| Some(i64::from(attr(&attrs, name)?.parse::<i32>().ok()?));
             self.edge(above);
             if is_list {
                 let own = match name {
                     "ol" => "decimal",
                     _ => ["disc", "circle", "square"][depth.min(2)],
                 };
-                list = Some((kind.unwrap_or_else(|| own.to_string()), 0));
+                let start = number("start").unwrap_or(1);
+                list = Some((kind.unwrap_or_else(|| own.to_string()), start - 1));
             } else if name == "li" {
                 let list = self.open.iter_mut().rev().find_map(|e| e.list.as_mut());
                 let (of, n) = list.map_or(("disc", 0), |(kind, n)| {
-                    *n += 1;
+                    *n = number("value").unwrap_or(*n + 1);
                     (kind, *n)
                 });
                 let marker = marker(kind.as_deref().unwrap_or(of), n);
@@ -298,16 +328,69 @@ impl Flow {
 }
 
 /// The marker of the item `n` of a list of `kind`, a `list-style-type` or an `<ol type>`.
-// ponytail: letters and Roman numerals are numbers, as draw.io's own editor makes no such list;
-// count in those here if labels turn up that do.
-fn marker(kind: &str, n: u32) -> String {
-    match kind {
-        "none" => String::new(),
-        "disc" => DISC.to_string(),
-        "circle" => CIRCLE.to_string(),
-        "square" => SQUARE.to_string(),
-        _ => format!("{n}. "),
+fn marker(kind: &str, n: i64) -> String {
+    let number = match kind {
+        "none" => return String::new(),
+        "disc" => return DISC.to_string(),
+        "circle" => return CIRCLE.to_string(),
+        "square" => return SQUARE.to_string(),
+        "a" | "lower-alpha" | "lower-latin" if n > 0 => letters(n),
+        "A" | "upper-alpha" | "upper-latin" if n > 0 => letters(n).to_ascii_uppercase(),
+        "i" | "lower-roman" if (1..4000).contains(&n) => roman(n),
+        "I" | "upper-roman" if (1..4000).contains(&n) => roman(n).to_ascii_uppercase(),
+        _ => n.to_string(),
+    };
+    format!("{number}. ")
+}
+
+/// `n` counted in letters: `z` is 26 and `aa` 27.
+fn letters(mut n: i64) -> String {
+    let mut out = String::new();
+    while n > 0 {
+        n -= 1;
+        out.insert(0, char::from(b'a' + (n % 26) as u8));
+        n /= 26;
     }
+    out
+}
+
+fn roman(mut n: i64) -> String {
+    let signs = [
+        "m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i",
+    ];
+    let worth = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    let mut out = String::new();
+    for (sign, worth) in signs.iter().zip(worth) {
+        while n >= worth {
+            out.push_str(sign);
+            n -= worth;
+        }
+    }
+    out
+}
+
+/// The lines of an `<hr>`: in Chromium a gray border a pixel wide, inset, of which `size="1"`
+/// leaves the upper line (`HTMLHRElement`), or the solid one its style gives it.
+fn rule(attrs: &[(String, String)]) -> Rule {
+    let gray = |v| Color::rgb(v, v, v);
+    let lower = if attr(attrs, "size") == Some("1") {
+        0.0
+    } else {
+        1.0
+    };
+    let mut rule = [(1.0, gray(154)), (lower, gray(238))];
+    for (property, value) in declarations(attr(attrs, "style").unwrap_or_default()) {
+        let Some((width, color)) = value.split_once("solid") else {
+            continue;
+        };
+        let color = Color::parse(color.trim()).unwrap_or(gray(128));
+        match property.as_str() {
+            "border" => rule = [(length(width.trim(), 0.0).unwrap_or(3.0), color); 2],
+            "border-style" => rule = rule.map(|(high, _)| (high, color)),
+            _ => {}
+        }
+    }
+    rule
 }
 
 /// The markers a browser draws as shapes, each a character here.
@@ -503,11 +586,22 @@ impl Tag<'_> {
 }
 
 /// The elements that sit on lines of their own.
-// ponytail: `pre` collapses its whitespace like any text, the cells of a table row run together
-// and a quote has no indent. A cell gap, and margins for the two, would draw those as draw.io does.
+// ponytail: the cells of a table row run together. A cell gap would keep them apart, columns
+// would draw them as draw.io does.
 fn is_block(name: &str) -> bool {
     matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
-        || ["div", "p", "ul", "ol", "li", "tr", "blockquote", "pre"].contains(&name)
+        || [
+            "div",
+            "p",
+            "ul",
+            "ol",
+            "li",
+            "tr",
+            "blockquote",
+            "pre",
+            "hr",
+        ]
+        .contains(&name)
 }
 
 impl Marks {
@@ -889,8 +983,8 @@ mod tests {
         Run::Block(Block {
             above,
             indent,
-            align: None,
             marker: marker.map(|m| (m.into(), Marks::default())),
+            ..Block::default()
         })
     }
 
@@ -1036,9 +1130,109 @@ mod tests {
         for (html, runs) in cases {
             assert_eq!(html_runs(html, 10.0, false), runs, "{html}");
         }
+        // A quote is set in on both sides, and `<pre>` keeps its spaces and lines, but for the
+        // newline it starts with.
+        let quote = Block {
+            above: 10.0,
+            indent: 40.0,
+            right: 40.0,
+            ..Block::default()
+        };
+        let code = Block {
+            above: 10.0,
+            pre: true,
+            ..Block::default()
+        };
+        assert_eq!(
+            html_runs(
+                "<blockquote>a</blockquote><pre>\n b\n  c\n</pre>",
+                10.0,
+                false
+            ),
+            [
+                Run::Block(quote),
+                t("a"),
+                Break,
+                Run::Block(code),
+                t(" b"),
+                Break,
+                t("  c"),
+                block(10.0, 0.0, None),
+            ]
+        );
         let runs = html_runs("a<ul><li>b<br>c</li></ul>", 10.0, false);
         let lines: Vec<_> = blocks(&runs).iter().map(|(_, lines)| lines.len()).collect();
         assert_eq!(lines, [1, 3, 0]);
+    }
+
+    /// The rules draw.io's own templates and sidebar write, in the colours Chromium draws them in.
+    #[test]
+    fn a_rule_is_a_block_of_two_lines() {
+        let gray = |v| Color::rgb(v, v, v);
+        let green = Color::rgb(89, 185, 88);
+        let cases = [
+            ("<hr>", 5.0, [(1.0, gray(154)), (1.0, gray(238))]),
+            (
+                "<hr size=\"1\"/>",
+                5.0,
+                [(1.0, gray(154)), (0.0, gray(238))],
+            ),
+            (
+                "<hr size=\"1\" style=\"border-style:solid;\"/>",
+                5.0,
+                [(1.0, gray(128)), (0.0, gray(128))],
+            ),
+            (
+                "<hr style=\"border: 1px solid rgb(89 , 185 , 88); font-size: 14px\">",
+                7.0,
+                [(1.0, green); 2],
+            ),
+        ];
+        for (hr, margin, rule) in cases {
+            let rule = Block {
+                above: margin,
+                rule: Some(rule),
+                ..Block::default()
+            };
+            assert_eq!(
+                html_runs(&format!("a{hr}b"), 10.0, false),
+                [
+                    t("a"),
+                    Break,
+                    Run::Block(rule),
+                    Break,
+                    block(margin, 0.0, None),
+                    t("b"),
+                ],
+                "{hr}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_counts_in_its_type_from_its_start() {
+        let markers = |html: &str| {
+            let runs = html_runs(html, 10.0, false);
+            let blocks = runs.into_iter().filter_map(|run| match run {
+                Run::Block(block) => Some(block.marker?.0),
+                _ => None,
+            });
+            blocks.collect::<String>()
+        };
+        for (list, marked) in [
+            ("<ol type='A' start='26'><li>a<li>b</ol>", "Z. AA. "),
+            (
+                "<ol type='i' start='4'><li>a</li><li>b</li></ol>",
+                "iv. v. ",
+            ),
+            (
+                "<ol style='list-style-type: lower-alpha'><li>a</li><li value='9'>b</li></ol>",
+                "a. i. ",
+            ),
+            ("<ol type='a' start='0'><li>a</li></ol>", "0. "),
+        ] {
+            assert_eq!(markers(list), marked, "{list}");
+        }
     }
 
     #[test]

@@ -1090,11 +1090,11 @@ drill_diagram_loose_picture() {
 }
 
 # A page `accent --export` shrinks to a pixel a unit for `accent-cli mcp`, its 1 wide line on
-# whole pixels of that, a line 0 wide drawn a tenth of a pixel wide and a list's marker left of
-# its item, as draw.io draws them (DESIGN.md, Diagram).
+# whole pixels of that, a line 0 wide drawn a tenth of a pixel wide, a list's marker left of its
+# item and a rule across a class box, as draw.io draws them (DESIGN.md, Diagram).
 drill_diagram_render() {
 	launch 60 ACCENT_BENCH_DIAGRAM=render >"$dir/render"
-	has "$dir/render" 'bench diagram render size=102x1568 line=[255, 0, 255] hairline=true marker=true'
+	has "$dir/render" 'bench diagram render size=102x1568 line=[255, 0, 255] hairline=true marker=true rule=[154]'
 }
 
 # `accent --export` of a diagram of two pages: a PDF of both beside it, an SVG of its first page

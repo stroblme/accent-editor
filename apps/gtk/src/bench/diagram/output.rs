@@ -88,17 +88,19 @@ pub(super) fn export(app: &Rc<App>, rel: &str, dir: &Path) {
 }
 
 /// A page whose drawing is 1568 units tall: a 1 wide box from (1, 1), and inside it one whose line
-/// is 0 wide from (50, 1), and a list from (1, 600).
+/// is 0 wide from (50, 1), a list from (1, 600), and a class box's label from (1, 800).
 const TALL: &str = r#"<mxfile><diagram name="Tall" id="tall"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
 <mxCell id="a" style="fillColor=none;" vertex="1" parent="1"><mxGeometry x="1" y="1" width="100" height="1566" as="geometry"/></mxCell>
 <mxCell id="z" style="fillColor=none;strokeWidth=0;" vertex="1" parent="1"><mxGeometry x="50" y="1" width="40" height="100" as="geometry"/></mxCell>
 <mxCell id="l" value="&lt;ul&gt;&lt;li&gt;a&lt;/li&gt;&lt;/ul&gt;" style="text;html=1;align=left;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="1" y="600" width="90" height="60" as="geometry"/></mxCell>
+<mxCell id="r" value="a&lt;hr size=&quot;1&quot;&gt;b" style="text;html=1;align=left;verticalAlign=top;overflow=fill;" vertex="1" parent="1"><mxGeometry x="1" y="800" width="90" height="60" as="geometry"/></mxCell>
 </root></mxGraphModel></diagram></mxfile>"#;
 
 /// `=render`: [`TALL`] as `accent --export --max-size 1568` draws it for `accent-cli mcp`, a pixel
 /// a unit to keep within 1568 pixels: the red of the first three pixels across the half-way row,
-/// which the 1 wide line covers the middle one of, whether the 0 wide line is drawn, and whether
-/// the list's marker is alone in the half of its 40 units of indent next to the item.
+/// which the 1 wide line covers the middle one of, whether the 0 wide line is drawn, whether the
+/// list's marker is alone in the half of its 40 units of indent next to the item, and the reds
+/// that are not white down the class box right of its text, its rule's one pixel.
 pub(super) fn render(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move { render_tall(&app).await });
@@ -117,12 +119,14 @@ async fn render_tall(app: &Rc<App>) {
     let red = |x: usize, y: usize| bytes[y * stride + x * 4];
     let line: Vec<u8> = (0..3).map(|x| red(x, 784)).collect();
     let ink = |mut xs: Range<usize>| xs.any(|x| (600..660).any(|y| red(x, y) < 255));
+    let rule = (800..860).map(|y| red(60, y)).filter(|&red| red < 255);
     println!(
-        "bench diagram render size={}x{} line={line:?} hairline={} marker={}",
+        "bench diagram render size={}x{} line={line:?} hairline={} marker={} rule={:?}",
         texture.width(),
         texture.height(),
         red(50, 50) < 255,
-        ink(23..42) && !ink(3..23)
+        ink(23..42) && !ink(3..23),
+        rule.collect::<Vec<_>>()
     );
     bench_quit(app);
 }

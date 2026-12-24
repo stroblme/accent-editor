@@ -721,7 +721,15 @@ pub fn prim(
             } else {
                 unit(laid.block.x)
             };
+            // Chromium fills a rule's lines on whole units.
+            let rules = laid.rules.iter().map(|(r, color)| {
+                let (x, y) = (origin.x - left + unit(r.x), origin.y + unit(r.y));
+                let wide = (x + unit(r.w)).round() - x.round();
+                let at = frame.to_content(Point::new(x.round(), y.round()));
+                (Rect::new(at.x, at.y, wide * frame.scale, r.h), *color)
+            });
             let placed = Placed {
+                rules: rules.collect(),
                 origin: frame.to_content(Point::new(origin.x - left, origin.y)),
                 downs: downs.iter().map(|down| down * frame.scale).collect(),
                 anchor: frame.to_content(*anchor),
@@ -1154,21 +1162,24 @@ impl Look {
 }
 
 /// Where a label goes, in content coordinates: its layout's top-left, how far below where the
-/// layout sets them its lines are drawn (each line's own, or one for all), and the point it is
-/// turned about and by how many degrees.
+/// layout sets them its lines are drawn (each line's own, or one for all), its rules' lines, and
+/// the point it is turned about and by how many degrees.
 struct Placed {
     origin: Point,
     downs: Vec<f64>,
+    rules: Vec<(Rect, Color)>,
     anchor: Point,
     rotation: f64,
 }
 
-/// A label laid out at a scale: its parts, the box they take and their first baseline in the
-/// layout's pixels, and in page units each line's top and its font's ascent and descent.
+/// A label laid out at a scale: its parts, its rules' lines in their colours, the box they take
+/// and their first baseline in the layout's pixels, and in page units each line's top and its
+/// font's ascent and descent.
 #[derive(Clone)]
 struct Laid {
     scale: f64,
     parts: Rc<[Part]>,
+    rules: Rc<[(Rect, Color)]>,
     block: Rect,
     baseline: f64,
     tops: Rc<[f64]>,
@@ -1241,6 +1252,9 @@ fn label(
     rotated(snapshot, at.anchor, at.rotation, || {
         with_opacity(snapshot, look.opacity, || {
             look.frame(snapshot, &block, tint);
+            for (line, colour) in &at.rules {
+                snapshot.append_color(&tint.rgba(*colour), &grect(line));
+            }
             let ink = tint.rgba(colour);
             for of in laid.parts.iter() {
                 let layout = &of.layout;
@@ -1421,7 +1435,7 @@ fn lay_out(
     if font.italic {
         desc.set_style(pango::Style::Italic);
     }
-    let lay = |runs: &[Run]| {
+    let lay = |runs: &[Run], pre: bool| {
         let (text, spans) = text_of(runs, |tex, display| {
             math::formula(widget, tex, display, font.size as f32, declared)
         });
@@ -1436,6 +1450,13 @@ fn lay_out(
         if font.underline {
             put(
                 pango::AttrInt::new_underline(pango::Underline::Single).into(),
+                &(0..text.len()),
+            );
+        }
+        if pre {
+            let face = face(widget, "monospace");
+            put(
+                pango::AttrString::new_family(&face).into(),
                 &(0..text.len()),
             );
         }
@@ -1524,29 +1545,38 @@ fn lay_out(
     let (mut width, mut y) = (if *full { room } else { 0.0 }, 0.0);
     // Each part, how much of the width it leaves is before it, and what it takes of that.
     let (mut parts, mut tops, mut baseline) = (Vec::new(), Vec::new(), None);
+    let mut rules = Vec::new();
     for (i, (block, lines)) in blocks.iter().enumerate() {
         y += block.above * scale;
+        let (left, right) = (block.indent * scale, block.right * scale);
+        for (high, color) in block.rule.into_iter().flatten() {
+            // Across the label, whose width is known once its lines are laid out.
+            rules.push((Rect::new(left, y, -left - right, high * scale), color));
+            y += high * scale;
+        }
+        if block.rule.is_some() {
+            continue;
+        }
         // The margin the label ends with.
         if lines.is_empty() && block.marker.is_none() && i + 1 == blocks.len() {
             break;
         }
-        let (layout, spans) = lay(lines);
+        let (layout, spans) = lay(lines, block.pre);
         let align = block.align.unwrap_or(*align);
         layout.set_alignment(match align {
             Align::Left => pango::Alignment::Left,
             Align::Center => pango::Alignment::Center,
             Align::Right => pango::Alignment::Right,
         });
-        let left = block.indent * scale;
         let mut own = pixels(layout.extents().1.width());
-        if *wrap && (alone || own > room - left) {
-            own = room - left;
+        if *wrap && !block.pre && (alone || own > room - left - right) {
+            own = room - left - right;
             layout.set_width(((own * f64::from(pango::SCALE)) as i32).max(1));
             // Words only: draw.io's labels let a word too long for its box run over rather than
             // break it (CSS `word-wrap: normal`).
             layout.set_wrap(pango::WrapMode::Word);
         }
-        width = width.max(left + own);
+        width = width.max(left + own + right);
         let first = tops.len();
         let mut iter = layout.iter();
         tops.push((y + pixels(iter.line_yrange().0)) / scale);
@@ -1560,7 +1590,7 @@ fn lay_out(
             let set_at = |size| {
                 let (text, mut marks) = (marker.clone(), marks.clone());
                 marks.size = Some(size);
-                lay(&[Run::Text { text, marks }]).0
+                lay(&[Run::Text { text, marks }], false).0
             };
             let mut sign = set_at(size);
             let (ink, all) = sign.extents();
@@ -1594,7 +1624,7 @@ fn lay_out(
             at: (left, y),
             first,
         };
-        parts.push((text, share(align), left + own));
+        parts.push((text, share(align), left + own + right));
         y += height;
     }
     let mut block = Rect::new(0.0, 0.0, width, y);
@@ -1604,6 +1634,10 @@ fn lay_out(
     for (part, share, taken) in &mut parts {
         part.at.0 += block.x + *share * (width - *taken).max(0.0);
     }
+    for (line, _) in &mut rules {
+        line.x += block.x;
+        line.w += width;
+    }
     if alone {
         let r = parts.first()?.0.layout.extents().1;
         let [x, y, w, h] = [r.x(), r.y(), r.width(), r.height()].map(pixels);
@@ -1612,6 +1646,7 @@ fn lay_out(
     Some(Laid {
         scale,
         parts: parts.into_iter().map(|(part, ..)| part).collect(),
+        rules: rules.into(),
         block,
         baseline: baseline.unwrap_or_default(),
         tops: tops.into(),
