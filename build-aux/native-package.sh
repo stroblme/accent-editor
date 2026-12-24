@@ -25,8 +25,10 @@ fedora:*)
     setup="dnf install -y make rpm-build"
     install="dnf install -y" ;;
 opensuse/*)
-    setup="zypper --non-interactive install make tar gzip rpm-build"
-    install="zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm" ;;
+    # The image can be a snapshot ahead of the repository, whose -devel packages then ask for older
+    # libraries than it holds; `dup` takes it to the repository's.
+    setup="zypper --non-interactive dup && zypper --non-interactive install make tar gzip rpm-build"
+    install="zypper --non-interactive dup && zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm" ;;
 *)
     echo "No package manager known for $image"
     exit 1 ;;
