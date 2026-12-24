@@ -40,7 +40,7 @@ const NAME: &str = "form-drill.pdf";
 
 /// The page `view` is in as it is on screen, an editor over it included, as `name` under
 /// `ACCENT_BENCH_SHOTS`.
-fn shot(view: &gtk::Widget, name: &str) {
+pub(super) fn shot(view: &gtk::Widget, name: &str) {
     let Ok(dir) = std::env::var("ACCENT_BENCH_SHOTS") else {
         return;
     };
@@ -396,7 +396,7 @@ pub(super) async fn click_field(
 
 /// The check boxes, radio buttons and text fields of the first page of `path` as its file says
 /// them, in `/Annots` order: `name=value`.
-fn filed(path: &std::path::Path) -> String {
+pub(super) fn filed(path: &std::path::Path) -> String {
     let Ok(doc) = accent_core::pdf::PdfDoc::open(path) else {
         return "unreadable".to_string();
     };

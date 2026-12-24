@@ -1,9 +1,108 @@
-//! What a PDF form's field says, found, `ACCENT_BENCH_PDF=found`: by the find bar and by the
-//! Search pane, on a form of its own that it writes into the vault and takes away again.
+//! What a PDF form's fields do beyond taking a value (`pdf_form`), each on a form of its own that
+//! it writes into the vault and takes away again: `ACCENT_BENCH_PDF=comb`, comb fields typed into
+//! at the least zoom, at 100 % and at 400 %, each letter in its cell, pictured being typed into and
+//! filled in as `form-comb-typing-<zoom>.png` and `form-comb-<zoom>.png` under
+//! `ACCENT_BENCH_SHOTS=<dir>`; and `ACCENT_BENCH_PDF=found`, what a field says found by the find
+//! bar and the Search pane.
 
 use super::pdf::{opened, written};
-use super::pdf_form::click_field;
+use super::pdf_form::{click_field, filed, shot};
 use super::*;
+use accent_core::pdf::FormField;
+
+/// A page of three comb fields of five cells, their text set from the left, down the middle and
+/// from the right (`/Q`).
+fn comb_objects() -> Vec<String> {
+    let field = |align: usize, name: &str| {
+        let (bottom, top) = (70 - 25 * align, 90 - 25 * align);
+        format!(
+            "<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/FT/Tx/Ff 16777216/MaxLen 5/T({name})\
+             /Q {align}/DA(/Helv 12 Tf 0 g)/MK<</BC[0 0 0]>>/Rect[20 {bottom} 120 {top}]>>"
+        )
+    };
+    vec![
+        "<</Type/Catalog/Pages 2 0 R/AcroForm 3 0 R>>".to_string(),
+        "<</Type/Pages/Kids[4 0 R]/Count 1>>".to_string(),
+        "<</Fields[5 0 R 6 0 R 7 0 R]/DR<</Font<</Helv 8 0 R>>>>>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 140 100]/Annots[5 0 R 6 0 R 7 0 R]>>".to_string(),
+        field(0, "left"),
+        field(1, "middle"),
+        field(2, "right"),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+    ]
+}
+
+/// Comb fields typed into: at each zoom how far, in pixels, the letter furthest from the middle of
+/// its cell is, one line a zoom, pictured with the last text typed and with all of them filled in.
+pub(super) async fn combs(app: &Rc<App>) {
+    let rel = "form-comb.pdf";
+    let path = app.root().join(rel);
+    let file = accent_pdf::fixtures::document_of(&comb_objects());
+    if let Err(e) = std::fs::write(&path, file) {
+        return println!("bench comb wrote=false {e}");
+    }
+    let Some(pdf) = opened(app, rel).await else {
+        return println!("bench comb no_tab");
+    };
+    let view = pdf.views()[0].clone();
+    let Some(reader) = view.downcast_ref::<pdfview::PdfView>().cloned() else {
+        return;
+    };
+    let Some(fields) = until("fields", "comb fields", 10_000, || pdf.fields_heard(0)).await else {
+        return println!("bench comb no_fields");
+    };
+    // How far the letter furthest from its cell's middle is, the text starting `skipped` cells in.
+    // The margin and where GTK says a letter is are whole pixels, so up to 1.5 is as good as none.
+    let furthest = |f: &FormField, skipped: usize| {
+        let editor = pdf.filling_view()?;
+        let cell = f64::from(f.rect.width() * reader.pixels_per_point()) / 5.0;
+        let buffer = editor.buffer();
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        let off = text.chars().enumerate().map(|(i, c)| {
+            let at = editor.iter_location(&buffer.iter_at_offset(i as i32));
+            let (x, _) = editor.buffer_to_window_coords(gtk::TextWindowType::Widget, at.x(), 0);
+            let wide = editor.create_pango_layout(Some(&c.to_string())).size().0;
+            let wide = f64::from(wide) / f64::from(gtk::pango::SCALE);
+            // Half its spacing stands before every letter but the first of the line.
+            let before = if i == 0 { 0.0 } else { (cell - wide) / 2.0 };
+            let middle = f64::from(x) + before + wide / 2.0;
+            (middle - cell * ((skipped + i) as f64 + 0.5)).abs()
+        });
+        Some(off.fold(0.0, f64::max))
+    };
+    let typed = [
+        ("left", "IIIII", 0),
+        ("left", "WWWWW", 0),
+        ("middle", "Wi", 1),
+        ("right", "iW", 3),
+        ("left", "WiWiW", 0),
+    ];
+    for (zoom, scale) in [("least", 0.1), ("100", 1.0), ("400", 4.0)] {
+        pdf.set_zoom(pdfview::PdfZoom::Scale(scale));
+        glib::timeout_future(Duration::from_secs(1)).await;
+        let mut said = Vec::new();
+        for (name, text, skipped) in typed {
+            let Some(f) = fields.iter().find(|f| f.name == name) else {
+                continue;
+            };
+            click_field(app, &reader, 0, f).await;
+            super::git::xtest(&format!("key ctrl+a; type {text}; sleep 0.2")).await;
+            let off = furthest(f, skipped);
+            said.push(format!("{text}={}", off.is_some_and(|off| off <= 1.5)));
+            println!("bench comb_off zoom={zoom} {text} {off:.2?}");
+            if text == "WiWiW" {
+                shot(&view, &format!("form-comb-typing-{zoom}.png"));
+            }
+            super::git::xtest("key Return; sleep 0.2").await;
+        }
+        println!("bench comb zoom={zoom} in_cells {}", said.join(" "));
+        pdf.flush();
+        written(app).await;
+        shot(&view, &format!("form-comb-{zoom}.png"));
+    }
+    println!("bench comb filled {}", filed(&path));
+    let _ = std::fs::remove_file(&path);
+}
 
 /// A field filled in, on the second page of a form whose first has none, and found: by the find
 /// bar before the save, its box the mark, pictured as `form-found.png`, then by the Search pane,

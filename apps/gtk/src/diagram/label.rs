@@ -46,14 +46,16 @@ pub enum Look {
     Plain { ink: Cell<[u8; 3]>, paper: [u8; 3] },
     /// A PDF form's text field filled in: plain, in the same face at the field's size on screen,
     /// `ink` on `paper`, over the field's box, which it keeps, its text set across as the field
-    /// sets it, on one line or wrapped over several, and at most `max_len` characters long, and
-    /// turned `turn` degrees clockwise, a quarter at a time, as the field's appearance is.
+    /// sets it, on one line, each letter in one of `comb` cells where it has any, or wrapped over
+    /// several, and at most `max_len` characters long, and turned `turn` degrees clockwise, a
+    /// quarter at a time, as the field's appearance is.
     Field {
         ink: [u8; 3],
         paper: [u8; 3],
         align: gtk::Justification,
         multiline: bool,
         max_len: Option<usize>,
+        comb: Option<usize>,
         turn: u16,
     },
 }
@@ -197,7 +199,10 @@ impl<T: 'static> LabelEditor<T> {
             paste,
         });
         if let Look::Field {
-            align, multiline, ..
+            align,
+            multiline,
+            comb,
+            ..
         } = editor.look
         {
             editor.buffer.place_cursor(&editor.buffer.end_iter());
@@ -206,6 +211,17 @@ impl<T: 'static> LabelEditor<T> {
                 true => gtk::WrapMode::WordChar,
                 false => gtk::WrapMode::None,
             });
+            if comb.is_some() {
+                // The margin puts the text across (`comb`).
+                editor.view.set_justification(gtk::Justification::Left);
+                // Weak: the buffer is the editor's.
+                let weak = Rc::downgrade(&editor);
+                editor.buffer.connect_changed(move |_| {
+                    if let Some(editor) = weak.upgrade() {
+                        editor.comb();
+                    }
+                });
+            }
             return editor;
         }
         if !note {
@@ -295,6 +311,7 @@ impl<T: 'static> LabelEditor<T> {
         }
         if let Look::Field { multiline, .. } = self.look {
             self.pad_field(at, px, multiline);
+            self.comb();
         }
     }
 
@@ -320,6 +337,55 @@ impl<T: 'static> LabelEditor<T> {
         };
         self.view.set_top_margin(top.round() as i32);
         self.view.set_bottom_margin(0);
+    }
+
+    /// A comb field's letters each in the middle of its cell, as its appearance sets them, the
+    /// cells the text leaves free before it, after it or round it. A letter's spacing is the room
+    /// its cell has beside it, which Pango puts half before it and half after, but for none before
+    /// the first of the line, where the margin stands in for it.
+    fn comb(&self) {
+        let Look::Field {
+            comb: Some(cells),
+            align,
+            turn,
+            ..
+        } = self.look
+        else {
+            return;
+        };
+        let (place, scale) = (self.place.get(), self.px.get() / self.font_size.get());
+        let across = if turn % 180 == 0 { place.w } else { place.h };
+        let cell = across * scale / cells as f64;
+        let room = |c: char| {
+            let letter = self.view.create_pango_layout(Some(&c.to_string()));
+            cell - f64::from(letter.size().0) / f64::from(pango::SCALE)
+        };
+        let (start, end) = self.buffer.bounds();
+        let text = self.buffer.text(&start, &end, false);
+        self.buffer.remove_all_tags(&start, &end);
+        // A tag a cell, kept in the buffer's table for the next letter there.
+        let table = self.buffer.tag_table();
+        for (i, c) in (0..).zip(text.chars()) {
+            let name = format!("cell-{i}");
+            let tag = table.lookup(&name).unwrap_or_else(|| {
+                let tag = gtk::TextTag::new(Some(&name));
+                table.add(&tag);
+                tag
+            });
+            tag.set_letter_spacing((room(c) * f64::from(pango::SCALE)) as i32);
+            let at = |i| self.buffer.iter_at_offset(i);
+            self.buffer.apply_tag(&tag, &at(i), &at(i + 1));
+        }
+        let free = cells.saturating_sub(text.chars().count());
+        let before = match align {
+            gtk::Justification::Center => free / 2,
+            gtk::Justification::Right => free,
+            _ => 0,
+        };
+        let first = text.chars().next().map_or(cell, room) / 2.0;
+        let margin = (before as f64 * cell + first).round() as i32;
+        self.view.set_left_margin(margin);
+        self.view.set_right_margin(0);
     }
 
     /// Typed text's box: its widest line across, as it is shown, and never smaller than the text

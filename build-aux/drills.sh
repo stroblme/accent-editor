@@ -390,6 +390,18 @@ drill_pdf_form() {
 		'bench form turned ticked turned="turned" tick=true up="up" flipped="flipped"'
 }
 
+# Comb fields typed into at the least zoom, at 100 % and at 400 %, each letter in the middle of its
+# cell to the pixel, however the field sets its text across (DESIGN.md, PDF Forms).
+drill_pdf_comb() {
+	test -e "$pdfium" || { echo "SKIPPED the PDF comb drill: no libpdfium"; return 0; }
+	launch 90 ACCENT_BENCH_PDF=comb >"$dir/comb"
+	has "$dir/comb" \
+		'bench comb zoom=least in_cells IIIII=true WWWWW=true Wi=true iW=true WiWiW=true' \
+		'bench comb zoom=100 in_cells IIIII=true WWWWW=true Wi=true iW=true WiWiW=true' \
+		'bench comb zoom=400 in_cells IIIII=true WWWWW=true Wi=true iW=true WiWiW=true' \
+		'bench comb filled left="WiWiW" middle="Wi" right="iW"'
+}
+
 # A field on a form's second page filled in and found: by the find bar before the save, its box the
 # mark, by the Search pane once it is saved, whose row opens that page, and by neither once it is
 # undone (DESIGN.md, PDF Forms).

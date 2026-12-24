@@ -494,6 +494,7 @@ impl PdfTab {
         let FieldKind::Text {
             value,
             multiline,
+            comb,
             max_len,
             align,
             da,
@@ -519,6 +520,7 @@ impl PdfTab {
             },
             multiline: *multiline,
             max_len: *max_len,
+            comb: max_len.filter(|_| *comb),
             turn: field.turn,
         };
         let r = field.rect;
@@ -790,6 +792,11 @@ impl PdfTab {
         let editor = self.filling.borrow().clone()?;
         let (at, _, px) = editor.at();
         Some((at, px, editor.has_focus()))
+    }
+
+    /// The text view of the field's editor.
+    pub fn filling_view(&self) -> Option<sourceview5::View> {
+        Some(self.filling.borrow().as_ref()?.view().clone())
     }
 
     /// The name of the field the keyboard is on.
