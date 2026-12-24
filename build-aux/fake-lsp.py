@@ -2,7 +2,7 @@
 """A language server answering completion, the same three items wherever it is asked: what
 `ACCENT_BENCH_COMPLETE=code:` drives the popup against, so the drill does not depend on a real
 server's ranking, its indexing or its version. With `--calls FILE` it also answers a call
-hierarchy and implementations from that file, which `apps/cli/tests/mcp.rs` holds `explore`'s
+hierarchy and implementations from that file, which `apps/cli/tests/mcp/explore.rs` holds `explore`'s
 `precise` mode against.
 With `--inline TEXT` it suggests TEXT as ghost text wherever it is asked, standing in for merl
 in `make screenshots` and the ghost on/off test. With `--notebook` it keeps what it is sent and answers about it, for
