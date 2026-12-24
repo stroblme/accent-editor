@@ -259,9 +259,11 @@ fn theme_css(fg: gdk::RGBA, bg: &str, accent: gdk::RGBA, font: &str, share: Opti
          /* A footnote's number leads its first line. */\n\
          .footnote-definition-label {{ float: left; margin-right: 0.4em; }}\n\
          /* A height a picture's tag gives alone is its own; beside a width, which the page may\n\
-            hold to its own, the picture keeps its shape. */\n\
+            hold to its own, the picture keeps its shape, as it does inside a height whose\n\
+            width the page holds. */\n\
          img {{ max-width: 100%; }}\n\
          img:not([height]), img[width] {{ height: auto; }}\n\
+         img[height]:not([width]) {{ object-fit: contain; }}\n\
          /* A display formula's box is its ink: unlike a line of prose it carries none of the\n\
             half-leading `line-height: 1.6` gives, so two of them would sit closer together than\n\
             two paragraphs, and two in one paragraph would touch. 1.2em of the prose is what a\n\
@@ -494,6 +496,8 @@ mod tests {
         for rule in [
             "img { max-width: 100%; }",
             "img:not([height]), img[width] { height: auto; }",
+            // Where its width by its shape passes the page, which holds it, it keeps its shape.
+            "img[height]:not([width]) { object-fit: contain; }",
         ] {
             assert!(css.contains(rule), "{rule} in {css}");
         }

@@ -538,9 +538,11 @@ ${if (diagrams(body)) mermaid(if (bg.dark()) "dark" else "neutral") else ""}
   a { color: ${accent.css()}; text-decoration: none; }
   h1,h2,h3,h4,h5,h6 { line-height: 1.25; margin: 1.4em 0 0.5em; }
   h1 { font-size: 1.6em } h2 { font-size: 1.4em } h3 { font-size: 1.2em }
-  /* A height a picture's tag gives alone is its own, as in the desktop's exported page. */
+  /* A height a picture's tag gives alone is its own, as in the desktop's exported page, and the
+     picture keeps its shape inside it where the page holds its width. */
   img { max-width: 100%; }
   img:not([height]), img[width] { height: auto; }
+  img[height]:not([width]) { object-fit: contain; }
   pre, code { font-family: ui-monospace, monospace; font-size: 0.9em; }
   pre { overflow-x: auto; padding: 12px 0; }
   blockquote { margin: 1em 0; padding-left: 12px; border-left: 2px solid ${accent.css()}; }

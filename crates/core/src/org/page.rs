@@ -1412,7 +1412,7 @@ Left out.
         );
         for want in [
             "<img src=\"a%20b.png\" alt=\"\" width=\"300\">",
-            "<img src=\"c.png\" alt=\"\" style=\"height: 40px\"> and \
+            "<img src=\"c.png\" alt=\"\" height=\"40\"> and \
              <img src=\"d.png\" alt=\"\" />",
             "<img src=\"e.png\" alt=\"\" />",
         ] {

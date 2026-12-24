@@ -1017,7 +1017,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A note's raw HTML is unwrapped (user decision 2026-10-22): its tags are dropped and their text shown, a `<p>` or a `<div>` breaking the paragraph; `<b>`, `<i>`, `<u>`, `<sub>`, `<sup>`, `<small>`, `<kbd>` and `<br>` style or break the text, a `<br>` alone in a block is an empty line, `<img>` is a picture, `<iframe>` and `<video>` a link to their source, and a comment, `<style>` and `<script>` show nothing.
   An `<a href>` is a link as Markdown's is, around text or a picture, under the same rules for what a click opens and how it is shown, and it ends with the paragraph, item or cell it is in where its `</a>` is missing.
   An `<img>` takes the `width` and `height` it gives in whole pixels, one alone giving the other by the picture's shape and neither past the page, while a percentage or a CSS length is left out.
-  The HTML export and Android's page leave the attributes to the browser, a `height` alone among them.
+  The HTML export and Android's page leave the attributes to the browser, a `height` alone among them, whose picture keeps its shape inside that height where its width would pass the page.
   An SVG shown larger than its own size is drawn again at the size it shows at, so it stays as sharp as one at its own.
   A block with `align="center"` (or `text-align: center`) is centred, and a `<div>` so set centres the markdown up to its `</div>` as well, as a README's title and badges stand (`Node::Center`).
   A `<span>` sets small capitals (`font-variant: small-caps`) or a whole line in the middle or at the right (`display: block; text-align: right`), as an ebook's note has them, and any other shows its text alone.

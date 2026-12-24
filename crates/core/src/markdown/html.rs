@@ -25,12 +25,12 @@ fn esc_attr(s: &str) -> String {
 
 /// A picture's tag at the address `src`, with `attrs` and in the `size` a note asks for. The
 /// stylesheets' `height: auto`, which has a picture held to the page's width shrink whole, wins
-/// over a `height` attribute, so a height beside a width is given as the picture's shape.
+/// over a `height` attribute beside a width, so that height is given as the picture's shape.
 fn img(src: &str, attrs: &str, size: Asked) -> String {
     let size = match size {
         (Some(w), Some(h)) => format!(" width=\"{w}\" style=\"aspect-ratio: {w} / {h}\""),
         (Some(w), None) => format!(" width=\"{w}\""),
-        (None, Some(h)) => format!(" style=\"height: {h}px\""),
+        (None, Some(h)) => format!(" height=\"{h}\""),
         (None, None) => String::new(),
     };
     format!("<img src=\"{src}\"{attrs}{size}>")
