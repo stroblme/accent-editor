@@ -1106,7 +1106,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Export as PDF… writes that PDF (`Note.pdf`), and Print… hands the same PDF to the print dialog through `~/.cache/accent/print/`, as a PDF's tab hands its copy.
   It is laid out on Preferences' Paper Size, the locale's paper for Automatic, inside 20 mm margins, in the Preview Font at its point size, with no page number, header or title line, and its front matter is left out.
   Its outline holds the headings nested by level, and its title is the note's.
-  A link out of the vault and one to an anchor of the note, a heading, a footnote or a `^id`, are links on paper, while a link into the vault, a wikilink and a tag keep the preview's look in the accent but go nowhere (user decision 2026-11-29).
+  A link to the web and one to an anchor of the note, a heading, a footnote or a `^id`, are links on paper, while a link to a file, a wikilink and a tag keep the preview's look in the accent but go nowhere (user decision 2026-11-29).
   A saved search is its query as code under its caption, a mermaid diagram its code under its caption, a picture on the web its alt text dimmed, and code takes Light's colours whatever the theme.
 - On paper a line is never cut and the room above a page's first line is dropped, and a heading or a caption never ends a page unless it and what follows it do not fit on one together.
   A code block, a table and a conflict block go to the next page whole where they fit on one, and one taller than a page is cut between its lines or rows, a table's head again on top of each page and a box square at the cut.
@@ -1115,7 +1115,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The status bar counts the pages as they are drawn ("Exporting Note.pdf… 3/40 pages", "Printing Note.md… 3/40 pages") beside a Stop, Print… then waits on the dialog, and a toast says an export is done ("Exported Note.pdf"), with Open on it (Status bar).
 - Core writes the HTML page's body (`note::Syntax::to_html_file`), the writer the preview and Android use; the window adds the stylesheet, the vault's images as `data:` URIs, those of the note's own `<img>` tags among them, a draw.io diagram as the SVG of its page and a callout's icon as the theme's SVG, and leaves the formulas as MathML for the browser to lay out and a mermaid diagram as its code block.
   It carries no script: the note's own `<script>` is taken out, and a policy over whatever is left runs none.
-  A link out of the vault and one to a heading of the same note are kept, while a link into the vault, a wikilink and a tag mean nothing outside the app, so they keep the preview's look in the accent but go nowhere, as on paper (user decision 2026-11-29).
+  A link to the web and one to a heading of the same note are kept, while a link to a file, a wikilink and a tag mean nothing outside the app, so they keep the preview's look in the accent but go nowhere, as on paper (user decision 2026-11-29).
+  That holds for a file outside the vault too (`~/x.pdf`), since its path names nothing on another computer.
 - Open in Browser opens the page in the system browser.
   The page waits in `~/.cache/accent/browser/`, named after the note, and loads nothing from outside itself, so a web image stays blocked, as on screen.
 - Printed from a browser, the page takes the paper's width inside the browser's margins; a code line wraps rather than running off the page; a heading never ends a page, and a code block, a table, an image, a display formula or a conflict block is not cut where it fits on one.
