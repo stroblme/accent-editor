@@ -93,7 +93,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **A shared index**: the app, `accent-cli` and `accent-cli mcp` open a vault's one index file together, each with a worker and a watcher of its own — a second file would be a second cold index of the vault.
   A row is written as the transaction writing it finds it, never as the walk's diff saw it, so a note the other process indexed in between is rewritten rather than added twice; and the watcher's news of a file whose row is already up to date reaches the window unless the file is as this process's own last write left it (`Worker::mine`), the other process having taken the change in first.
   A save hands the worker the etag it left, which the worker holds before it reads anything else in the batch: a late echo of an earlier change, read after the save landed, finds the save and is no news either.
-  Which of a new or an edited file it was the index cannot say, so its folder's listing is news as well.
+  A file whose row the other process added counts as added here too, on the first news of it (`Worker::arrived`, 2026-12-24).
+  Row ids count up and are never given out twice, so the rows added since the worker last looked are the ones above the newest it knew.
+  A file the other process moved first has a new row as well, and is told from a temporary renamed into place by its last write being more than ten seconds old.
   An index a newer build wrote is refused and never deleted under it.
   An older build still holding an index a newer one has replaced goes on reading and writing its own unlinked copy until it is restarted, and a connection it opens anew is refused, so a schema bump never mixes rows in one file.
   One opener at a time decides whether the file stays, under a lock beside it, so two openers of a stale index never delete each other's new one.

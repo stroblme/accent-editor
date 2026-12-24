@@ -108,6 +108,31 @@ impl Index {
         Ok(out)
     }
 
+    /// The newest row there is, 0 for none.
+    pub fn newest_row(&self) -> Result<i64> {
+        let newest = "SELECT COALESCE(MAX(id), 0) FROM files";
+        Ok((self.conn.prepare_cached(newest)?).query_row([], |r| r.get(0))?)
+    }
+
+    /// The files whose rows came after `row`, oldest first, whichever process sharing the index
+    /// added them, and the newest row now. A file opened that the walk leaves out
+    /// ([`keep_opened`](Self::keep_opened)) is none: it was there before its row.
+    pub fn added_since(&self, row: i64) -> Result<(Vec<String>, i64)> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT id, rel_path, kind = ?2 OR rel_path IN (SELECT rel_path FROM opened)
+               FROM files WHERE id > ?1 ORDER BY id",
+        )?;
+        let (mut added, mut newest) = (Vec::new(), row);
+        let mut rows = st.query(params![row, FileKind::Dir.as_i64()])?;
+        while let Some(r) = rows.next()? {
+            newest = r.get(0)?;
+            if !r.get::<_, bool>(2)? {
+                added.push(r.get(1)?);
+            }
+        }
+        Ok((added, newest))
+    }
+
     /// The row other than `rel` whose file is `(dev, ino)`: the path the index keeps a file under
     /// that `rel` is a second path to.
     pub fn holder(&self, dev: u64, ino: u64, rel: &str) -> Result<Option<String>> {

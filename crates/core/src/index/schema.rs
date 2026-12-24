@@ -1,7 +1,7 @@
 //! The tables, and the knobs that shape how they are filled.
 
 /// Bump on any schema change: `Index::open_or_rebuild` then deletes the cache and starts a new one.
-pub(super) const SCHEMA_VERSION: i64 = 25;
+pub(super) const SCHEMA_VERSION: i64 = 26;
 
 /// Maximum indexed body size for non-markdown files. Stricter than [`crate::fs::MAX_TEXT`]
 /// because indexing repeatedly consumes database space and FTS query work, whereas opening a
@@ -18,7 +18,9 @@ pub(super) const OPENED_CAP: usize = 100;
 
 pub(super) const SCHEMA: &str = r#"
 CREATE TABLE files(
-    id           INTEGER PRIMARY KEY,
+    -- Counts up and is never given out twice, so a row's says which others came before it: what
+    -- tells a file another process added from one it edited (`Index::added_since`).
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
     rel_path     TEXT UNIQUE NOT NULL,
     parent_dir   TEXT NOT NULL,
     canonical    TEXT NOT NULL,

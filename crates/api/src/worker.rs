@@ -62,6 +62,8 @@ pub(crate) fn spawn(
         dangling: BTreeSet::new(),
         stop,
         walked: false,
+        newest: 0,
+        arrived: Vec::new(),
         burst: Vec::new(),
         burst_ends: None,
         paused: false,
@@ -103,6 +105,10 @@ const WALK_FLOOR: Duration = Duration::from_secs(2);
 /// sync or a folder copied in goes over; and a burst of ten takes at most a fifth of the fifty
 /// files the window keeps as used.
 const BULK_ADDED: usize = 10;
+
+/// How long after its last write a temporary takes the name it was written for, at most: a file
+/// renamed later is one that was moved ([`Worker::moved`]).
+const TEMPORARY: Duration = Duration::from_secs(10);
 
 /// What `stop` says: walk on.
 pub(crate) const RUN: u8 = 0;
@@ -217,6 +223,12 @@ struct Worker {
     /// Whether a walk of the whole vault has finished since the worker started. Before one, a row
     /// added is a file the index had not reached yet rather than a new one ([`Event::FilesAdded`]).
     walked: bool,
+    /// The newest row of the index at the last [`look`](Self::look).
+    newest: i64,
+    /// The files added to the index since the opening walk that no news has named here yet, which
+    /// another process sharing it took in first: each is new on its first news
+    /// ([`Event::FilesAdded`]).
+    arrived: Vec<String>,
     /// The files added by batches that follow each other less than a [`DEBOUNCE`] apart, as the
     /// parts the debouncer hands a checkout over in do: told as added at once
     /// ([`Event::FilesAdded`]) and counted as used together once no more have come for a debounce
@@ -483,7 +495,7 @@ impl Worker {
             if let Msg::Fs(VaultEvent::Renamed { from, to }) = msg
                 && let (Some(from), Some(to)) = (self.rel(from), self.rel(to))
             {
-                if self.moved(&from) {
+                if self.moved(&from, &to) {
                     moved.insert(to.clone());
                 }
                 self.renamed(from, to);
@@ -729,6 +741,10 @@ impl Worker {
                 }
             },
         );
+        match self.walked {
+            true => self.look(),
+            false => self.newest = self.index.newest_row().unwrap_or(self.newest),
+        }
         // A pause has done its work either way, and one that arrived as the walk ended must not
         // be waiting for the next one. A close stays: nothing walks again.
         let _ = self
@@ -777,10 +793,13 @@ impl Worker {
                 for rel in std::mem::take(&mut stats.changed) {
                     self.emit_changed(rel, &aliases);
                 }
+                // Those another process sharing the index took in before the walk came to them too.
+                let (here, elsewhere): (Vec<String>, Vec<String>) =
+                    (std::mem::take(&mut self.arrived).into_iter())
+                        .partition(|rel| stats.dir.is_empty() || is_under(rel, &stats.dir));
+                self.arrived = elsewhere;
                 added.extend(
-                    std::mem::take(&mut stats.added_files)
-                        .into_iter()
-                        .filter(|rel| !moved.iter().any(|to| is_under(rel, to))),
+                    (here.into_iter()).filter(|rel| !moved.iter().any(|to| is_under(rel, to))),
                 );
                 self.emit_added(added);
                 self.walked |= stats.dir.is_empty() && !stats.stopped;
@@ -996,7 +1015,7 @@ impl Worker {
             }
             VaultEvent::Renamed { from, to } => {
                 if let (Some(from), Some(to)) = (self.rel(&from), self.rel(&to)) {
-                    if self.moved(&from) {
+                    if self.moved(&from, &to) {
                         b.moved.insert(to.clone());
                     }
                     let aliased = self.aliases_under(&from);
@@ -1176,6 +1195,21 @@ impl Worker {
         // The links the file holds and the ones its names answer to are resolved as it goes, in a
         // few index lookups: a pass over every link is 0.1–0.35 s a batch at `make vault`.
         let change = self.index.update_file(&self.root, rel);
+        // Whether this added its row or another process sharing the index did, this being the
+        // first news of it here: a new file, unless it was rewritten or moved here.
+        self.look();
+        let known = self.arrived.len();
+        self.arrived.retain(|arrived| arrived != rel);
+        if self.arrived.len() < known
+            && matches!(
+                change,
+                Ok(Change::Added(_) | Change::Updated(_) | Change::Unchanged)
+            )
+            && !b.removed.contains(rel)
+            && !b.moved.iter().any(|to| is_under(rel, to))
+        {
+            b.added.push(rel.to_string());
+        }
         if let Ok(Change::Added(FileKind::Pdf) | Change::Updated(FileKind::Pdf)) = change {
             b.pdfs = true;
         }
@@ -1185,12 +1219,6 @@ impl Worker {
                 if kind == FileKind::Dir {
                     b.rewatch = true;
                     b.made.push(rel.to_string());
-                }
-                let new = kind != FileKind::Dir
-                    && !b.removed.contains(rel)
-                    && !b.moved.iter().any(|to| is_under(rel, to));
-                if new {
-                    b.added.push(rel.to_string());
                 }
                 // A path this batch removed and is seeing again was rewritten, not created:
                 // whoever has it open has to reload it.
@@ -1240,7 +1268,7 @@ impl Worker {
     /// Handle watcher events whose disk state already matches the index. They may
     /// echo our own write, a scan, or another process sharing the index. Only our
     /// saved etag distinguishes an own-write echo; scans may be reported twice.
-    /// Always refresh the folder listing because the event cannot identify a new file.
+    /// Always refresh the folder listing, the file being new or not.
     fn unchanged(&mut self, rel: &str, b: &mut Batch) {
         let path = self.root.join(rel);
         if !path.exists() || self.mine(rel) {
@@ -1288,6 +1316,18 @@ impl Worker {
             self.emit(Event::FileChanged(alias.clone()));
         }
         self.emit(Event::FileChanged(rel));
+    }
+
+    /// Take note of the files added to the index since the last look, by this worker or another
+    /// process sharing it ([`Worker::arrived`]).
+    fn look(&mut self) {
+        match self.index.added_since(self.newest) {
+            Ok((added, newest)) => {
+                self.arrived.extend(added);
+                self.newest = newest;
+            }
+            Err(e) => self.fail("looking for new files", e),
+        }
     }
 
     /// Tell the window of `added`, the files one batch and its walk added ([`Event::FilesAdded`]),
@@ -1348,13 +1388,20 @@ impl Worker {
             && (is_note(rel) || !walk::ignored_file(&self.root, rel))
     }
 
-    /// Whether a rename from `from` brings no new file: a move of one the index held that would
-    /// count, or SyncTeX's `(busy)` file taking its name, which is the build's whatever it is
-    /// called. A temporary nobody indexed, or a hidden one (rsync's `.name.XXXXXX`), renamed into
-    /// place, is a file written.
-    fn moved(&self, from: &str) -> bool {
-        from.ends_with("(busy)")
-            || (matches!(self.index.get_file(from), Ok(Some(_))) && self.counts(from))
+    /// Whether the rename of `from` to `to` brings no new file: a move of one the index held that
+    /// would count, or SyncTeX's `(busy)` file taking its name, which is the build's whatever it
+    /// is called. A temporary nobody indexed, or a hidden one (rsync's `.name.XXXXXX`), renamed
+    /// into place, is a file written. Another process sharing the index may have taken the move in
+    /// first, `from` gone from it, which reads as such a temporary but for when it was written.
+    fn moved(&self, from: &str, to: &str) -> bool {
+        let written = || std::fs::metadata(self.root.join(to)).and_then(|m| m.modified());
+        let held = || match self.index.get_file(from) {
+            Ok(Some(_)) => true,
+            _ => (written().ok())
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|ago| ago > TEMPORARY),
+        };
+        from.ends_with("(busy)") || (self.counts(from) && held())
     }
 
     /// The vault's aliases as `(row, alias)`.

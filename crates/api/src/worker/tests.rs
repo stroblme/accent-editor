@@ -347,6 +347,124 @@ fn a_burst_handed_over_in_parts_is_counted_whole() {
     worker.join().unwrap();
 }
 
+/// A file another process sharing the index took in first is as new here as one this worker takes
+/// in: added on the first news of it, written since or not, on its own or in a folder the news
+/// asks to walk. An edit it took in first, or a move, of a file or of a folder, brings no new
+/// file, while a temporary's rename does. The other process is a second connection the test
+/// writes through before it hands the news over.
+#[test]
+fn a_file_another_process_indexed_first_is_added() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let path = |rel: &str| root_path.join(rel);
+    let write = |rel: &str, text: &str| {
+        std::fs::create_dir_all(path(rel).parent().unwrap()).unwrap();
+        std::fs::write(path(rel), text).unwrap();
+    };
+    write("Old.md", "old\n");
+    write("Folder/In.md", "in\n");
+    // Neither was written moments ago, as a temporary is.
+    for rel in ["Old.md", "Folder"] {
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let file = std::fs::File::open(path(rel)).unwrap();
+        file.set_modified(long_ago).unwrap();
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("index.db");
+    let (tx, rx) = channel();
+    let (events, event_rx) = channel();
+    let worker = spawn(
+        root_path.clone(),
+        Index::open(&db).unwrap(),
+        rx,
+        tx.clone(),
+        events,
+        false,
+        Arc::new(AtomicU8::new(RUN)),
+        Arc::new(Ignored::new(PathBuf::new())),
+        None,
+        Files::default(),
+    )
+    .unwrap();
+    assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
+    let mut other = Index::open(&db).unwrap();
+    // The files added and those changed by news of `news`, the inbox empty again.
+    let heard = |news: Vec<VaultEvent>| {
+        tx.send(Msg::Watched(news)).unwrap();
+        // Behind the news and the walk it may ask for.
+        for _ in 0..2 {
+            let (reply, settled) = channel();
+            tx.send(Msg::Settled(reply)).unwrap();
+            settled.recv().unwrap();
+        }
+        let (mut added, mut changed) = (Vec::new(), Vec::new());
+        for e in event_rx.try_iter() {
+            match e {
+                Event::FilesAdded(rels) => added.extend(rels),
+                Event::FileChanged(rel) => changed.push(rel),
+                _ => {}
+            }
+        }
+        (added, changed)
+    };
+    let changed = |rel: &str| VaultEvent::Changed(path(rel));
+    let renamed = |from: &str, to: &str| VaultEvent::Renamed {
+        from: path(from),
+        to: path(to),
+    };
+    let none = Vec::<String>::new();
+
+    write("New.md", "new\n");
+    other.update_file(&root_path, "New.md").unwrap();
+    assert_eq!(heard(vec![changed("New.md")]).0, ["New.md"], "a new file");
+    for rel in ["New.md", "Old.md"] {
+        write(rel, "edited since\n");
+        other.update_file(&root_path, rel).unwrap();
+        let (added, news) = heard(vec![changed(rel)]);
+        assert_eq!(
+            (added, news),
+            (none.clone(), vec![rel.to_string()]),
+            "an edit"
+        );
+    }
+    write("Twice.md", "one\n");
+    other.update_file(&root_path, "Twice.md").unwrap();
+    write("Twice.md", "one and two\n");
+    assert_eq!(
+        heard(vec![changed("Twice.md"), changed("Twice.md")]).0,
+        ["Twice.md"],
+        "a new file written again before its news came"
+    );
+    write("Fresh/In.md", "in\n");
+    for rel in ["Fresh", "Fresh/In.md"] {
+        other.update_file(&root_path, rel).unwrap();
+    }
+    assert_eq!(heard(vec![changed("Fresh")]).0, ["Fresh/In.md"], "a folder");
+
+    let file = std::fs::File::open(path("Old.md")).unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    for (from, to) in [("Old.md", "Moved.md"), ("Folder", "Box")] {
+        std::fs::rename(path(from), path(to)).unwrap();
+        other.remove_file_batched(from).unwrap();
+        other.update_file(&root_path, to).unwrap();
+        if to == "Box" {
+            other.update_file(&root_path, "Box/In.md").unwrap();
+        }
+        assert_eq!(heard(vec![renamed(from, to)]).0, none, "a move to {to}");
+    }
+    write("Report.md.tmp", "report\n");
+    std::fs::rename(path("Report.md.tmp"), path("Report.md")).unwrap();
+    other.update_file(&root_path, "Report.md").unwrap();
+    assert_eq!(
+        heard(vec![renamed("Report.md.tmp", "Report.md")]).0,
+        ["Report.md"],
+        "a temporary renamed into place"
+    );
+    tx.send(Msg::Shutdown).unwrap();
+    worker.join().unwrap();
+}
+
 /// Depends on real inotify events.
 #[test]
 fn external_write_emits_file_changed_and_becomes_searchable() {
@@ -877,6 +995,15 @@ fn a_write_through_another_vault_on_the_same_index_reaches_this_one() {
         )
         .is_some(),
         "the new note never reached the other vault's tree"
+    );
+    assert!(
+        wait_for(
+            &events,
+            |e| matches!(e, Event::FilesUsed(rels) if rels == &["New.md"]),
+            BUDGET
+        )
+        .is_some(),
+        "the new note did not count as new in the other vault"
     );
     let changed =
         |rel: &'static str| move |e: &Event| matches!(e, Event::FileChanged(p) if p == rel);
