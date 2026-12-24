@@ -302,14 +302,14 @@ impl Compare {
         });
     }
 
-    /// Draw pair `pair` on a worker, then go to its first change (`Some(true)`), its last
-    /// (`Some(false)`) or nowhere.
+    /// Draw pair `pair` on a worker, fitted where it is another one, then go to its first change
+    /// (`Some(true)`), its last (`Some(false)`) or nowhere.
     fn show_pair(self: &Rc<Self>, pair: usize, then: Option<bool>) {
         let Some(read) = self.read.borrow().clone() else {
             return;
         };
         let asked = count(&self.draws);
-        self.pair.set(pair);
+        let fit = self.pair.replace(pair) != pair;
         self.select_quietly(pair);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -319,7 +319,7 @@ impl Compare {
                 return;
             };
             if let Some(drawn) = drawn {
-                compare.drawn(drawn, true);
+                compare.drawn(drawn, fit);
                 let n = compare.marked.borrow().order.len();
                 if let Some(forward) = then.filter(|_| n > 0) {
                     compare.go_to(if forward { 0 } else { n - 1 });
@@ -565,6 +565,11 @@ impl Compare {
     /// changed.
     pub fn redeclare(&self) {
         self.view.set_files(self.pictures(self.side()));
+    }
+
+    /// Draw both versions again, their library shapes now downloaded.
+    pub fn redraw(self: &Rc<Self>) {
+        self.show_pair(self.pair.get(), None);
     }
 
     /// Read each version's pictures at its revision, the old one first, or from today's files

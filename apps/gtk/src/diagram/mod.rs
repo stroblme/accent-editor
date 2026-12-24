@@ -20,6 +20,7 @@ mod link;
 pub(crate) mod paint;
 mod props;
 pub(crate) mod render;
+mod shapes;
 pub(crate) mod sharp;
 mod strip;
 mod style;
@@ -61,6 +62,8 @@ pub struct DiagramTab {
     banner: adw::Banner,
     /// "This diagram contains web images", while it does and the reader has not said Load.
     web_banner: adw::Banner,
+    /// "This diagram uses shapes from draw.io's libraries", while files of theirs are missing.
+    shapes_banner: adw::Banner,
     /// Permission to download web images, granted here or restored from the window's
     /// `web_images` session state.
     web: Cell<bool>,
@@ -128,6 +131,8 @@ pub struct DiagramTab {
     on_options: TabHook,
     /// The web banner's Load.
     on_web: TabHook,
+    /// The shapes banner's Download.
+    on_shapes: TabHook,
     /// Something to tell the reader in a toast: what was copied, or that there was nothing to
     /// paste.
     on_toast: TextHook,
@@ -172,9 +177,12 @@ pub fn open(
         .title("This diagram contains web images")
         .button_label("Load")
         .build();
+    let shapes_banner = adw::Banner::new("This diagram uses shapes from draw.io's libraries");
     let host = gtk::Box::new(gtk::Orientation::Vertical, 0);
     host.append(&banner);
     host.append(&web_banner);
+    // Under it, so a second click on its Download cannot fall on Load as it slides away.
+    host.append(&shapes_banner);
     host.append(&overlay);
 
     let page = held.fill(&host);
@@ -192,6 +200,7 @@ pub fn open(
         page,
         banner,
         web_banner,
+        shapes_banner,
         web: Cell::new(false),
         files: RefCell::default(),
         overlay,
@@ -231,6 +240,7 @@ pub fn open(
         on_banner: Hook::default(),
         on_options: Hook::default(),
         on_web: Hook::default(),
+        on_shapes: Hook::default(),
         on_toast: Hook::default(),
         on_matches: Hook::default(),
         on_uri: Hook::default(),
@@ -331,6 +341,11 @@ pub fn open(
         #[weak]
         tab,
         move |_| tab.on_web.emit(&tab)
+    ));
+    tab.shapes_banner.connect_button_clicked(glib::clone!(
+        #[weak]
+        tab,
+        move |_| tab.on_shapes.emit(&tab)
     ));
     tab.wire_keys();
     tab.wire_wheel();
@@ -751,34 +766,6 @@ impl DiagramTab {
         self.sync_web();
     }
 
-    /// Show the web-image banner until Load is granted; then fetch missing images and
-    /// redraw as they arrive. Called on open, Load and model changes.
-    fn sync_web(self: &Rc<Self>) {
-        let urls = web::urls(self.editor.borrow().file());
-        self.web_banner
-            .set_revealed(!urls.is_empty() && !self.web.get());
-        let missing: Vec<String> = urls
-            .into_iter()
-            .filter(|url| !web::path(url).is_file())
-            .collect();
-        if !self.web.get() || missing.is_empty() {
-            return;
-        }
-        let tab = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let (fetched, failed) = web::fetch(&missing).await;
-            let Some(tab) = tab.upgrade() else { return };
-            if fetched > 0 {
-                tab.refresh();
-                tab.strip.forget();
-            }
-            if failed > 0 {
-                let what = if failed == 1 { "image" } else { "images" };
-                tab.toast(&format!("Cannot load {failed} {what} from the web"));
-            }
-        });
-    }
-
     /// After any change to the model, an undo included.
     fn changed(self: &Rc<Self>) {
         self.save.edits.set(self.save.edits.get() + 1);
@@ -789,6 +776,7 @@ impl DiagramTab {
         self.show_picks();
         self.strip.set_pages(self.editor.borrow().file());
         self.sync_web();
+        self.sync_shapes();
         self.follow_pictures();
         self.fill_props();
         self.on_history.emit(self);
@@ -1183,6 +1171,19 @@ impl DiagramTab {
         self.web_banner.is_revealed()
     }
 
+    /// The shapes banner's button while it is out, for a drill.
+    #[cfg(feature = "bench")]
+    pub fn shapes_offer(&self) -> Option<glib::GString> {
+        let shown = self.shapes_banner.is_revealed();
+        shown.then(|| self.shapes_banner.button_label()).flatten()
+    }
+
+    /// The shapes banner's Download, pressed by a drill.
+    #[cfg(feature = "bench")]
+    pub fn press_download(&self) {
+        self.shapes_banner.emit_by_name::<()>("button-clicked", &[]);
+    }
+
     /// The web banner's Load, pressed by a drill.
     #[cfg(feature = "bench")]
     pub fn press_load(&self) {
@@ -1504,6 +1505,7 @@ impl DiagramTab {
         self.show_picks();
         self.strip.set_pages(self.editor.borrow().file());
         self.sync_web();
+        self.sync_shapes();
         self.follow_pictures();
         self.fill_props();
         self.on_pages.emit(self);
@@ -1618,6 +1620,11 @@ impl DiagramTab {
     /// The web banner's Load.
     pub fn connect_web(&self, f: impl Fn(&Rc<DiagramTab>) + 'static) {
         self.on_web.set(Rc::new(f));
+    }
+
+    /// The shapes banner's Download.
+    pub fn connect_shapes(&self, f: impl Fn(&Rc<DiagramTab>) + 'static) {
+        self.on_shapes.set(Rc::new(f));
     }
 
     /// The changed-on-disk banner's button.

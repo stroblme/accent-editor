@@ -172,6 +172,7 @@ impl App {
         );
         self.wire_diagram(&tab);
         tab.allow_web(self.web_images.borrow().contains(key));
+        tab.sync_shapes();
         let files = super::files::Files::new(self.asset_resolver(), key, self.preamble.clone());
         tab.set_files(Some(files));
         // Nothing else watches a loose file: the vault's worker only reports on its own tree.
@@ -297,6 +298,7 @@ impl App {
             tab.allow_web(true);
             app.reshow_preview_image(&tab.key());
         }));
+        tab.connect_shapes(on(|app, tab| app.download_shapes(tab)));
         let weak = Rc::downgrade(self);
         tab.connect_toast(move |text| {
             if let Some(app) = weak.upgrade() {

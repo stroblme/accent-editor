@@ -116,9 +116,10 @@ impl PageStrip {
         self.queue_draw();
     }
 
-    /// Paint every page again: the colours, or the pictures it may draw, changed.
+    /// Paint every page again: the colours, or the pictures and the shapes it may draw, changed.
     pub fn forget(&self) {
         for thumb in self.imp().thumbs.borrow_mut().iter_mut() {
+            thumb.scene = None;
             thumb.painted = false;
             thumb.node = None;
         }

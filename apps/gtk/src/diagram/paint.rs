@@ -781,7 +781,10 @@ fn image(
     let picture = match source {
         ImageSource::DataUri(uri) => cache.picture(index, uri, widget),
         ImageSource::Url(src) if is_file(src) => cache.file_picture(index, src, widget),
-        ImageSource::Url(url) if cache.web.get() => cache.web_picture(index, url, widget),
+        // draw.io's own, once downloaded, asks nothing more.
+        ImageSource::Url(url) if cache.web.get() || !super::web::on_web(url) => {
+            cache.web_picture(index, url, widget)
+        }
         ImageSource::Url(_) => None,
     };
     placed(snapshot, r.centre(), *rotation, (*flip_h, *flip_v), || {

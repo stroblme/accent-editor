@@ -1,23 +1,23 @@
 //! A diagram's pictures named by a file path (`image=pics/a.png`): read beside the diagram, held
 //! to the vault (or to the diagram's own folder outside one) as a note's pictures are, a remote
 //! vault's fetched from its host, or for a comparison read at a revision. draw.io's own sidebar
-//! pictures (`img/lib/…`) are not in a vault, so they stay their boxes.
+//! pictures (`img/lib/…`) are not in a vault, so they are drawn from their download (`shapes`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use accent_drawio::File;
+use accent_drawio::{File, downloads};
 use gtk::gio;
 use gtk::prelude::*;
 
 use crate::assets::{self, Resolve};
 
-/// Whether `src`, an `image=` value, names a file rather than holding the picture or putting it
-/// on the web.
+/// Whether `src`, an `image=` value, names a file rather than holding the picture, putting it on
+/// the web or naming one of draw.io's own.
 pub fn is_file(src: &str) -> bool {
-    !src.starts_with("data:") && !super::web::on_web(src)
+    !src.starts_with("data:") && !super::web::on_web(src) && downloads::picture(src).is_none()
 }
 
 /// Where the diagram `key` (a vault path, or an absolute one outside a vault) reads the pictures

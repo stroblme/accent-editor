@@ -66,6 +66,7 @@ pub(super) const SAMPLE: &str = r#"<mxfile host="accent">
 /// - `=present:<rel>,<pdf>`, `=look:<rel>:<dir>`, `=export:<rel>:<dir>`, `=props:<rel>`,
 ///   `=layers:<rel>` and `=web:<rel>:<url>` probe presentation, recolouring, output,
 ///   Properties, Layers and web images through the corresponding helpers.
+/// - `=shapes:<rel>` writes a diagram that needs files of draw.io's and downloads them, twice.
 /// - `=style:<rel>` probes the style editor: Edit Style, live apply, following, completion, the
 ///   star and closing with the cell.
 /// - `=select:<rel>` writes groups to `<rel>` and prints what real clicks and bands select.
@@ -82,6 +83,9 @@ pub(super) const SAMPLE: &str = r#"<mxfile host="accent">
 pub(super) fn bench_diagram(app: &Rc<App>, arg: &str) {
     if let Some((rel, url)) = arg.strip_prefix("web:").and_then(|a| a.split_once(':')) {
         return pictures::web(app, rel, url);
+    }
+    if let Some(rel) = arg.strip_prefix("shapes:") {
+        return pictures::shapes(app, rel);
     }
     if arg == "render" {
         return output::render(app);

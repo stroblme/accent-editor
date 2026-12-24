@@ -30,17 +30,7 @@ pub(super) fn web(app: &Rc<App>, rel: &str, url: &str) {
             println!("bench diagram no_tab");
             return bench_quit(&app);
         };
-        let pixel = || {
-            let canvas = tab.key_target();
-            let r = tab.frame_of("w").map(|r| tab.to_widget(&r));
-            r.zip(picture(&canvas)).map(|(r, shot)| {
-                let mut downloader = gdk::TextureDownloader::new(&shot);
-                downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-                let (bytes, stride) = downloader.download_bytes();
-                let i = (r.y + r.h / 2.0) as usize * stride + (r.x + r.w / 2.0) as usize * 4;
-                [bytes[i], bytes[i + 1], bytes[i + 2]]
-            })
-        };
+        let pixel = || middle(&tab, "w");
         let state = |when: &str| {
             println!(
                 "bench diagram web {when} banner={} allowed={} pixel={:?} downloaded={}",
@@ -110,6 +100,113 @@ pub(super) fn web(app: &Rc<App>, rel: &str, url: &str) {
             app.save_session();
             let stored = app.vault().map(|v| v.session().web_images);
             println!("bench diagram web session={stored:?}");
+        }
+        bench_quit(&app);
+    });
+}
+
+/// The canvas's colour in the middle of cell `id`.
+fn middle(tab: &crate::diagram::DiagramTab, id: &str) -> Option<[u8; 3]> {
+    let r = tab.frame_of(id).map(|r| tab.to_widget(&r));
+    r.zip(picture(&tab.key_target())).map(|(r, shot)| {
+        let mut downloader = gdk::TextureDownloader::new(&shot);
+        downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+        let (bytes, stride) = downloader.download_bytes();
+        let i = (r.y + r.h / 2.0) as usize * stride + (r.x + r.w / 2.0) as usize * 4;
+        [bytes[i], bytes[i + 1], bytes[i + 2]]
+    })
+}
+
+/// A diagram of a library shape and a sidebar picture whose files are not here, off a server and
+/// a list of the drill's own: its banner, a download that is not the file listed, and one that is,
+/// drawn on the canvas and in a note's embed. Run again, both are there, and nothing is asked.
+pub(super) fn shapes(app: &Rc<App>, rel: &str) {
+    const FILES: [&str; 4] = [
+        "stencils/drill.xml",
+        "img/lib/drill/a b.png",
+        "img/LICENSE",
+        "stencils/LICENSE",
+    ];
+    let pack = r##"<shapes name="mxgraph.drill"><shape name="Red" w="10" h="10" aspect="variable"><foreground>
+        <fillcolor color="#ff0000"/><rect x="0" y="0" w="10" h="10"/><fill/></foreground></shape></shapes>"##;
+    let held: Vec<Vec<u8>> = vec![
+        pack.into(),
+        solid_png([0, 0, 255]),
+        b"pictures".to_vec(),
+        b"shapes".to_vec(),
+    ];
+    let listed = held.iter().zip(FILES).map(|(bytes, path)| {
+        let digest = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, bytes);
+        let size = bytes.len();
+        format!("\n{} {size} 1000 {path}", digest.unwrap_or_default())
+    });
+    let list = format!("drill\ncode.shape{}", listed.collect::<String>());
+    let answer = |body: Vec<u8>| ("200 OK", "", body);
+    let changed = answer(b"<shapes/>".to_vec());
+    let (site, requests) = crate::clip::serve(
+        std::iter::once(changed)
+            .chain(held.into_iter().map(answer))
+            .collect(),
+    );
+    accent_drawio::downloads::list(&site, list.leak());
+    let cell = |id: &str, style: &str, x: u32| {
+        format!(
+            r#"<mxCell id="{id}" style="{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="100" width="80" height="80" as="geometry"/></mxCell>"#
+        )
+    };
+    let cells = cell("s", "shape=mxgraph.drill.red;fillColor=#ffffff;", 100)
+        + &cell("w", &format!("shape=image;image={};", FILES[1]), 220)
+        + &cell("c", "shape=mxgraph.code.shape;", 340);
+    let diagram = format!(
+        r#"<mxfile><diagram name="Shapes" id="bench-shapes"><mxGraphModel page="1" pageWidth="500" pageHeight="300"><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    );
+    std::fs::write(app.root().join(rel), diagram).expect("write the diagram");
+    let (app, rel) = (app.clone(), rel.to_string());
+    glib::spawn_future_local(async move {
+        until("diagram", "reconciled", 30_000, || app.reconciled.get()).await;
+        app.open_path(&rel);
+        let shown = || {
+            app.active_diagram()
+                .filter(|tab| middle(tab, "w").is_some())
+        };
+        let Some(tab) = until("diagram", "the diagram", 10_000, shown).await else {
+            return bench_quit(&app);
+        };
+        let state = async |when: &str| {
+            pumped().await;
+            let embed = crate::diagram::embed::svg(&tab.path(), None, false, tab.files()).await;
+            println!(
+                "bench diagram shapes {when} offer={:?} library={:?} picture={:?} embed={:?}",
+                tab.shapes_offer(),
+                middle(&tab, "s"),
+                middle(&tab, "w"),
+                embed.map(|svg| (svg.contains("rgb(100%, 0%, 0%)"), svg.contains("<image"))),
+            );
+        };
+        state("opened").await;
+        if middle(&tab, "w") == Some([0, 0, 255]) {
+            return bench_quit(&app);
+        }
+        // Twice, as a double click does.
+        tab.press_download();
+        tab.press_download();
+        println!("bench diagram shapes asked offer={:?}", tab.shapes_offer());
+        let failed = crate::bench::export::toast(&app, "Cannot").await;
+        let part = accent_drawio::downloads::picture(FILES[1]).is_some_and(|p| p.exists());
+        println!("bench diagram shapes toast={failed:?} picture kept={part}");
+        state("failed").await;
+        tab.press_download();
+        until("diagram", "the picture", 10_000, || {
+            middle(&tab, "w") == Some([0, 0, 255])
+        })
+        .await;
+        state("downloaded").await;
+        for request in requests.try_iter() {
+            println!(
+                "bench diagram shapes {}",
+                request.lines().next().unwrap_or_default()
+            );
         }
         bench_quit(&app);
     });

@@ -1089,6 +1089,15 @@ drill_diagram_loose_picture() {
 		'bench diagram web added embed pictures=1 new=true'
 }
 
+# draw.io's own shapes and pictures behind the banner's Download, which keeps a file only where it
+# is the one listed, and draws it on the canvas and in a note's embed. The next launch has them.
+drill_diagram_shapes() {
+	mkdir -p "$vault/d"
+	launch 60 LC_ALL=C.UTF-8 ACCENT_BENCH_DIAGRAM=shapes:d/shapes.drawio >"$dir/shapes"
+	launch 60 LC_ALL=C.UTF-8 ACCENT_BENCH_DIAGRAM=shapes:d/shapes.drawio >>"$dir/shapes"
+	expect shapes "diagram shapes"
+}
+
 # A page `accent --export` shrinks to a pixel a unit for `accent-cli mcp`, its 1 wide line on
 # whole pixels of that, a line 0 wide drawn a tenth of a pixel wide, a list's marker left of its
 # item and a rule across a class box, as draw.io draws them (DESIGN.md, Diagram).

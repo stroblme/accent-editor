@@ -18,7 +18,7 @@ pub(crate) fn session() -> soup::Session {
 }
 
 /// `url`'s body, at most `limit` bytes, counted into `counted` as they come.
-pub(super) async fn get(
+pub(crate) async fn get(
     session: &soup::Session,
     url: &str,
     accept: &str,

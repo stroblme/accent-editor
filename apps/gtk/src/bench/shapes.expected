@@ -1,0 +1,11 @@
+bench diagram shapes opened offer=Some("Download 4.0\u{a0}kB") library=Some([255, 255, 255]) picture=Some([255, 255, 255]) embed=Some((false, false))
+bench diagram shapes asked offer=None
+bench diagram shapes toast=Some("Cannot download draw.io's shapes: drill.xml is not the file Accent expects") picture kept=false
+bench diagram shapes failed offer=Some("Download 4.0\u{a0}kB") library=Some([255, 255, 255]) picture=Some([255, 255, 255]) embed=Some((false, false))
+bench diagram shapes downloaded offer=None library=Some([255, 0, 0]) picture=Some([0, 0, 255]) embed=Some((true, true))
+bench diagram shapes GET /drill/src/main/webapp/stencils/drill.xml HTTP/1.1
+bench diagram shapes GET /drill/src/main/webapp/stencils/drill.xml HTTP/1.1
+bench diagram shapes GET /drill/src/main/webapp/img/lib/drill/a%20b.png HTTP/1.1
+bench diagram shapes GET /drill/src/main/webapp/img/LICENSE HTTP/1.1
+bench diagram shapes GET /drill/src/main/webapp/stencils/LICENSE HTTP/1.1
+bench diagram shapes opened offer=None library=Some([255, 0, 0]) picture=Some([0, 0, 255]) embed=Some((true, true))

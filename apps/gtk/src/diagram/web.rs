@@ -4,12 +4,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use accent_drawio::File;
+use accent_drawio::{File, downloads};
 use gtk::glib;
 use gtk::prelude::*;
 use soup::prelude::*;
+
+use super::DiagramTab;
 
 /// The largest picture downloaded: a diagram's picture, not a film.
 const MAX_BYTES: usize = 16 << 20;
@@ -35,8 +38,12 @@ pub fn urls(file: &File) -> Vec<String> {
         .collect()
 }
 
-/// Where the picture at `url` is kept once downloaded: named by a digest of the address.
+/// Where the picture at `url` is kept once downloaded: named by a digest of the address, or for
+/// one of draw.io's own sidebar where its files are.
 pub fn path(url: &str) -> PathBuf {
+    if let Some(own) = downloads::picture(url) {
+        return own;
+    }
     let digest = glib::compute_checksum_for_string(glib::ChecksumType::Sha256, url);
     let name = digest.map_or_else(String::new, |d| d.to_string());
     glib::user_cache_dir()
@@ -50,13 +57,40 @@ pub fn cached(url: &str) -> Option<Vec<u8>> {
     std::fs::read(path(url)).ok()
 }
 
+impl DiagramTab {
+    /// Show the web-image banner until Load is granted; then fetch missing images and
+    /// redraw as they arrive. Called on open, Load and model changes.
+    pub(super) fn sync_web(self: &Rc<Self>) {
+        let urls = urls(self.editor.borrow().file());
+        self.web_banner
+            .set_revealed(!urls.is_empty() && !self.web.get());
+        let missing: Vec<String> = urls
+            .into_iter()
+            .filter(|url| !path(url).is_file())
+            .collect();
+        if !self.web.get() || missing.is_empty() {
+            return;
+        }
+        let tab = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let (fetched, failed) = fetch(&missing).await;
+            let Some(tab) = tab.upgrade() else { return };
+            if fetched > 0 {
+                tab.redraw();
+            }
+            if failed > 0 {
+                let what = if failed == 1 { "image" } else { "images" };
+                tab.toast(&format!("Cannot load {failed} {what} from the web"));
+            }
+        });
+    }
+}
+
 /// How long a download may stay silent before it is given up on.
 const TIMEOUT_S: u32 = 20;
 
-/// Download each of `urls` not downloaded or downloading yet, one after another: how many came
-/// in, and how many this machine could not fetch (offline, gone, refused, too big).
-pub async fn fetch(urls: &[String]) -> (usize, usize) {
-    let (mut fetched, mut failed) = (0, 0);
+/// What a diagram's downloads ask over, saying nothing of accent.
+pub(super) fn session() -> soup::Session {
     let session = soup::Session::new();
     session.set_timeout(TIMEOUT_S);
     // GnuTLS as MacPorts and Homebrew build it trusts what is under their prefix, which Accent.app
@@ -66,6 +100,14 @@ pub async fn fetch(urls: &[String]) -> (usize, usize) {
         Ok(anchors) => session.set_tls_database(Some(&anchors)),
         Err(e) => tracing::info!("no CA bundle for diagram pictures: {e}"),
     }
+    session
+}
+
+/// Download each of `urls` not downloaded or downloading yet, one after another: how many came
+/// in, and how many this machine could not fetch (offline, gone, refused, too big).
+pub async fn fetch(urls: &[String]) -> (usize, usize) {
+    let (mut fetched, mut failed) = (0, 0);
+    let session = session();
     for url in urls.iter().filter(|url| !path(url).is_file()) {
         if !FETCHING.with_borrow_mut(|f| f.insert(url.clone())) {
             continue;
@@ -85,16 +127,18 @@ pub async fn fetch(urls: &[String]) -> (usize, usize) {
 async fn download(session: &soup::Session, url: &str) -> Result<(), String> {
     let bytes = body(session, url, MAX_BYTES).await?;
     let to = path(url);
-    crate::work::off_thread("diagram picture", move || {
-        // Whole or not at all: written beside and moved into place.
-        let dir = to.parent().ok_or("no cache directory")?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let part = to.with_extension("part");
-        std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&part, &to).map_err(|e| e.to_string())
-    })
-    .await
-    .unwrap_or_else(|| Err("the worker stopped".to_string()))
+    crate::work::off_thread("diagram picture", move || keep(&to, &bytes))
+        .await
+        .unwrap_or_else(|| Err("the worker stopped".to_string()))
+}
+
+/// Keep `bytes` at `to`, whole or not at all: written beside and moved into place.
+pub(super) fn keep(to: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = to.parent().ok_or("no folder to keep it in")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let part = to.with_extension("part");
+    std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, to).map_err(|e| e.to_string())
 }
 
 /// The body of the answer to `url`, decoded, read as it comes and given up on once it passes

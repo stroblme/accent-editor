@@ -10,8 +10,10 @@ Drag a connector from one shape to another to keep them connected as you move th
 Double-click a shape or label to edit its text, then click away to finish.
 Use `Ctrl+click` to select several shapes, and `Ctrl+Z` to undo an edit.
 
-Accent shows a dashed box for a draw.io shape it cannot draw yet.
+Some shapes, such as cloud and network icons, come from draw.io's own libraries, which Accent does not include.
+If a diagram uses them, choose **Download** in its banner to fetch the ones it needs from draw.io's repository on GitHub.
 If the diagram uses images from the web, choose **Load** in its banner to show them.
+Accent shows a plain or dashed box for a shape it cannot draw.
 
 ## Pages and notes
 
