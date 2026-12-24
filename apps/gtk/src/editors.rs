@@ -14,6 +14,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -103,15 +104,12 @@ pub fn probed(editor: Editor) -> bool {
 }
 
 /// The program `editor` is run as on this machine or on `host`: the one the shell found, else its
-/// first name, the shell being asked for the next file where it has not been yet.
+/// first name.
 fn binary(editor: Editor, host: Option<&Host>) -> &'static str {
-    let found = answer(host)
+    answer(host)
         .flatten()
-        .and_then(|found| found.iter().find(|(e, _)| *e == editor).map(|(_, b)| *b));
-    if found.is_none() {
-        installed(host, |_| {});
-    }
-    found.unwrap_or_else(|| first(editor))
+        .and_then(|found| found.iter().find(|(e, _)| *e == editor).map(|(_, b)| *b))
+        .unwrap_or_else(|| first(editor))
 }
 
 /// How long a terminal editor's tab waits for its host's shell to say which program it has before
@@ -207,8 +205,8 @@ fn command_line(argv: &[String]) -> String {
 
 /// Ask the login shell a terminal tab runs, on this machine (on the host from the Flatpak) or on
 /// `host`, for every program [`KNOWN`] names, so its `PATH` and aliases are the ones a tab will
-/// have. Blocks.
-fn probe(host: Option<Host>) -> Option<Vec<Found>> {
+/// have. An error where no shell was reached. Blocks.
+fn probe(host: Option<Host>) -> io::Result<Option<Vec<Found>>> {
     let mut script: Vec<String> = KNOWN
         .iter()
         .flat_map(|known| known.binaries)
@@ -233,13 +231,19 @@ fn probe(host: Option<Host>) -> Option<Vec<Found>> {
         .args(&argv[1..])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .output();
-    match out {
-        Ok(out) => parse(&String::from_utf8_lossy(&out.stdout)),
-        Err(e) => {
-            tracing::warn!("cannot ask the shell for terminal editors: {e}");
-            None
+        .output()?;
+    read(&out)
+}
+
+/// What the probe's shell said, or an error where it was cut off before it could: by ssh's own
+/// failure, which it exits 255 for, or a signal.
+fn read(out: &std::process::Output) -> io::Result<Option<Vec<Found>>> {
+    let found = parse(&String::from_utf8_lossy(&out.stdout));
+    match out.status.code() {
+        None | Some(255) if found.is_none() => {
+            Err(io::Error::other(format!("no answer, {}", out.status)))
         }
+        _ => Ok(found),
     }
 }
 
@@ -267,7 +271,7 @@ type Answer = Option<Rc<[Found]>>;
 /// What waits for the probe's answer.
 type Waiting = Box<dyn FnOnce(&[Found])>;
 
-/// A probe asked, once a process.
+/// A probe asked, once a process unless it was lost before the shell answered.
 enum Probe {
     Running(Vec<Waiting>),
     Done(Answer),
@@ -288,7 +292,8 @@ fn answer(host: Option<&Host>) -> Option<Answer> {
 }
 
 /// Call `then` with the editors the shell on this machine or on `host` finds: at once once the
-/// probe has answered, else when it does, the probe starting off the main thread the first time.
+/// probe has answered, else when it does, the probe starting off the main thread the first time
+/// and again after one that was lost, which finds none.
 pub fn installed(host: Option<&Host>, then: impl FnOnce(&[Found]) + 'static) {
     let key = host.map(|host| host.url.authority());
     let mut then: Option<Waiting> = Some(Box::new(then));
@@ -311,15 +316,26 @@ pub fn installed(host: Option<&Host>, then: impl FnOnce(&[Found]) + 'static) {
         let host = host.cloned();
         glib::spawn_future_local(async move {
             let found = crate::work::off_thread("editor probe", move || probe(host)).await;
-            land(key, found.flatten().map(Into::into));
+            let lost = || Err(io::Error::other("the worker stopped"));
+            land(key, found.unwrap_or_else(lost));
         });
     }
 }
 
-/// The shell of `key` answered: whatever waits for it is told.
-fn land(key: Option<String>, answer: Answer) {
-    let done = Probe::Done(answer.clone());
-    let asked = PROBES.with_borrow_mut(|probes| probes.insert(key, done));
+/// The probe of `key` ended: whatever waits for it is told. One lost is forgotten, so the next
+/// editor opened there or a reconnect asks again.
+fn land(key: Option<String>, found: io::Result<Option<Vec<Found>>>) {
+    let answer: Answer = match &found {
+        Ok(found) => found.as_deref().map(Into::into),
+        Err(e) => {
+            tracing::warn!("cannot ask the shell for terminal editors: {e}");
+            None
+        }
+    };
+    let asked = PROBES.with_borrow_mut(|probes| match found {
+        Ok(_) => probes.insert(key, Probe::Done(answer.clone())),
+        Err(_) => probes.remove(&key),
+    });
     if let Some(Probe::Running(waiting)) = asked {
         for then in waiting {
             then(answer.as_deref().unwrap_or_default());
@@ -573,6 +589,8 @@ impl App {
             return terminal::Run::editor(edits, line, None);
         }
         let host = self.host_of(&edits.file);
+        // Asked for the next file where the shell has not answered yet.
+        installed(host.as_ref(), |_| {});
         let first = line(editor, binary(editor, host.as_ref()), &file, at);
         let asking = host.filter(|host| answer(Some(host)).is_none());
         let coming = asking.map(|host| -> terminal::Coming {
@@ -595,8 +613,8 @@ impl App {
         self.vault_host().filter(|_| !doc::is_loose_key(key))
     }
 
-    /// Ask the remote vault's host which terminal editors its shell finds, once a process, while
-    /// one of the table's is picked: the first file opened there then runs the program it has.
+    /// Ask the remote vault's host which terminal editors its shell finds, where it has not said,
+    /// while one of the table's is picked: the first file opened there then runs the program it has.
     pub(crate) fn probe_host(&self) {
         if let (true, Some(host)) = (probed(self.config.borrow().editor), self.vault_host()) {
             installed(Some(&host), |_| {});
@@ -859,11 +877,51 @@ mod tests {
         assert_eq!(binary(Editor::Helix, Some(&host)), "hx", "not yet named");
         let bin = glib::MainContext::new().block_on(async {
             glib::spawn_future_local(async move {
-                land(key, Some([(Editor::Helix, "helix")].into()));
+                land(key, Ok(Some(vec![(Editor::Helix, "helix")])));
             });
             answered(Editor::Helix, &host).await
         });
         assert_eq!(bin, "helix");
+    }
+
+    /// A probe lost with its link is asked again the next time an editor is, while a shell that
+    /// ran and cannot answer is not.
+    #[test]
+    fn a_probe_that_was_lost_is_asked_again() {
+        use std::os::unix::process::ExitStatusExt;
+        let ended = |raw: i32, out: &str| {
+            read(&std::process::Output {
+                status: std::process::ExitStatus::from_raw(raw),
+                stdout: out.into(),
+                stderr: Vec::new(),
+            })
+        };
+        assert!(ended(255 << 8, "").is_err(), "ssh's own failure");
+        assert!(ended(9, "accent-editor vim\n").is_err(), "killed");
+        assert_eq!(ended(1 << 8, "command: not found\n").unwrap(), None);
+        // An rc file's last command may well fail once the shell has answered.
+        assert_eq!(
+            ended(255 << 8, "accent-editor-end\n").unwrap(),
+            Some(vec![])
+        );
+
+        let key = Some("lost".to_string());
+        let asked = || PROBES.with_borrow(|probes| probes.contains_key(&key));
+        let told = Rc::new(Cell::new(0));
+        let running = || {
+            let told = told.clone();
+            let then: Waiting = Box::new(move |found| {
+                assert!(found.is_empty());
+                told.set(told.get() + 1);
+            });
+            PROBES.with_borrow_mut(|p| p.insert(key.clone(), Probe::Running(vec![then])));
+        };
+        running();
+        land(key.clone(), Err(io::Error::other("lost")));
+        assert_eq!((asked(), told.get()), (false, 1));
+        running();
+        land(key.clone(), Ok(None));
+        assert_eq!((asked(), told.get()), (true, 2));
     }
 
     /// The file is one word to the shell, whatever its name holds.
