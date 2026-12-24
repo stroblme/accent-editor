@@ -26,6 +26,7 @@ pub mod order;
 pub mod org;
 pub mod orientation;
 pub mod page_edit;
+pub mod paste;
 pub mod path;
 #[cfg(feature = "pdf")]
 pub mod pdf;

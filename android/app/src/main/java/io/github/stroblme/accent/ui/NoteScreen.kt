@@ -50,6 +50,7 @@ import io.github.stroblme.accent.ffi.baseUri
 import io.github.stroblme.accent.ffi.click
 import io.github.stroblme.accent.ffi.clickBox
 import io.github.stroblme.accent.ffi.formattedPaste
+import io.github.stroblme.accent.ffi.linkPaste
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -647,7 +648,7 @@ document.addEventListener('DOMContentLoaded', function () {
 private fun Editor(model: VaultModel, rel: String) {
     val colors = MaterialTheme.colorScheme
     val styling = remember(colors, rel) { Styling(colors.onSurface, colors.primary, colors.onSurfaceVariant, rel) }
-    val paste = remember(model.buffer, rel) { FormattedPaste(model.buffer, rel) }
+    val paste = remember(model.buffer, rel) { NotePaste(model.buffer, rel) }
 
     BasicTextField(
         state = model.buffer,
@@ -660,39 +661,38 @@ private fun Editor(model: VaultModel, rel: String) {
 }
 
 /**
- * Paste formatted text another app copied beside its plain text, as a browser or an office suite
- * does, as the note's Markdown or org ([formattedPaste], the desktop's rule). Anything else goes
- * back to the field, which pastes its plain text: a clipboard without HTML, a drop and whatever a
- * keyboard sends.
+ * Paste what the desktop pastes its own way: a web address over a selection links it ([linkPaste]),
+ * and formatted text another app copied beside its plain text, as a browser or an office suite
+ * does, goes in as the note's Markdown or org ([formattedPaste]). Anything else goes back to the
+ * field, which pastes its plain text: another clipboard, a drop and whatever a keyboard sends.
  */
 @OptIn(ExperimentalFoundationApi::class)
-private class FormattedPaste(private val buffer: TextFieldState, private val rel: String) : ReceiveContentListener {
+private class NotePaste(private val buffer: TextFieldState, private val rel: String) : ReceiveContentListener {
     override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
-        val clip = transferableContent.clipEntry.clipData
-        val html = clip.takeIf {
+        val item = transferableContent.clipEntry.clipData.takeIf {
             transferableContent.source == TransferableContent.Source.Clipboard && it.itemCount == 1
-        }?.getItemAt(0)?.htmlText
-        val pasted = buffer.pasteFormatted(html) { text, at, copied ->
-            runCatching { formattedPaste(text, rel, at.toUInt(), copied) }.getOrNull()
+        }?.getItemAt(0) ?: return transferableContent
+        val address = (item.text ?: item.uri)?.toString()
+        val pasted = buffer.pasteOver { text, over ->
+            runCatching {
+                address?.let { linkPaste(it, text.substring(over.min, over.max), rel) }
+                    ?: item.htmlText?.let { formattedPaste(text, rel, over.min.toUInt(), it) }
+            }.getOrNull()
         }
         return if (pasted) null else transferableContent
     }
 }
 
 /**
- * Write [html] over the selection as [convert] reads it at the selection's start, as one undo
- * step with the caret after it. False, and nothing written, where there is no HTML or [convert]
- * leaves it to the plain text.
+ * Write what [written] makes of the text and its selection over that selection, as one undo step
+ * with the caret after it. False, and nothing written, where it leaves the paste to the field.
  */
-internal fun TextFieldState.pasteFormatted(
-    html: String?,
-    convert: (text: String, at: Int, html: String) -> String?,
-): Boolean {
-    val at = selection
-    val written = html?.let { convert(text.toString(), at.min, it) } ?: return false
+internal fun TextFieldState.pasteOver(written: (text: String, over: TextRange) -> String?): Boolean {
+    val over = selection
+    val paste = written(text.toString(), over) ?: return false
     edit {
-        replace(at.min, at.max, written)
-        selection = TextRange(at.min + written.length)
+        replace(over.min, over.max, paste)
+        selection = TextRange(over.min + paste.length)
     }
     return true
 }

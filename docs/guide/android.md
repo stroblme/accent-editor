@@ -22,6 +22,7 @@ Command includes **New Note**, **Find** and **Print…** when they apply.
 A [note](notes.md) opens as a rendered page.
 Tap **Edit** to work on its Markdown, then **Done** to read it again.
 Org notes also open rendered and can be edited in their own syntax.
+Paste a web address over selected text to turn it into a link.
 For a [saved search](search.md#saved-searches), tap **Show Results** to open its query in Browse.
 Tap a link to follow it, or tap an image to open it on its own screen.
 You can pinch to zoom an image and use **Invert** if its colours are hard to read.

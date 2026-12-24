@@ -3,7 +3,7 @@
 
 use accent_core::markdown::{self, Click, Style};
 use accent_core::note::Syntax;
-use accent_core::{org, path};
+use accent_core::{org, paste, path};
 
 use crate::ffi::convert::{Analysis, Heading, Link, PdfAnchor, Span, Tag, TextEdit, Utf16};
 
@@ -44,16 +44,25 @@ pub fn click_box(text: String, rel: String, line: u32) -> Option<TextEdit> {
     })
 }
 
+/// The syntax of the note at `rel`, `None` for a file that is no note.
+fn note(rel: &str) -> Option<Syntax> {
+    Some(Syntax::of(rel)).filter(|syntax| *syntax != Syntax::Markdown || path::is_note(rel))
+}
+
+/// The link a paste of the address `clipboard` over `selection` writes in the note at `rel`, as
+/// the desktop's paste does ([`paste::link`]). `None` for any other paste.
+#[uniffi::export]
+pub fn link_paste(clipboard: String, selection: String, rel: String) -> Option<String> {
+    paste::link(&clipboard, &selection, note(&rel)?)
+}
+
 /// What a paste of `html`, copied beside its plain text by another app, writes at UTF-16 offset
 /// `at` of `text`, the note at `rel`, as the desktop's formatted paste does: its Markdown, or org
 /// in an org note. `None` for the plain text, which goes in where the HTML marks nothing worth
 /// keeping, in a file that is no note, and in a code block, the front matter or a table row.
 #[uniffi::export]
 pub fn formatted_paste(text: String, rel: String, at: u32, html: String) -> Option<String> {
-    let syntax = Syntax::of(&rel);
-    if syntax == Syntax::Markdown && !path::is_note(&rel) {
-        return None;
-    }
+    let syntax = note(&rel)?;
     let at = Utf16::new(&text).byte(at);
     let verbatim = (syntax.analyze(&text).spans.iter())
         .any(|s| matches!(s.style, Style::CodeBlock | Style::Frontmatter) && s.range.contains(&at));
@@ -237,6 +246,15 @@ mod tests {
         assert_eq!(paste("| a |\n", "n.org", 2), None);
         let plain = formatted_paste(String::new(), "n.md".into(), 0, "plain".into());
         assert_eq!(plain, None);
+    }
+
+    /// An address over a selection links it in the note's own syntax, and in no other file.
+    #[test]
+    fn an_address_pasted_over_a_selection_links_it_in_a_note() {
+        let paste = |rel: &str| link_paste("https://a.org".into(), "page".into(), rel.into());
+        assert_eq!(paste("n.md").as_deref(), Some("[page](https://a.org)"));
+        assert_eq!(paste("n.org").as_deref(), Some("[[https://a.org][page]]"));
+        assert_eq!(paste("n.py"), None);
     }
 
     /// An org file renders and reads as org, by its path.

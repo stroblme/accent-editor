@@ -2,35 +2,30 @@ package io.github.stroblme.accent
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
-import io.github.stroblme.accent.ui.pasteFormatted
+import io.github.stroblme.accent.ui.pasteOver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A formatted paste writes what the core reads the HTML as, or leaves the paste to the field. */
+/** A paste writes what the core makes of it over the selection, or is left to the field. */
 class PasteTest {
     @Test
-    fun `formatted text goes over the selection as one undo step`() {
-        val buffer = TextFieldState("a x c", initialSelection = TextRange(2, 3))
-        var asked: Pair<String, Int>? = null
-        val pasted = buffer.pasteFormatted("<b>b</b>") { text, at, _ ->
-            asked = text to at
-            "**b**"
-        }
+    fun `a link goes over the selection as one undo step`() {
+        val buffer = TextFieldState("a x c", initialSelection = TextRange(3, 2))
+        val pasted = buffer.pasteOver { text, over -> "[${text.substring(over.min, over.max)}](https://a.org)" }
         assertTrue(pasted)
-        assertEquals("a x c" to 2, asked)
-        assertEquals("a **b** c", buffer.text.toString())
-        assertEquals(TextRange(7), buffer.selection)
+        assertEquals("a [x](https://a.org) c", buffer.text.toString())
+        assertEquals(TextRange(20), buffer.selection)
         buffer.undoState.undo()
         assertEquals("a x c", buffer.text.toString())
+        assertFalse(buffer.undoState.canUndo)
     }
 
     @Test
-    fun `without HTML or with nothing kept the field pastes the plain text`() {
+    fun `any other paste is left to the field`() {
         val buffer = TextFieldState("a x c")
-        assertFalse(buffer.pasteFormatted(null) { _, _, _ -> "**b**" })
-        assertFalse(buffer.pasteFormatted("plain") { _, _, _ -> null })
+        assertFalse(buffer.pasteOver { _, _ -> null })
         assertEquals("a x c", buffer.text.toString())
         assertFalse(buffer.undoState.canUndo)
     }

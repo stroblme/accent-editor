@@ -101,6 +101,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   Its page is set as the desktop's Book Layout sets one (DESIGN.md, Preview), on paper too, with a column of about 68 characters on a screen wide enough for it and pictures no taller than the screen under the bar less two lines (`bookCss`).
   Notes keep their page, as the switch for them is the desktop's alone.
 - Editing: the same text with the same styling spans, markup visible and dimmed.
+- A web address pasted over a selection makes the link the desktop makes, in one Undo step (DESIGN.md, Editing).
 - Paste writes formatted text another app copied beside its plain text, a browser's or an office suite's, as the note's Markdown or org, as the desktop's `Ctrl+V` does (DESIGN.md, Editing).
   The plain text goes in where the HTML marks nothing, in a code block, the front matter or a table row, in a file that is no note, and where text is dropped.
 
