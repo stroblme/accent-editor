@@ -347,6 +347,20 @@ fn a_burst_handed_over_in_parts_is_counted_whole() {
     worker.join().unwrap();
 }
 
+/// A walk that runs while a save is under way leaves the save's temporary out: taken in, it would
+/// stay as a second file with the note's text once it has the note's name.
+#[test]
+fn a_walk_during_a_save_leaves_its_temporary_out() {
+    let f = Fixture::open(VaultConfig::default());
+    f.write(".accent-Ls2bq3", "zebra\n");
+    f.vault.rescan().unwrap();
+    assert!(f.wait(|e| matches!(e, Event::Reconciled(_))).is_some());
+    let at = |rel: &str| f.vault.root().join(rel);
+    std::fs::rename(at(".accent-Ls2bq3"), at("a.md")).unwrap();
+    f.vault.wrote("a.md").unwrap();
+    assert_eq!(f.vault.search_files("zebra", None).unwrap(), ["a.md"]);
+}
+
 /// A file another process sharing the index took in first is as new here as one this worker takes
 /// in: added on the first news of it, written since or not, on its own or in a folder the news
 /// asks to walk. An edit it took in first, or a move, of a file or of a folder, brings no new

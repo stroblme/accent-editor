@@ -239,18 +239,18 @@ pub struct ScanResult {
 }
 
 /// Names the walk refuses at any depth, whatever the ignore files say. `include_skipped` opens
-/// [`SKIP_DIRS`] but never [`ALWAYS_SKIP_DIRS`].
+/// [`SKIP_DIRS`] but nothing [`out_of_reach`].
 fn never_walked(name: &str, include_skipped: bool) -> bool {
-    ALWAYS_SKIP_DIRS.contains(&name)
-        || crate::fs::is_syncthing_temp(name)
-        || (!include_skipped && SKIP_DIRS.contains(&name))
+    out_of_reach(name) || (!include_skipped && SKIP_DIRS.contains(&name))
 }
 
 /// Names the vault never lists at any depth, not even in the trees the walk skips:
 /// [`ALWAYS_SKIP_DIRS`], Syncthing's temporaries and our own `.accent-` save temporaries. Nothing
 /// may be created or renamed under one either, since it would never be seen again.
 pub fn out_of_reach(name: &str) -> bool {
-    never_walked(name, true) || name.starts_with(".accent-")
+    ALWAYS_SKIP_DIRS.contains(&name)
+        || crate::fs::is_syncthing_temp(name)
+        || name.starts_with(".accent-")
 }
 
 /// Classify by file name. Conflict wins over extension: `Note.sync-conflict-….md` is not a note.
@@ -292,10 +292,9 @@ fn file_meta(rel_path: String, path: &Path, meta: &std::fs::Metadata) -> FileMet
 /// The two must agree, or a `pip install` in a skipped tree would put back, one event at a time,
 /// exactly what the walk refused.
 pub fn stat_one(root: &Path, rel: &str) -> crate::Result<Option<FileMeta>> {
-    let name = rel.rsplit('/').next().unwrap_or(rel);
     // Always the strict rule: the watcher must agree with the index's own walk, and the All
     // toggle never feeds the watcher, so the two cannot drift apart.
-    if rel.split('/').any(|part| never_walked(part, false)) || name.starts_with(".accent-") {
+    if rel.split('/').any(|part| never_walked(part, false)) {
         return Ok(None);
     }
     // Every directory from the root down, the path itself included: a marker anywhere on the way
@@ -1570,6 +1569,7 @@ mod tests {
         );
 
         for hidden in [".git/config", ".accent-xyz", ".syncthing.n.md.tmp"] {
+            assert!(!rels(&r).contains(&hidden), "{hidden}");
             assert!(
                 stat_one(vault.path(), hidden).unwrap().is_none(),
                 "{hidden}"
