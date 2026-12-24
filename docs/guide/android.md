@@ -26,6 +26,22 @@ For a [saved search](search.md#saved-searches), tap **Show Results** to open its
 Tap a link to follow it, or tap an image to open it on its own screen.
 You can pinch to zoom an image and use **Invert** if its colours are hard to read.
 
+## Add from other apps
+
+Share a link, some text, pictures or a PDF from another app and choose **Accent**.
+A sheet shows what you are sharing and which vault it goes to.
+Tap the vault's name to choose another one.
+
+**Today's Note** adds it to the end of the day's note, which needs a [template](notes.md#templates) with a dated destination.
+If you have several of those, each one is listed under its own name.
+You can also choose **New clip** for a link, **New note** for text or **Only the files** for pictures and PDFs.
+Tap **Add** to write it to the vault, or **Cancel** to leave everything as it was.
+
+Shared files go beside the note.
+Tap **Change** to choose another folder, which Accent remembers for that vault.
+A HEIC picture is saved as a JPEG, so that both apps can show it.
+A link is saved with its title and address, since the Android app does not go online.
+
 ## Read PDFs
 
 A PDF's bar offers **Find**, **Contents** for bookmarks and **Invert** for its colours.

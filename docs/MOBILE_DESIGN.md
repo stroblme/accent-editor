@@ -142,9 +142,29 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - A PDF goes out as a copy of the document as it stands, its ink in and the notes' highlights written in as `/Highlight` annotations in that accent, each carrying the text it quotes (`PdfSession::copy_with_highlights`): the desktop's copy.
   The file itself gains nothing.
 
+### Share
+
+- Text, links, pictures and PDFs shared by another app go into the vault through a sheet over that app, which is in front again once the sheet is answered (user decision 2026-12-24).
+  A selection of several kinds reaches Accent too, so any other file is taken as a PDF is.
+- The sheet says what is shared, which vault takes it and where in it.
+  The vault is the one opened last, with a menu of the others beside its name, and a share leaves their order as it was.
+- Today's Note comes first, at its end, and is made from its template on a day that has none yet.
+  With several dated templates each has a row under its own name.
+  The last row is a place of its own, New clip for a link, New note for a text and Only the files for files.
+- A link becomes a list item under its page's title, without its tracking parameters.
+  Nothing is fetched, so a clip holds the title and the address alone, and the app needs no internet permission.
+- A text stands as it was written.
+  Its Markdown is escaped and only its web addresses are links, because another app's words must not tag a note, embed a file or run a search.
+- A picture is shown in the note and any other file is linked.
+  Both go beside the note until Change names another folder, which the phone keeps for each vault and reads as the desktop's attachment folder.
+  A HEIC picture is saved as a JPEG, since neither app draws one.
+- Nothing is written before Add, so Cancel, Back and a tap beside the sheet leave the vault as it was.
+  The same share added again changes nothing, and the message then says it is already there.
+- Without a vault, its folder or the permission, the sheet says what is missing, offers Open Accent and says that the share is not kept.
+
 ### Message
 
-- A `Snackbar`.
+- A `Snackbar`, and a system toast after a share, whose sheet is gone by then.
   A state that needs a decision is an inline row above the content, not a dialog — except on the way out, where the row would go with the content: leaving a note over edits whose saving was paused asks the row's question in an `AlertDialog`, and over edits that could not be written (a disk error) asks whether to stay or leave without them.
 - A failure says what could not be done and why, never an empty answer in its place: a list that says "nothing" when it could not be read tells the reader something false about their vault.
   Where it is said follows who asked: a list in Browse says it where its rows would be, an action the reader took says it in the `Snackbar`, and a refresh nobody asked for keeps what it had and logs why.
@@ -245,7 +265,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 
 The shared architecture is in [DESIGN.md](DESIGN.md).
 
-- **Scope**: read the vault, make small edits, link PDF passages from notes, and open PDFs from other apps through `ACTION_VIEW` without a vault.
+- **Scope**: read the vault, make small edits, link PDF passages from notes, open PDFs from other apps through `ACTION_VIEW` without a vault, and add what other apps share to a note.
   PDF annotation tools remain disabled pending their toolbar design.
 - **Storage**: all-files access (`MANAGE_EXTERNAL_STORAGE`) and real paths, distributed as the per-ABI APKs a tagged release carries (`release.yml`), Play optional — the Storage Access Framework is 25–50× slower and cannot see a Syncthing folder that already exists, and Play allows the permission only behind a declaration.
 - **The ffi** lives in `crates/api/src/ffi/` behind the `android` feature, core types declared with `#[uniffi::remote]` — one façade, and no mirrored definitions to keep in step.
@@ -268,6 +288,14 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **An ebook is converted into `cacheDir/books`**, which Android empties under pressure, so a book there is converted again when it is opened next, and a book read since the vault opened is kept from the cache's own pruning (DESIGN.md, Architecture, Ebooks).
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.
+- **A share is written on the disk without opening the vault** (`ffi/share.rs`), so it waits for no index, and the app finds it on its next rescan as it finds what a sync wrote.
+  A note is saved against the etag it was read with and read again when it changed, and the files copied for it go again if it cannot be saved.
+  A file already there with the same bytes is used in place of a copy.
+- **`ShareActivity` is a task of its own**, which waits in Recents until it is answered and survives the process being killed, while the launcher still leads to the vault.
+- **A shared file is copied into `cacheDir/share` while the sheet stands**, because the right to read it ends with the sheet.
+  A copy ends at 500 MB or half the free space, and Cancel closes its stream, which frees a read the sending app never answers.
+- **A share cannot reach past what its sender may read**.
+  Accent reads every file on the phone, so it refuses a `file:` address, and from Android 15 the system refuses a sender without access to the file it names (`requireContentUriPermissionFromCaller`).
 - **A tab is a descriptor** (`Tab`), a file's path and the place the reader left it, and only the front is composed, made again from its descriptor on a switch, through the path Back from a backlink takes.
   A PDF holds a pdfium session, an executor and a page cache of an eighth of the heap, and a note's editing runs on one buffer and its autosave, so several kept composed would cost memory and a second writer.
   Each vault's tabs are kept in the `tabs` preferences by its root, apart from the desktop's sessions, the way back from each kept only while the app runs.
@@ -293,4 +321,5 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - Git, language servers, ghost text, word suggestions, remote vaults, the terminal, the draw.io editor, splits, comparison, Replace All, the minimap, focus levels and presentation mode remain desktop features.
   A Typst source opens as text, and the PDF the desktop builds from it opens as any other PDF (user decision 2026-11-07).
   Add a phone feature only when it helps read the vault, make a small edit or work with a PDF.
+- A clip made on the phone does not fetch its page, which would take the internet permission for the one feature that needs it (user decision 2026-12-24).
 - Deferred features include a native Compose renderer in place of the WebView, a separate Export Highlights command, and the desktop PDF drawing tools, including Text, Select and pictures.
