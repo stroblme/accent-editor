@@ -2,6 +2,7 @@
 //! notebook's and a diagram's saves and reloads on a slow host.
 
 use super::*;
+use crate::debug::breakpoints;
 use crate::diagram::DiagramTab;
 use crate::notebook::NotebookTab;
 use crate::save::SavesModel;
@@ -277,7 +278,8 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
 /// program that stops halfway for a second (`paused`), whose half is never shown. The time to the
 /// text is on a `reload_ms` line of its own. Then, with a caret, a selection, a second caret,
 /// a folded section and the page scrolled, it changes the lines around each and says where they
-/// are (`stays`). Writes the file; use a scratch vault.
+/// are (`stays`), and where three breakpoints, the paused line's arrow and the Breakpoints rows are
+/// (`marks`), last once a line is taken out by hand (`typed`). Writes the file; use a scratch vault.
 pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
     scratch_only(app, "ACCENT_BENCH_ANSWER");
     let (app, rel) = (app.clone(), rel.to_string());
@@ -334,16 +336,17 @@ pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
                 tab.alert(),
             );
         }
-        reader_stays(&tab).await;
+        reader_stays(&app, &tab).await;
         bench_quit(&app);
     });
 }
 
 /// What [`bench_answer_reload`] reads into a tab somebody is reading.
-async fn reader_stays(tab: &Rc<Tab>) {
+async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
     let rest: String = (1..700).map(|n| format!("line {n}\n")).collect();
     let base = format!(
-        "# Note\n\nalpha\nbeta\ngamma\n\n## Shut\n\nhidden one\nhidden two\n\n## Open\n\n{rest}"
+        "# Note\n\nalpha\nbeta\ngamma\n\n## Shut\n\nhidden one\nhidden two\n\n## Open\n\n{rest}\
+         \n    deep one\n"
     );
     let buffer = &tab.buffer;
     let line_of = |text: &str| {
@@ -366,6 +369,11 @@ async fn reader_stays(tab: &Rc<Tab>) {
         ("fold_last", "hidden two\n", "hidden 2\n"),
         ("fold_header", "## Shut\n", "## Shut now\n"),
         ("fold_gone", "## Shut\n\nhidden one\nhidden two\n\n", ""),
+        (
+            "indented",
+            "    deep one\n",
+            "    new\n    deep one, longer\n",
+        ),
         ("all", "", ""),
     ] {
         tab.unfold_all();
@@ -392,6 +400,7 @@ async fn reader_stays(tab: &Rc<Tab>) {
         if case != "removed" {
             tab.add_caret(true);
         }
+        set_marks(app, tab, &["beta", "line 60", "    deep one"].map(line_of));
         let text = match case {
             // Every second line, more stretches than are put in one by one.
             "all" => (base
@@ -441,7 +450,54 @@ async fn reader_stays(tab: &Rc<Tab>) {
             selected.unwrap_or_default(),
             line(top.line()),
         );
+        print_marks(app, tab, case);
     }
+    put(&base).await;
+    let beta = line_of("beta");
+    set_marks(app, tab, &[beta, line_of("line 60")]);
+    let [mut from, mut to] = [beta, beta + 1].map(|at| buffer.iter_at_line(at).expect("beta"));
+    buffer.delete(&mut from, &mut to);
+    app.refill_breakpoints();
+    print_marks(app, tab, "typed");
+}
+
+/// A breakpoint on each of `lines` alone, and the paused line's arrow on the second.
+fn set_marks(app: &App, tab: &Rc<Tab>, lines: &[i32]) {
+    let set: Vec<_> = (lines.iter())
+        .map(|line| accent_api::debug::Breakpoint::at(*line as u32))
+        .collect();
+    breakpoints::place(tab, &set);
+    if let Some(mark) = tab.execution.take() {
+        tab.buffer.delete_mark(&mark);
+    }
+    let paused = tab.buffer.iter_at_line(lines[1]).expect("a line");
+    let mark = (tab.buffer).create_source_mark(None, breakpoints::EXECUTION, &paused);
+    tab.execution.replace(Some(mark));
+    breakpoints::redraw(tab);
+    app.refill_breakpoints();
+}
+
+/// Each breakpoint's line as it reads, `-covered` under the arrow, the arrow's, and the lines
+/// the Breakpoints rows name.
+fn print_marks(app: &App, tab: &Tab, case: &str) {
+    let text = tab.text();
+    let line = |at: u32| text.lines().nth(at as usize).unwrap_or_default();
+    let dots: Vec<String> = (breakpoints::shown(tab).iter())
+        .map(|(at, category)| {
+            let covered = category.strip_prefix("breakpoint").unwrap_or(category);
+            format!("{}{covered}", line(at - 1))
+        })
+        .collect();
+    let arrow = super::debug::paused_line(tab).map(line);
+    let rows = app.sidebar.get().map(|s| s.breakpoint_rows());
+    let rows = rows.unwrap_or_default().into_iter().filter_map(|row| {
+        let at: u32 = row.rsplit_once(':')?.1.parse().ok()?;
+        Some(line(at - 1).to_string())
+    });
+    println!(
+        "bench reload marks {case} dots={dots:?} arrow={arrow:?} rows={:?}",
+        rows.collect::<Vec<_>>()
+    );
 }
 
 /// `ACCENT_BENCH_ANSWER=doc:<rel_ipynb>,<rel_drawio>` writes a notebook and a diagram at those

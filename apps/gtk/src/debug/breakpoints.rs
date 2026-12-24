@@ -293,27 +293,37 @@ pub(crate) fn edit(tab: &impl Gutter, edited: &debug::Breakpoint) -> bool {
     }
 }
 
-/// The line each of `tab`'s breakpoints is on, in their order, for [`put_back`] once its text is
-/// replaced, which moves every mark to line 0.
-pub(crate) fn each_line(tab: &Tab) -> Vec<i32> {
-    let marks = tab.breakpoints.borrow();
-    marks
-        .iter()
-        .map(|b| tab.buffer.iter_at_mark(&b.mark).line())
-        .collect()
+/// The marks of `tab`'s breakpoints, then the paused line's.
+fn marks(tab: &Tab) -> Vec<sourceview5::Mark> {
+    let breakpoints = tab.breakpoints.borrow();
+    let marks = breakpoints.iter().map(|b| b.mark.clone());
+    marks.chain(tab.execution.borrow().clone()).collect()
 }
 
-/// Move each of `tab`'s breakpoints back to its line from [`each_line`], the dot or ring it was;
-/// one now past the end is dropped: the file may have lost it.
-pub(crate) fn put_back(tab: &Tab, lines: &[i32]) {
-    let mut lines = lines.iter();
-    tab.breakpoints.borrow_mut().retain(|b| {
-        match lines.next().and_then(|&line| tab.buffer.iter_at_line(line)) {
-            Some(start) => tab.buffer.move_mark(&b.mark, &start),
-            None => tab.buffer.delete_mark(&b.mark),
+/// Where the text of each of `tab`'s [`marks`]' lines begins, past its indent, which other lines
+/// share, for [`follow`] once the file is read again.
+pub(crate) fn places(tab: &Tab) -> Vec<i32> {
+    let place = |mark| {
+        let mut at = tab.buffer.iter_at_mark(&mark);
+        while !at.ends_line() && at.char().is_whitespace() {
+            at.forward_char();
         }
-        !b.mark.is_deleted()
-    });
+        at.offset()
+    };
+    marks(tab).into_iter().map(place).collect()
+}
+
+/// Move each of `tab`'s [`marks`] to the line its [`places`] is on now, `to`: with its text, or
+/// where that is gone to the line in its place, as an edit leaves them.
+pub(crate) fn follow(tab: &Tab, to: &[i32]) {
+    for (mark, at) in marks(tab).iter().zip(to) {
+        let mut start = tab.buffer.iter_at_offset(*at);
+        start.set_line_offset(0);
+        tab.buffer.move_mark(mark, &start);
+    }
+    if !to.is_empty() {
+        redraw(tab);
+    }
 }
 
 /// Replace `tab`'s breakpoints with where the adapter holds them: a dot for each it bound, a ring

@@ -528,6 +528,8 @@ impl App {
         if let Err(e) = read {
             self.cannot("reload", e);
         }
+        // The breakpoints went with their lines.
+        self.refill_breakpoints();
         self.sync_status();
     }
 

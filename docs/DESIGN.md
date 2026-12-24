@@ -2433,7 +2433,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A remote vault takes its own alone. No preference, the answer being whether it is installed.
 - On a remote vault the adapter runs on the host beside `serve` and ends with it at the latest (Remote lifetime), and at once when the window closes, before `serve` waits on the calls still out: a console's evaluation runs the reader's code, which may never return; the session's news reaches the window as the vault's other events do, and a link that drops ends the session in the window.
 - **Breakpoints** are a source mark per line in a Python tab: a click in the marks column, where the diagnostics' icons are, puts one on its line and a second click takes it off, and Toggle Breakpoint does the same at the caret.
-  They move with the text as it is edited, and a reload from disk keeps them, and the paused line's mark, on their lines.
+  They move with the text as it is edited, and so do they and the paused line's mark when the file is read again after a change on disk, one whose line is gone going to the line in its place.
 - A breakpoint may stop only where a condition holds or on the hits a count names (debugpy reads `5`, `>= 5`, `% 5`), or print a log message to the Debug Console, `{expressions}` evaluated, instead of stopping: VS Code's conditional breakpoints, hit counts and logpoints, set in its Breakpoints row (Code) and told to a running program at once.
   Taking a breakpoint off takes them with it.
 - They are kept in the session per file, with what is set beside each line, never in the vault: a file closed and opened again, or the vault reopened, has them back; a file renamed or moved takes them along, and a file deleted takes them with it.

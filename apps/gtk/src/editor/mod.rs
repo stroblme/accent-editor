@@ -706,8 +706,8 @@ impl Tab {
     }
 
     /// [`set_text`](Self::set_text) for the text the file holds now, the reader staying where they
-    /// are in the old: every caret and selection, and what is folded, on the text it was on.
-    /// Answers where the character at `top` is now.
+    /// are in the old: every caret and selection, what is folded, the breakpoints and the paused
+    /// line on the text they were on. Answers where the character at `top` is now.
     fn follow_text(self: &Rc<Self>, text: &str, top: i32) -> i32 {
         let Some(view) = self.view.downcast_ref::<multicaret::View>() else {
             self.set_text(text);
@@ -718,17 +718,21 @@ impl Tab {
         let (folded, carets) = (fold::folded(self.text_buffer()), view.places());
         let folds = folded.len();
         let pairs = [folded, carets].concat();
+        let marks = breakpoints::places(self);
         let places: Vec<i32> = std::iter::once(top)
+            .chain(marks.iter().copied())
             .chain(pairs.iter().flat_map(|(a, b)| [*a, *b]))
             .collect();
         let places = crate::diff::follow(&old, &stretches, &places);
-        let pairs: Vec<(i32, i32)> = places[1..].chunks(2).map(|p| (p[0], p[1])).collect();
+        let (marks, pairs) = places[1..].split_at(marks.len());
+        let pairs: Vec<(i32, i32)> = pairs.chunks(2).map(|p| (p[0], p[1])).collect();
         let (folded, carets) = pairs.split_at(folds);
         self.replacing(|| {
             view.moving_carets(carets, || {
                 self.put_stretches(&old, stretches, text);
                 fold::refold(self.text_buffer(), folded);
             });
+            breakpoints::follow(self, marks);
         });
         places[0]
     }
@@ -751,24 +755,13 @@ impl Tab {
         }
     }
 
-    /// Run `put`, which replaces text without dirtying the tab, the breakpoints and the paused
-    /// line staying on their lines, and have the new text read by all that reads an edit.
+    /// Run `put`, which replaces text without dirtying the tab, and have the new text read by all
+    /// that reads an edit.
     fn replacing(self: &Rc<Self>, put: impl FnOnce()) {
         self.save.edits.set(self.save.edits.get() + 1);
-        // Replacing the text moves every mark in it to where the old text was deleted.
-        let breakpoints = breakpoints::each_line(self);
-        let paused = self.execution.borrow().clone();
-        let paused = paused.map(|mark| (self.buffer.iter_at_mark(&mark).line(), mark));
         self.loading.set(true);
         put();
         self.loading.set(false);
-        breakpoints::put_back(self, &breakpoints);
-        if let Some((line, mark)) = paused {
-            let at = self.buffer.iter_at_line(line);
-            self.buffer
-                .move_mark(&mark, &at.unwrap_or_else(|| self.buffer.end_iter()));
-            breakpoints::redraw(self);
-        }
         self.analyse();
         lang::changed(self);
     }
