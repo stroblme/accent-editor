@@ -63,7 +63,6 @@ fn rules(l: &Layout) -> usize {
         .count()
 }
 
-/// `\boxed` is not in pulldown-latex 0.8: `\fcolorbox` stands in for a box.
 const FORMULAS: &[&str] = &[
     r"x^2",
     r"\frac{a}{b}",
@@ -106,6 +105,9 @@ const FORMULAS: &[&str] = &[
     r"\unit{\micro\ohm\per\metre\squared} \unit{J/(mol.K)} \qty{5}{\angstrom}",
     r"\ce{^{227}_{90}Th+ + 1/2 SO4^2- <=>[$\Delta$][{by heat}] Fe^{III}2O3(s) + CO2 ^}",
     r"\ce{CuSO4*5H2O <-> A-B=C#D v} \text{of \ce{H2O}}",
+    r"\boxed{E = mc^2} \phantom{=} \hphantom{x} \vphantom{\frac ab} \smash[t]{\sqrt{y}}",
+    r"\sum_{\mathclap{1 \le i \le n}} x \mathllap{/} \mathrlap{=} \mathscr{L}",
+    r"\prescript{14}{2}{\mathbf{C}}^{5+}_2",
 ];
 
 #[test]
@@ -273,6 +275,60 @@ fn lines_are_rules() {
     let array = r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}";
     assert_eq!(rules(&laid(array, false)), 3);
     assert_eq!(rules(&laid(r"\fcolorbox{red}{yellow}{x}", false)), 5);
+    assert_eq!(rules(&laid(r"\boxed{x}", false)), 4);
+}
+
+/// A phantom takes the room of its argument and draws nothing, `\smash` draws it and takes no
+/// height, and a lap draws it beside, before or in the middle of no width at all.
+#[test]
+fn a_command_sets_the_room_of_its_argument() {
+    let laid = |tex: &str| laid(tex, false);
+    let room = |l: &Layout| (l.width, l.ascent, l.descent);
+    let own = laid(r"\frac ab");
+    let (width, ascent, descent) = room(&own);
+    for (name, takes) in [
+        ("phantom", (width, ascent, descent)),
+        ("hphantom", (width, 0.0, 0.0)),
+        ("vphantom", (0.0, ascent, descent)),
+    ] {
+        let l = laid(&format!(r"\{name}{{\frac ab}}"));
+        assert_eq!((room(&l), l.items.len()), (takes, 0), "{name}");
+    }
+    for (name, takes, shift) in [
+        ("smash", (width, 0.0, 0.0), 0.0),
+        ("smash[t]", (width, 0.0, descent), 0.0),
+        ("smash[b]", (width, ascent, 0.0), 0.0),
+        ("mathrlap", (0.0, ascent, descent), 0.0),
+        ("mathllap", (0.0, ascent, descent), -1.0),
+        ("mathclap", (0.0, ascent, descent), -0.5),
+    ] {
+        let l = laid(&format!(r"\{name}{{\frac ab}}"));
+        assert_eq!(room(&l), takes, "{name}");
+        assert_eq!(l.items.len(), own.items.len(), "{name}");
+        for ((x, _), (own, _)) in glyphs(&l).into_iter().zip(glyphs(&own)) {
+            assert!((x - own - shift * width).abs() < 0.01, "{name}: {x} {own}");
+        }
+    }
+    // An operator in one brings no space, and what a box holds is in display style.
+    assert_eq!(laid(r"a\phantom{+}b").width, laid(r"a\mathord{+}b").width);
+    assert!(
+        laid(r"\boxed{\frac ab}").ascent > laid(r"\fcolorbox{red}{red}{\frac ab}").ascent + 4.8
+    );
+}
+
+/// Scripts before their base end where the base starts, however wide each is, and those after it
+/// stay on it.
+#[test]
+fn prescripts_end_at_their_base() {
+    let l = laid(r"\prescript{227}{97}{C}^{2}", false);
+    let xs: Vec<f32> = glyphs(&l).into_iter().map(|(x, _)| x).collect();
+    let [_, _, sup, _, sub, base, two] = xs[..] else {
+        panic!("{xs:?}");
+    };
+    assert!((sup - sub).abs() < 0.01, "{xs:?}");
+    assert!(sup < base && base - sup < 8.0 && base < two, "{xs:?}");
+    let own = laid(r"C^{2}", false);
+    assert!((l.width - base - own.width).abs() < 0.01);
 }
 
 /// A symbol command in a class command is the character it stands for, which that command sets
@@ -467,6 +523,9 @@ const FRAGMENTS: &[&str] = &[
     r"\mskip 9mu \hspace{1cm} \!\!\!",
     r"\color{red}{#}",
     r"\fcolorbox{red}{yellow}{#}",
+    r"\boxed{#} \smash[b]{#}",
+    r"\phantom{#} \vphantom{#}",
+    r"\mathclap{#} \mathllap{#} \hphantom{#}",
     r"\colorbox{yellow}{#}",
     r"\binom{#}{k}",
     r"\displaystyle #",

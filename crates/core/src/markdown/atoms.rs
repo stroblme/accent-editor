@@ -13,9 +13,10 @@
 //! Its macros fall short of LaTeX's, so accent expands every macro itself before the rest is
 //! read, as TeX expands one: a definition sets nothing where it stands, and a use stands for
 //! its body with its arguments put in, so a class command in it is spaced where it lands.
-//! braket's simple forms, which MathJax loads by itself, and bm's `\bm` are defined for a
-//! formula that uses them, and siunitx's and mhchem's commands are read after that
-//! ([`packages`]).
+//! braket's simple forms, which MathJax loads by itself, bm's `\bm` and `\mathscr` are defined for
+//! a formula that uses them, and siunitx's and mhchem's commands are read after that
+//! ([`packages`]). A command that sets the room its argument takes, `\phantom` say, is marked for
+//! [`roomed`] to put its elements in the MathML.
 
 use super::packages;
 use pulldown_latex::event::{Content, DelimiterType, Event, ScriptType, Visual};
@@ -51,8 +52,9 @@ const DEFINE: [&str; 6] = [
 pub const PREAMBLE: &str = "preamble.sty";
 
 /// braket's simple forms, as braket.sty defines them but in a group for its `\mathinner`, which
-/// pulldown-latex misreads, and bm's `\bm`: known under any page's macros, as MathJax loads them
-/// by itself. Its `\set` is [`command`]'s.
+/// pulldown-latex misreads, bm's `\bm`, and `\mathscr`, whose script letters Unicode has as one
+/// alphabet with `\mathcal`'s: known under any page's macros, as MathJax loads them by itself. Its
+/// `\set` is [`command`]'s.
 static SHIM: LazyLock<HashMap<String, Macro>> = LazyLock::new(|| {
     let none = HashMap::new();
     let mut shim = Scope::new(&none);
@@ -64,7 +66,47 @@ const SHIM_TEX: &str = concat!(
     r"\newcommand{\ket}[1]{{|{#1}\rangle}}",
     r"\newcommand{\braket}[1]{{\langle{#1}\rangle}}",
     r"\newcommand{\bm}[1]{\boldsymbol{#1}}",
+    r"\newcommand{\mathscr}[1]{\mathcal{#1}}",
 );
+
+/// The commands that set what room their argument takes or draw a frame round it, of which
+/// pulldown-latex has no event, and the elements each puts it in. A lap moves what it holds by a
+/// `transform`, as browsers dropped the `lspace` MathML 3 has for it.
+const ROOMS: [(&str, &str, &str); 10] = [
+    (
+        "boxed",
+        "<mrow style=\"border: 0.06em solid; padding: 0.3em\">",
+        "</mrow>",
+    ),
+    ("phantom", "<mphantom>", "</mphantom>"),
+    (
+        "hphantom",
+        "<mpadded height=\"0\" depth=\"0\"><mphantom>",
+        "</mphantom></mpadded>",
+    ),
+    (
+        "vphantom",
+        "<mpadded width=\"0\"><mphantom>",
+        "</mphantom></mpadded>",
+    ),
+    ("smash", "<mpadded height=\"0\" depth=\"0\">", "</mpadded>"),
+    ("smash[t]", "<mpadded height=\"0\">", "</mpadded>"),
+    ("smash[b]", "<mpadded depth=\"0\">", "</mpadded>"),
+    ("mathrlap", "<mpadded width=\"0\">", "</mpadded>"),
+    (
+        "mathllap",
+        "<mpadded width=\"0\"><mrow style=\"transform: translateX(-100%)\">",
+        "</mrow></mpadded>",
+    ),
+    (
+        "mathclap",
+        "<mpadded width=\"0\"><mrow style=\"transform: translateX(-50%)\">",
+        "</mrow></mpadded>",
+    ),
+];
+/// How the MathML of the space that marks a group as one of [`ROOMS`] starts, a height no formula
+/// asks for; the depth that ends it says which.
+const ROOM: &str = "<mspace width=\"0em\" height=\"-8191em\" depth=\"";
 
 /// How deep macros may expand inside each other's bodies, and how much they may write in all:
 /// pulldown-latex's own bounds, which stop a macro that uses itself, one doubling itself too.
@@ -152,7 +194,7 @@ impl<'b> Scope<'b> {
         }
     }
 
-    /// The macro `name` is: its own, else its base's, else braket's or bm's.
+    /// The macro `name` is: its own, else its base's, else one of [`SHIM`].
     fn get(&self, name: &str) -> Option<&Macro> {
         (self.own.get(name))
             .or_else(|| self.base.get(name))
@@ -239,13 +281,22 @@ pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &
     if nested(tex) > NESTING {
         return Err(TOO_NESTED);
     }
-    let shim = ["\\bra", "\\ket", "\\bm"];
+    let shim = ["\\bra", "\\ket", "\\bm", "\\mathscr"];
     let tex = match macros.0.is_empty() && !may_define(tex) && !shim.iter().any(|c| tex.contains(c))
     {
         true => Cow::Borrowed(tex),
         false => expand(tex, macros)?,
     };
-    let commands = ["\\math", "\\operatorname", "limits", "\\set"];
+    let commands = [
+        "\\math",
+        "\\operatorname",
+        "limits",
+        "\\set",
+        "\\boxed",
+        "phantom",
+        "\\smash",
+        "\\prescript",
+    ];
     let packaged = packages::used(&tex);
     if !packaged && !commands.iter().any(|c| tex.contains(c)) {
         return Ok(tex);
@@ -602,6 +653,21 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
             };
             Some((format!("{{\\{{\\,{}\\,\\}}}}", rewrite(&set)), rest))
         }
+        // mathtools' scripts before their base, set close to it: once unseen for the room of the
+        // wider, then each lapped over it from the right.
+        "prescript" => {
+            let (sup, after) = argument(after)?;
+            let (sub, after) = argument(after)?;
+            let (base, rest) = argument(after)?;
+            // Each holds its arguments twice, so one inside another would double with each level.
+            if [sup, sub, base].iter().any(|a| a.contains("\\prescript")) {
+                return None;
+            }
+            let scripts = |set| format!("^{{\\{set}{{{sup}}}}}_{{\\{set}{{{sub}}}}}");
+            let (room, ink) = (scripts("hphantom"), scripts("mathllap"));
+            let tex = format!("{{}}{room}{{\\vphantom{{{base}}}}}{ink}{{{base}}}");
+            Some((rewrite(&tex), rest))
+        }
         "text" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" => {
             let (arg, rest) = argument(after)?;
             Some((packages::text(name, arg)?, rest))
@@ -612,7 +678,7 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
         }
         // `\sin\limits`: pulldown-latex takes `\limits` after `\mathop` alone of the functions.
         _ => {
-            if let Some(read) = packages::command(name, after) {
+            if let Some(read) = packages::command(name, after).or_else(|| room(name, after)) {
                 return Some(read);
             }
             let next = after.trim_start();
@@ -627,6 +693,60 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
             Some((format!("\\mathop{{{function}}}"), after))
         }
     }
+}
+
+/// `\name{arg}`, one of [`ROOMS`], as a group its mark starts, and what follows it. `\smash` takes
+/// a side and a lap a style in brackets, and a box is in display style. A lone operator is an
+/// ordinary atom, which the space round an operator is not part of.
+fn room<'a>(name: &str, after: &'a str) -> Option<(String, &'a str)> {
+    let is = |name: &str| ROOMS.iter().position(|(room, ..)| *room == name);
+    is(name)?;
+    let (option, after) = optional(after).unwrap_or(("", after));
+    let (arg, rest) = argument(after)?;
+    let (at, style) = match name {
+        "smash" if !option.is_empty() => (is(&format!("smash[{option}]"))?, ""),
+        "boxed" => (is(name)?, "\\displaystyle"),
+        _ => (is(name)?, option),
+    };
+    let arg = match symbol(arg) {
+        Some((c, "mathbin" | "mathrel" | "mathpunct")) => format!("\\mathord{{{c}}}"),
+        _ => rewrite(arg),
+    };
+    let tex = format!("{{\\Space{{0em}}{{-8191em}}{{{at}em}}{style} {arg}}}");
+    Some((tex, rest))
+}
+
+/// `mathml` with the elements of [`ROOMS`] in place of each mark, round the rest of its row.
+pub(super) fn roomed(mathml: String) -> String {
+    if !mathml.contains(ROOM) {
+        return mathml;
+    }
+    let mut out = String::with_capacity(mathml.len());
+    // What closes before the end of each row open.
+    let mut rows: Vec<&str> = Vec::new();
+    let mut rest = mathml.as_str();
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let mark = rest
+            .strip_prefix(ROOM)
+            .and_then(|s| s.split_once("em\" />"));
+        let room = mark.and_then(|(n, after)| Some((ROOMS.get(n.parse::<usize>().ok()?)?, after)));
+        if let (Some(((_, open, close), after)), Some(row)) = (room, rows.last_mut()) {
+            out.push_str(open);
+            *row = close;
+            rest = after;
+            continue;
+        }
+        if rest.starts_with("<mrow") {
+            rows.push("");
+        } else if rest.starts_with("</mrow>") {
+            out.push_str(rows.pop().unwrap_or_default());
+        }
+        out.push('<');
+        rest = &rest[1..];
+    }
+    out + rest
 }
 
 /// `\operatorname`'s argument set upright, as MathJax sets it, with its limits beside it, or

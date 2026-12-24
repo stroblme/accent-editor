@@ -2,7 +2,7 @@
 //! anchors, math becomes MathML, every block carries the source line it starts on, and a
 //! conflict block its sides in boxes; for an exported file, what only the app can follow goes.
 
-use super::atoms::{Macros, atoms};
+use super::atoms::{Macros, atoms, roomed};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
 use super::page::{Asked, Block, Footnote, Node, Side, footnotes, html_page, is_plate};
@@ -96,7 +96,7 @@ pub fn mathml(src: &str, display: bool, macros: &Macros) -> Option<String> {
         },
     )
     .ok()?;
-    Some(well_formed(&out))
+    Some(roomed(well_formed(&out)))
 }
 
 /// pulldown-latex 0.8's MathML repaired for an XML parser (ISSUES.md): a space before `minsize`,
@@ -1089,6 +1089,35 @@ mod tests {
             let src = format!("${def}\\ket{{0}}$ $\\ket{{0}}$\n");
             let k = mathml("K0", false, &Macros::default()).unwrap();
             assert_eq!(formulas_of(&src), [k.clone(), k], "{def}");
+        }
+    }
+
+    /// A command that sets the room its argument takes is the elements that do, round the whole of
+    /// it and no more, one in another too; a lone operator in it takes no space of its own.
+    #[test]
+    fn a_command_sets_the_room_of_its_argument() {
+        let math = |tex| mathml(tex, false, &Macros::default()).unwrap();
+        let m = math(r"\sqrt{\smash[b]{y}\mathllap{\phantom{x^{2}}}}");
+        for part in [
+            r#"<mrow><mpadded depth="0"><mi>y</mi></mpadded></mrow>"#,
+            r#"<mpadded width="0"><mrow style="transform: translateX(-100%)"><mrow><mphantom>"#,
+            "</msup></mphantom></mrow></mrow></mpadded></mrow></mrow></msqrt>",
+        ] {
+            assert!(m.contains(part), "{part} in {m}");
+        }
+        let m = math(r"\boxed{\sum}^2");
+        assert!(m.contains("border: 0.06em solid; padding: 0.3em"), "{m}");
+        assert!(m.contains(r#"displaystyle="true""#), "{m}");
+        assert_eq!(math(r"\phantom{=}"), math(r"\phantom{\mathord{=}}"));
+        assert_eq!(math(r"\mathscr{L}"), math(r"\mathcal{L}"));
+        assert_eq!(
+            math(r"\newcommand{\smash}[1]{#1} \smash{y}"),
+            math(r"{} y").replace("<mrow></mrow>", "")
+        );
+        // A mark outside any group stays a space, and neither of the last two is a formula.
+        assert!(math(r"\Space{0em}{-8191em}{1em}").contains("-8191em"));
+        for tex in [r"\smash[x]{y}", r"\prescript{}{}{\prescript{}{}{x}}"] {
+            assert!(mathml(tex, false, &Macros::default()).is_none(), "{tex}");
         }
     }
 

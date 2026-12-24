@@ -336,17 +336,32 @@ fn layout_styled(ctx: &Ctx, styles: &StyleOverrides, children: &[Node]) -> MathB
     decorate(&inner, styles, b)
 }
 
-/// The scope's border around its box, 0.06 em as pulldown-latex writes it (113) and the box
-/// grown by it, its background behind the lot, and its stroke over it.
+/// The scope's ink left out or moved, its box given the extents it asks for, its border around
+/// it, 0.06 em as pulldown-latex writes it (113) and the box grown by it and its padding, its
+/// background behind the lot, and its stroke over it.
 fn decorate(ctx: &Ctx, styles: &StyleOverrides, mut b: MathBox) -> MathBox {
+    if styles.hidden {
+        b.items.clear();
+    }
+    for item in &mut b.items {
+        item.translate(styles.shift * b.width, 0.0);
+    }
+    if let Some(width) = styles.width {
+        b.width = ctx.resolve(width);
+        b.italic_correction = 0.0;
+        b.lone_glyph = None;
+    }
+    b.ascent = styles.height.map_or(b.ascent, |l| ctx.resolve(l));
+    b.descent = styles.depth.map_or(b.descent, |l| ctx.resolve(l));
     if let Some(color) = styles.border {
         let t = 0.06 * ctx.size;
+        let room = t + styles.padding.map_or(0.0, |l| ctx.resolve(l));
         for item in &mut b.items {
-            item.translate(t, 0.0);
+            item.translate(room, 0.0);
         }
-        b.width += 2.0 * t;
-        b.ascent += t;
-        b.descent += t;
+        b.width += 2.0 * room;
+        b.ascent += room;
+        b.descent += room;
         b.italic_correction = 0.0;
         b.lone_glyph = None;
         let (w, h, top) = (b.width, b.ascent + b.descent, -b.ascent);
@@ -355,7 +370,7 @@ fn decorate(ctx: &Ctx, styles: &StyleOverrides, mut b: MathBox) -> MathBox {
             y,
             w,
             h,
-            color: Some(color),
+            color: color.or(ctx.color),
         };
         b.items.extend([
             edge(0.0, top, w, t),

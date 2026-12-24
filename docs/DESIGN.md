@@ -1015,6 +1015,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `\num`, `\ang`, `\unit`, `\qty`, their ranges and lists and the older `\si` and `\SI` family print as siunitx 3 does by default, with units as macros or written out, and options are read past, `per-mode` among them, except those that change what is meant, such as `sticky-per`.
   `\ce` prints as MathJax's mhchem does, from the scripts, charges and states of a formula to its arrows, bonds and isotopes.
   What they cannot read for certain shows the formula's source with a warning, since a wrong unit or formula is worse than none, and so does one that nests its groups past 256 levels, or has one of these commands and is longer than 16 KB.
+- **`\boxed`, the phantoms, `\smash`, `\mathclap`, `\mathllap`, `\mathrlap`, `\mathscr` and `\prescript` are known without a definition too**, which LaTeX has from amsmath, mathtools and mathrsfs and pulldown-latex does not read.
+  Those that set the room of their argument or a frame around it mark its group for accent to put an `<mphantom>`, an `<mpadded>` or a framed row in the MathML (`markdown::atoms`), which its own layout and a browser both read.
+  A box stands 0.3 em off what it holds, as LaTeX's does, and its rule is 0.06 em thick, as the engine draws every other frame.
+  `\mathscr` has the letters of `\mathcal`, since Unicode has one script alphabet for the two, and a `\prescript` inside another shows the formula's source.
 - Code blocks, fences and org src blocks alike, are coloured as the editor colours them.
   A block whose colours are not known yet is coloured once the page is in, the page's first block first and a slice of its colours a turn.
   A mermaid fence shows its source under a dim "Mermaid diagram" caption: drawing one is deferred (user decision 2026-10-22).

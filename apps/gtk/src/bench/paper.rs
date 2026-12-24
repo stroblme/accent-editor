@@ -171,6 +171,7 @@ fn fixtures(app: &Rc<App>) -> std::io::Result<()> {
          ## Long table\n\n| Row | Square |\n|---|---|\n{long_rows}\n\
          ## Code\n\n```python\n{code}```\n\n\
          ## Formula\n\n$$\n\\sum_{{k=0}}^{{n}} k = \\frac{{n(n+1)}}{{2}}\n$$\n\n\
+         A flat $\\smash{{\\frac ab}}$ and a narrow $\\mathrlap{{x}}$ one.\n\n\
          ## Weight\n\nA Weight as text and a **Weight** in bold.\n\n\
          ## Pictures\n\n![[paper-tall.png]]\n\n![[paper-drill.drawio]]\n\n\
          > [!note] A callout\n> {prose}\n> {prose}\n\n\

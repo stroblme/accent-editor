@@ -248,19 +248,26 @@ mod imp {
 
     impl ObjectImpl for Formula {}
 
+    impl Formula {
+        /// A side of the layout in pixels, one at least where it has ink: a lone `\smash` or
+        /// `\mathrlap` takes no room, and GTK paints nothing in none.
+        fn side(&self, of: impl Fn(&Layout) -> i32) -> i32 {
+            let layout = self.layout.borrow();
+            (layout.as_ref()).map_or(0, |f| of(f).max(i32::from(!f.items.is_empty())))
+        }
+    }
+
     impl PaintableImpl for Formula {
         fn intrinsic_width(&self) -> i32 {
             let shrink = self.shrink.get();
-            (self.layout.borrow().as_ref()).map_or(0, |f| (f.width * shrink).ceil() as i32)
+            self.side(|f| (f.width * shrink).ceil() as i32)
         }
 
         /// Whole pixels above and below the baseline, so the rise lowering it by its descent
         /// puts its baseline on the line's.
         fn intrinsic_height(&self) -> i32 {
             let shrink = self.shrink.get();
-            (self.layout.borrow().as_ref()).map_or(0, |f| {
-                (f.ascent * shrink).ceil() as i32 + (f.descent * shrink).ceil() as i32
-            })
+            self.side(|f| (f.ascent * shrink).ceil() as i32 + (f.descent * shrink).ceil() as i32)
         }
 
         fn snapshot(&self, snapshot: &gdk::Snapshot, _width: f64, _height: f64) {
@@ -275,7 +282,7 @@ mod imp {
             let colour =
                 |c: accent_math::Color| crate::theme::rgba([c.r, c.g, c.b], f32::from(c.a) / 255.0);
             let shrink = self.shrink.get();
-            let baseline = (f.ascent * shrink).ceil();
+            let baseline = (self.intrinsic_height() - self.obj().descent()) as f32;
             crate::math::paint_snapped(snapshot, f, (0.0, baseline), shrink, &ink.fg.get(), colour);
         }
     }

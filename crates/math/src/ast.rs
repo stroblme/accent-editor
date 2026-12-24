@@ -32,12 +32,21 @@ pub(crate) struct StyleOverrides {
     pub color: Option<Color>,
     /// Painted behind the subtree's box.
     pub background: Option<Color>,
-    /// A rule in this colour around the subtree's box.
-    pub border: Option<Color>,
+    /// A rule around the subtree's box, in this colour or the text's, and the room between them.
+    pub border: Option<Option<Color>>,
+    pub padding: Option<Length>,
     /// The font size as a share of the size around (`<mo class="small">`).
     pub size: Option<f32>,
     /// A stroke across the subtree's box (`\not` before a group).
     pub strike: bool,
+    /// The subtree takes its room and shows nothing (`<mphantom>`).
+    pub hidden: bool,
+    /// The extents the subtree's box is given in place of its own (`<mpadded>`).
+    pub width: Option<Length>,
+    pub height: Option<Length>,
+    pub depth: Option<Length>,
+    /// How far right the subtree is drawn from its place, as a share of its width.
+    pub shift: f32,
 }
 
 impl StyleOverrides {

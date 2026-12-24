@@ -1,6 +1,8 @@
 // Derived from formulary 0.3.0 `src/parse.rs` (MIT OR Apache-2.0, Copyright (c) 2026 Jeffrey T.
 // Peckham (Ophymx)), modified for accent; see crates/math/NOTICE.
-//! MathML to the element tree, for the elements and attributes pulldown-latex 0.8 writes. Its
+//! MathML to the element tree, for the elements and attributes pulldown-latex 0.8 writes and the
+//! `<mphantom>`, `<mpadded>` and styled `<mrow>` accent-core puts round a `\phantom`, a `\smash`, a
+//! `\mathclap` or a `\boxed` (`markdown::atoms`). pulldown-latex's
 //! `class` and `style` attributes are read as its `styles.css` and inline CSS mean them; the
 //! line numbers below are in its `src/mathml.rs`.
 //!
@@ -62,9 +64,15 @@ fn parse_node(node: roxmltree::Node, warnings: &mut Vec<String>) -> Node {
 
 /// The style an element sets: `displaystyle` and `scriptlevel` (88-92), the colours `open_tag`
 /// writes into `style` (106-125), `class="small"`, 70 % (746, 757), and the stroke of `\not`
-/// before a group (`mop-negated`, 413).
+/// before a group (`mop-negated`, 413), and what accent-core's elements set.
 fn style_overrides(node: roxmltree::Node) -> StyleOverrides {
+    let name = node.tag_name().name();
+    let extent = |side| length_attr(node, side).filter(|_| name == "mpadded");
     let mut styles = StyleOverrides {
+        hidden: name == "mphantom",
+        width: extent("width"),
+        height: extent("height"),
+        depth: extent("depth"),
         display_style: bool_attr(node, "displaystyle"),
         script_level: node.attribute("scriptlevel").and_then(parse_script_level),
         size: has_class(node, "small").then_some(0.7),
@@ -75,8 +83,16 @@ fn style_overrides(node: roxmltree::Node) -> StyleOverrides {
         match property {
             "color" => styles.color = parse_rgb(value),
             "background-color" => styles.background = parse_rgb(value),
-            // Always `0.06em solid rgb(…)`: the colour is what varies.
-            "border" => styles.border = value.find("rgb(").and_then(|i| parse_rgb(&value[i..])),
+            // Always `0.06em solid`, with an `rgb(…)` or in the text's colour.
+            "border" => {
+                styles.border = Some(value.find("rgb(").and_then(|i| parse_rgb(&value[i..])));
+            }
+            "padding" => styles.padding = parse_length(value),
+            "transform" => {
+                let share = value.strip_prefix("translateX(");
+                let share = share.and_then(|v| v.strip_suffix("%)")?.parse::<f32>().ok());
+                styles.shift = share.unwrap_or(0.0) / 100.0;
+            }
             _ => {}
         }
     }
@@ -111,7 +127,7 @@ fn parse_element(node: roxmltree::Node, warnings: &mut Vec<String>) -> Node {
             },
         },
         "mtext" => Node::Text(text_content(node)),
-        "mrow" => Node::Row(parse_children(node, warnings)),
+        "mrow" | "mphantom" | "mpadded" => Node::Row(parse_children(node, warnings)),
         "mfrac" => match <[Node; 2]>::try_from(parse_children(node, warnings)) {
             Ok([num, den]) => Node::Frac {
                 num: Box::new(num),
