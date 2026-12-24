@@ -462,7 +462,13 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
     set_marks(app, tab, &[beta, line_of("line 60")]);
     let [mut from, mut to] = [beta, beta + 1].map(|at| buffer.iter_at_line(at).expect("beta"));
     buffer.delete(&mut from, &mut to);
-    app.refill_breakpoints();
+    // The rows follow once the typing rests.
+    let last = format!(":{}", line_of("line 60") + 1);
+    let followed = || {
+        let rows = app.sidebar.get().map(|s| s.breakpoint_rows());
+        rows.is_some_and(|rows| rows.iter().any(|row| row.ends_with(&last)))
+    };
+    until("reload", "the rows", 3_000, followed).await;
     print_marks(app, tab, "typed");
     buffer.add_selection_clipboard(&primary);
 }

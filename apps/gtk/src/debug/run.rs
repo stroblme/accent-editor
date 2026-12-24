@@ -962,6 +962,15 @@ impl App {
         });
     }
 
+    /// Refill the rows once a run of edits that may have moved breakpoints is over.
+    pub(crate) fn refill_breakpoints_soon(self: &Rc<Self>) {
+        self.breakpoint_rows.call(glib::clone!(
+            #[weak(rename_to = app)]
+            self,
+            move || app.refill_breakpoints()
+        ));
+    }
+
     /// The Breakpoints section's rows, every file's breakpoints, an open notebook's at their
     /// cells' places, and the fields they offer. A closed notebook's wait for it to open: only an
     /// open one's kernel runs its cells.

@@ -440,6 +440,8 @@ struct App {
     tree_painted: Cell<i64>,
     /// The pending post-edit refresh: the preview's re-render and the status bar's word count.
     refresh: widgets::Debounce,
+    /// The Breakpoints rows' refill once typing that may have moved breakpoints rests.
+    breakpoint_rows: widgets::Debounce,
     /// The pending re-query of the note links every open PDF highlights.
     pdf_links: widgets::Debounce,
     /// The pending session write. First-wins ([`widgets::Debounce::call_once`]): a steady stream

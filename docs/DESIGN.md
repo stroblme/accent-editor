@@ -680,6 +680,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A row's Edit Breakpoint button opens the fields under it, in the row rather than on the mark (user decision 2026-10-22): Condition, Hit Count and Log Message, those the adapter takes, and all three until an adapter has said, debugpy taking all three.
   The first takes the keyboard; Enter commits them, as does the keyboard leaving them for anything else in the window, and Escape leaves the breakpoint as it was; a field left empty sets nothing, and all three empty make it a plain breakpoint again.
   Rows are changed in place, so an editor stays open while other breakpoints come and go.
+  Typing above a breakpoint moves its line, and its row follows 300 ms after the last edit, a cell's too as cells come and go.
   Above them is a checkbox for each exception the adapter offers to stop at (debugpy's Raised, Uncaught and User Uncaught Exceptions), its description in the tooltip: set as the adapter defaults it until the reader changes it, kept in the vault's session, and told to a running program at once.
   Its check is drawn at 16 px on the breakpoints' glyph column, where Adwaita's 20 px stood out among the section's 16 px glyphs.
 

@@ -36,8 +36,8 @@ const NOTEBOOK: &str = r#"{
 /// function's cell, its call, its locals and the Debug Console's answer, a step, the run going on
 /// to its end and the session with it, the kernel holding what the run left, the same cell
 /// debugged again, Stop Debugging while the slow loop is paused, which interrupts it, and the
-/// breakpoints back once the notebook is closed and opened again. It
-/// prints `bench nbdebug …` lines as the window shows each, timings on `bench nbdebug_ms …`; a
+/// breakpoints back once the notebook is closed and opened again, one's row following a line typed
+/// above it. It prints `bench nbdebug …` lines as the window shows each, timings on `bench nbdebug_ms …`; a
 /// step that never comes prints `bench nbdebug timeout <what>` and quits.
 pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
     scratch_only(app, "ACCENT_BENCH_NOTEBOOK_DEBUG");
@@ -295,6 +295,20 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         {
             println!("bench nbdebug reopened row {row}");
         }
+        // A line typed at the top of a cell takes its breakpoint's row along.
+        if let Some(view) = tab.bench_view(1) {
+            let buffer = view.buffer();
+            buffer.insert(&mut buffer.start_iter(), "# typed\n");
+        }
+        let followed = || {
+            let rows = app.sidebar.get()?.breakpoint_rows();
+            rows.into_iter().find(|row| row.contains(" cell 2:3"))
+        };
+        let Some(row) = until_or_stop_kernels(&app, "nbdebug", "typed", WAIT, followed).await
+        else {
+            return;
+        };
+        println!("bench nbdebug typed row {row}");
         glib::timeout_future(Duration::from_millis(2500)).await;
         bench_quit(&app);
     });

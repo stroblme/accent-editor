@@ -29,3 +29,4 @@ bench nbdebug reopened breakpoint cell 4:3 breakpoint
 bench nbdebug reopened row nbdebug.ipynb cell 1:2
 bench nbdebug reopened row nbdebug.ipynb cell 2:2 total is {total}
 bench nbdebug reopened row nbdebug.ipynb cell 4:3
+bench nbdebug typed row nbdebug.ipynb cell 2:3 total is {total}

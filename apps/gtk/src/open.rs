@@ -1375,6 +1375,9 @@ impl App {
             move |tab| {
                 lang::changed(tab);
                 app.queue_refresh(tab);
+                if !tab.breakpoints.borrow().is_empty() {
+                    app.refill_breakpoints_soon();
+                }
                 if app.speaks_for(tab) {
                     app.sync_outline();
                 }

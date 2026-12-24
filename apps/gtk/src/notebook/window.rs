@@ -111,6 +111,9 @@ impl App {
                 app.promote(&tab.page);
             }
             app.queue_rendered(&tab.page);
+            if tab.debuggable() {
+                app.refill_breakpoints_soon();
+            }
             if app.is_active_notebook(tab) {
                 app.sync_history();
                 app.sync_status();
