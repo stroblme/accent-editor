@@ -479,9 +479,12 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         // One written as code is expected to be declared.
         let code = codey(token) || ticked.contains(&token);
         let capital = token.starts_with(char::is_uppercase);
+        // `PDF` beside other words is what they are about, not the constant some file calls so.
+        let short = !token.contains(char::is_lowercase);
         let strong = code
-            || listed && coded && (capital || few_words)
-            || few_words && (words == 1 || !listed && i > 0 && capital);
+            || words == 1
+            || !short && listed && coded && (capital || few_words)
+            || !short && few_words && !listed && i > 0 && capital;
         let name = (token.chars()).all(|c| c.is_alphanumeric() || "_:.".contains(c))
             && (code
                 || kind
@@ -510,7 +513,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                 }
                 Named::Nothing if named_file(token) => unfound.push(token),
                 Named::Nothing if code => {
-                    let at = names::written(s, token, |text| {
+                    let (at, longer) = names::written(s, token, |text| {
                         let mut files: Vec<String> = Vec::new();
                         for (rel, _) in holding(s, text)? {
                             if !files.contains(&rel) {
@@ -538,9 +541,11 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                     } else {
                         "no declaration, and is written at "
                     };
-                    match few(places) {
-                        Some(places) => q.said.push(format!("`{token}` is {is}{places}.")),
-                        None => undeclared.push(token),
+                    let longer = longer.into_iter().map(|n| format!("`{n}`")).collect();
+                    match (few(places), few(longer)) {
+                        (Some(places), _) => q.said.push(format!("`{token}` is {is}{places}.")),
+                        (_, Some(longer)) => q.said.push(format!("`{token}` begins {longer}.")),
+                        _ => undeclared.push(token),
                     }
                     written.extend(at.into_iter().map(|w| (w.rel, Some(w.line))));
                 }

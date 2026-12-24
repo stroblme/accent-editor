@@ -728,3 +728,27 @@ fn explore_keeps_to_the_folder_named() {
     assert!(first(&answer).starts_with("phone/"), "{answer}");
     c.close();
 }
+
+/// A word in capitals beside others is what they are about, not a constant some file calls so, and
+/// the start of longer names says which they are.
+#[test]
+fn explore_reads_a_word_in_capitals_as_a_word() {
+    let scratch = Scratch::new("capitals");
+    let vault = scratch.dir.join("vault");
+    let drill = "const PDF: &str = \"a.pdf\";\n\nfn run() {\n    env(\"HIVE_DRILL_SWARM\");\n    \
+                 env(\"HIVE_DRILL_QUEEN\");\n}\n";
+    std::fs::write(vault.join("drill.rs"), drill).unwrap();
+    let text = "/// The text of a page of a PDF.\nfn page_text() {}\n";
+    std::fs::write(vault.join("text.rs"), text).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
+    let answer = said("page_text PDF");
+    assert!(answer.contains("- `page_text` fn (text.rs:2)"), "{answer}");
+    assert!(!answer.contains("- `PDF` const"), "{answer}");
+    assert!(said("PDF").contains("- `PDF` const (drill.rs:1)"));
+    let answer = said("HIVE_DRILL");
+    let begins = "`HIVE_DRILL` begins `HIVE_DRILL_QUEEN`, `HIVE_DRILL_SWARM`.\n";
+    assert!(answer.contains(begins), "{answer}");
+    c.close();
+}

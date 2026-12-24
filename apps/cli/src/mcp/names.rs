@@ -2,6 +2,8 @@
 //! declaration by its name and what is written before it, an enum's constant, which the index
 //! keeps no row for, and a module by its path.
 
+use std::collections::BTreeSet;
+
 use accent_api::{CodeSymbol, SymbolKind};
 use accent_core::code::{self, Lang};
 
@@ -202,12 +204,13 @@ pub(super) struct Written {
 
 /// Where `name` is written, which nothing declares: in the code of the files declaring the type
 /// before it, what a macro writes out among them, and else as one text in any of `holding`'s
-/// files. A field is told by the `:` after it in its type's body, and leaves out the other places.
+/// files; and the longer names that begin with it there. A field is told by the `:` after it in its
+/// type's body, and leaves out the other places.
 pub(super) fn written(
     s: &Shared,
     name: &str,
     holding: impl Fn(&str) -> Result<Vec<String>, String>,
-) -> Result<Vec<Written>, String> {
+) -> Result<(Vec<Written>, BTreeSet<String>), String> {
     let parts: Vec<&str> = name.split([':', '.']).filter(|p| !p.is_empty()).collect();
     let (bare, before) = parts.split_last().unwrap_or((&name, &[]));
     let mut files: Vec<String> = Vec::new();
@@ -222,6 +225,7 @@ pub(super) fn written(
     }
     let text = if typed { bare } else { name };
     let mut out: Vec<Written> = Vec::new();
+    let mut longer = BTreeSet::new();
     for rel in files {
         let Ok(body) = s.text(&rel).map(|t| t.text) else {
             continue;
@@ -234,10 +238,19 @@ pub(super) fn written(
         };
         for (line, row) in (1..).zip(body.lines()) {
             let ident = |c: char| c.is_alphanumeric() || c == '_';
-            let Some(after) = row.match_indices(text).find_map(|(i, _)| {
+            let mut whole = None;
+            for (i, _) in row
+                .match_indices(text)
+                .filter(|(i, _)| !row[..*i].ends_with(ident))
+            {
                 let after = &row[i + text.len()..];
-                (!row[..i].ends_with(ident) && !after.starts_with(ident)).then_some(after)
-            }) else {
+                match after.split(|c| !ident(c)).next() {
+                    Some("") | None => whole = whole.or(Some(after)),
+                    Some(rest) if rest.ends_with('_') => {}
+                    Some(rest) => _ = longer.insert(format!("{text}{rest}")),
+                }
+            }
+            let Some(after) = whole else {
                 continue;
             };
             let inner = declared
@@ -256,7 +269,7 @@ pub(super) fn written(
     if out.iter().any(|w| w.of.is_some()) {
         out.retain(|w| w.of.is_some());
     }
-    Ok(out)
+    Ok((out, longer))
 }
 
 /// The constants called `name` of the enums among `symbols`.
