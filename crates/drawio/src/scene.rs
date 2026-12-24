@@ -205,6 +205,9 @@ pub enum Prim {
         align: Align,
         valign: VAlign,
         wrap: bool,
+        /// As wide as its room, whatever its lines, for its blocks to be aligned across
+        /// (`overflow=fill` or `width`).
+        full: bool,
         /// Set as draw.io sets an HTML label, as CSS (`html=1`, or `whiteSpace=wrap`, which
         /// draw.io's `Graph.isHtmlLabel` counts as one), rather than as SVG text.
         html: bool,
@@ -327,12 +330,12 @@ impl Prim {
     }
 
     /// Where a label's laid-out text goes, as draw.io's canvas sets it (`mxSvgCanvas2D`), in page
-    /// units: the top of its block, and the left of the box a wrapped label's lines are aligned
-    /// across ([`wrap_width`]) or else of its widest line, and how far below where the toolkit
-    /// set them its lines are drawn, each line's own or one for all. `block` is the text's widest
-    /// line across and its lines down, `baseline` its first baseline and `tops` each line's top
-    /// below its top, and `metrics` its font's ascent and descent. `None` for anything but a
-    /// label.
+    /// units: the top of its block, and the left of the box the lines of a wrapped label or one as
+    /// wide as its room are aligned across ([`wrap_width`]) or else of its widest line, and how
+    /// far below where the toolkit set them its lines are drawn, each line's own or one for all.
+    /// `block` is the text's widest line across and its lines down, `baseline` its first baseline
+    /// and `tops` each line's top below its top, and `metrics` its font's ascent and descent.
+    /// `None` for anything but a label.
     ///
     /// An HTML label is a block aligned, overflowing as it must, in a flex box a unit square at
     /// the anchor rounded to whole units, or as wide as it wraps (`updateTextNodes`, `createCss`).
@@ -357,6 +360,7 @@ impl Prim {
             align,
             valign,
             wrap,
+            full,
             html,
             font,
             ..
@@ -388,7 +392,7 @@ impl Prim {
         }
         // JavaScript's `Math.round`, halves up.
         let round = |v: f64| (v + 0.5).floor();
-        let left = match wrap {
+        let left = match *wrap || *full {
             true => round(anchor.x - mx * (rect.w + FOREIGN_OBJECT_PADDING)),
             false => round(anchor.x) + mx * (1.0 - w),
         };
@@ -835,6 +839,7 @@ impl<'a> Builder<'a> {
                         align,
                         valign,
                         wrap: false,
+                        full: false,
                         html: false,
                         rotation,
                         font,
@@ -1103,8 +1108,9 @@ impl<'a> Builder<'a> {
         if text.is_empty() || style.flag("noLabel", false) {
             return;
         }
+        let font_size = style.num("fontSize", DEFAULT_FONTSIZE);
         let runs = match cell.is_html() {
-            true => label::html_to_runs(&text, self.math),
+            true => label::html_runs(&text, font_size, self.math),
             false => label::plain_to_runs(&text, self.math),
         };
         if !runs
@@ -1118,7 +1124,17 @@ impl<'a> Builder<'a> {
             Some("right") => Align::Right,
             _ => Align::Center,
         };
+        // A label as wide as its box, which the class boxes draw.io inserts have, takes no spacing
+        // (`mxCellRenderer.legacySpacing`), and one that fills it starts at its top
+        // (`mxSvgCanvas2D.createCss`). A table is read as lines and does neither, which would
+        // leave it at the top of the box its rows fill in draw.io.
+        let html = cell.is_html() || style.get("whiteSpace") == Some("wrap");
+        let overflow = style
+            .get("overflow")
+            .filter(|_| html && !text.contains("<table"));
+        let full = matches!(overflow, Some("fill" | "width"));
         let valign = match style.get("verticalAlign") {
+            _ if overflow == Some("fill") => VAlign::Top,
             Some("top") => VAlign::Top,
             Some("bottom") => VAlign::Bottom,
             _ => VAlign::Middle,
@@ -1137,7 +1153,10 @@ impl<'a> Builder<'a> {
         );
         // `mxText`: every side's spacing is `spacing` (2 by default) plus its own.
         let spacing = style.num("spacing", 2.0).trunc();
-        let side = |key: &str| spacing + style.num(key, 0.0).trunc();
+        let side = |key: &str| match full {
+            true => 0.0,
+            false => spacing + style.num(key, 0.0).trunc(),
+        };
         let (sl, sr, st, sb) = (
             side("spacingLeft"),
             side("spacingRight"),
@@ -1153,6 +1172,7 @@ impl<'a> Builder<'a> {
             },
             match valign {
                 VAlign::Middle => (st - sb) / 2.0,
+                _ if full => 0.0,
                 VAlign::Bottom => -sb - BASE_SPACING_BOTTOM,
                 VAlign::Top => st + BASE_SPACING_TOP,
             },
@@ -1229,10 +1249,11 @@ impl<'a> Builder<'a> {
             align,
             valign,
             wrap: style.get("whiteSpace") == Some("wrap") && size.0 > 0.0,
-            html: cell.is_html() || style.get("whiteSpace") == Some("wrap"),
+            full: full && size.0 > 0.0,
+            html,
             rotation,
             font: Font {
-                size: style.num("fontSize", DEFAULT_FONTSIZE),
+                size: font_size,
                 family: style
                     .get("fontFamily")
                     .unwrap_or(DEFAULT_FONTFAMILY)

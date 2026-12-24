@@ -114,6 +114,7 @@ mod tests {
             align: Align::Center,
             valign: VAlign::Middle,
             wrap: true,
+            full: false,
             html: true,
             rotation,
             font: Font {

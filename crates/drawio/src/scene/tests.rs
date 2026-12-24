@@ -133,6 +133,7 @@ fn label_text_is_set_where_draw_ios_canvas_sets_it() {
         cell("html", 0.0, "html=1;", "A"),
         cell("wrap", 100.0, "whiteSpace=wrap;", "B"),
         cell("svg", 200.0, "", "C\nD"),
+        cell("fill", 300.0, "html=1;align=left;overflow=fill;", "E"),
     ]);
     let s = scene(&p);
     let origin = |id: &str, block, tops: &[f64]| {
@@ -146,6 +147,9 @@ fn label_text_is_set_where_draw_ios_canvas_sets_it() {
     // Wrapped, its lines are aligned across its room and 2 more, from that box's left.
     let at = origin("wrap", (30.0, 15.0), &[0.0]).map(|(at, _)| at);
     assert_eq!(at, Some(Point::new(60.0 - 118.0 / 2.0, 130.0 + 0.5 - 7.5)));
+    // One that fills its box starts in its corner, with no spacing.
+    let at = origin("fill", (120.0, 15.0), &[0.0]).map(|(at, _)| at);
+    assert_eq!(at, Some(Point::new(0.0, 300.0)));
     // SVG text's 12 px lines are 14 apart, the first baseline 11 below the anchor less half
     // of 12 + 14.
     let (x, y) = (60.0 - 15.0, 230.0 + 11.0 - 13.0 - 11.0);

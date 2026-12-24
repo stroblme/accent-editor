@@ -50,7 +50,7 @@ pub(crate) fn label_markdown(html: &str) -> Option<String> {
     }
     let runs = html_to_runs(copied, true);
     let shown = runs.iter().any(|run| match run {
-        Run::Bullet => true,
+        Run::Block(block) => block.marker.is_some(),
         Run::Text { text, marks } => {
             !text.trim().is_empty() && (marks.bold || marks.italic || marks.underline)
         }

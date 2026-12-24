@@ -6,6 +6,7 @@
 
 use crate::html::{Tag, attributes, html_char};
 use crate::model::attr;
+use crate::scene::{Align, DEFAULT_FONTSIZE};
 use crate::style::Color;
 
 /// How a run of text looks where it differs from the label's font. `None` keeps the font's.
@@ -34,20 +35,65 @@ pub enum Run {
     },
     /// A line break: `<br>`, the edge of a block, or `\n` in a plain label.
     Break,
-    /// The start of a list item; its text follows, then a `Break`.
-    Bullet,
+    /// The runs from here on are a block set another way than those before; one with nothing
+    /// after it is the margin the label ends with.
+    Block(Block),
 }
 
-/// An HTML label (`html=1`) as runs. `math` is the page's `math` switch.
+/// How a block of an HTML label is set, as a browser's own style sheet and its inline style
+/// have it, in page units.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Block {
+    /// The room above it: the largest of the margins that meet there, as they collapse in CSS.
+    pub above: f64,
+    /// How far in its lines start, by the lists and the left margins it stands in.
+    pub indent: f64,
+    /// Its own `text-align`; `None` for the label's.
+    pub align: Option<Align>,
+    /// A list item's marker, which stands left of its first line, and its look; an empty one
+    /// under `list-style-type: none`.
+    pub marker: Option<(String, Marks)>,
+}
+
+/// A label's blocks, each with the runs of its lines.
+pub fn blocks(runs: &[Run]) -> Vec<(Block, &[Run])> {
+    let mut blocks = Vec::new();
+    let mut rest = runs;
+    while let Some(first) = rest.first() {
+        let block = match first {
+            Run::Block(block) => {
+                rest = &rest[1..];
+                block.clone()
+            }
+            _ => Block::default(),
+        };
+        let next = rest.iter().position(|run| matches!(run, Run::Block(_)));
+        let (lines, after) = rest.split_at(next.unwrap_or(rest.len()));
+        // The break that ends its last line ends the block.
+        let lines = match (lines, after) {
+            ([lines @ .., Run::Break], [_, ..]) => lines,
+            _ => lines,
+        };
+        blocks.push((block, lines));
+        rest = after;
+    }
+    blocks
+}
+
+/// [`html_runs`] at draw.io's own font size, for what a label says alone.
+pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
+    html_runs(html, DEFAULT_FONTSIZE, math)
+}
+
+/// An HTML label (`html=1`) in a font of `size` as runs. `math` is the page's `math` switch.
 ///
 /// Bold, italic, underline, colour and size come from the tags and inline styles that set them;
-/// `<br>` and the edges of blocks break lines, and a list item starts with a bullet. Everything
-/// else (alignment, font family, links, sub- and superscript) is ignored and its text kept.
-/// Whitespace collapses as CSS `white-space: normal` has it, and there is no break at either end.
-pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
-    let mut runs = Vec::new();
-    // The open elements, innermost last, each with the marks of the text inside it.
-    let mut open: Vec<(String, Marks)> = Vec::new();
+/// `<br>` and the edges of blocks break lines, and a list, a paragraph, a heading and a block with
+/// a margin or an alignment of its own start a [`Block`]. Everything else (font family, links,
+/// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
+/// `white-space: normal` has it, and there is no break at either end.
+pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
+    let mut page = Flow::default();
     let mut rest = html;
     while let Some((c, len)) = html_char(rest) {
         if let Some(comment) = rest.strip_prefix("<!--") {
@@ -58,48 +104,234 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
             if tag.close {
                 // The nearest open element of that name ends, and whatever was opened inside
                 // it; a close tag that matches none is ignored.
-                if let Some(i) = open.iter().rposition(|(n, _)| n == name) {
-                    open.truncate(i);
-                    // A block ends its line, even an empty list item's.
-                    if is_block(name) && matches!(runs.last(), Some(Run::Text { .. } | Run::Bullet))
-                    {
-                        line_break(&mut runs);
-                    }
+                if let Some(i) = page.open.iter().rposition(|e| e.name == name) {
+                    page.close(i);
                 }
             } else if name == "br" {
-                line_break(&mut runs);
+                page.begin();
+                line_break(&mut page.runs);
             } else if name == "script" || name == "style" {
                 // Code, not text: skip to the close tag, which is then ignored as unmatched.
                 let end = rest.to_ascii_lowercase().find(&format!("</{name}"));
                 rest = &rest[end.unwrap_or(rest.len())..];
             } else {
-                // A block starts on a line of its own.
-                if is_block(name) && matches!(runs.last(), Some(Run::Text { .. })) {
-                    line_break(&mut runs);
-                }
-                if name == "li" {
-                    runs.push(Run::Bullet);
-                }
-                let mut marks = open.last().map_or_else(Marks::default, |(_, m)| m.clone());
-                tag.apply(&mut marks);
-                open.push((tag.name, marks));
+                page.open(&tag, size);
             }
         } else {
-            collapse(
-                &mut runs,
-                c,
-                open.last().map_or(&Marks::default(), |(_, m)| m),
-            );
+            if !c.is_ascii_whitespace() {
+                page.begin();
+            }
+            let marks = page.open.last().map(|e| &e.marks);
+            collapse(&mut page.runs, c, marks.unwrap_or(&Marks::default()));
             rest = &rest[len..];
         }
     }
+    page.close(0);
+    let Flow {
+        mut runs, above, ..
+    } = page;
     trim_line_end(&mut runs);
     while runs.last() == Some(&Run::Break) {
         runs.pop();
     }
+    if above > 0.0 && !runs.is_empty() {
+        runs.push(Run::Block(Block {
+            above,
+            ..Block::default()
+        }));
+    }
     let leading = runs.iter().take_while(|run| **run == Run::Break).count();
     runs.drain(..leading);
     if math { find_math(runs) } else { runs }
+}
+
+/// An open element: how the text in it is set, the margin below it, and for a list its
+/// `list-style-type` and how many items it has so far.
+struct Element {
+    name: String,
+    marks: Marks,
+    block: Block,
+    below: f64,
+    list: Option<(String, u32)>,
+}
+
+/// An HTML label as it is read: its runs so far, the elements open, innermost last, and at the
+/// edge of a block what the text to come starts with.
+#[derive(Default)]
+struct Flow {
+    runs: Vec<Run>,
+    open: Vec<Element>,
+    edge: bool,
+    above: f64,
+    marker: Option<(String, Marks)>,
+    /// How the last run is set, but for what is above and before it.
+    set: Block,
+}
+
+impl Flow {
+    /// The block the text to come stands in, where that is set another way than what is before.
+    fn begin(&mut self) {
+        if !std::mem::take(&mut self.edge) {
+            return;
+        }
+        let set = self.open.last().map(|e| e.block.clone());
+        let set = set.unwrap_or_default();
+        let block = Block {
+            above: std::mem::take(&mut self.above),
+            marker: self.marker.take(),
+            ..set.clone()
+        };
+        if block != self.set {
+            self.set = set;
+            self.runs.push(Run::Block(block));
+        }
+    }
+
+    /// The edge of a block with `margin` there: what comes starts on a line of its own.
+    fn edge(&mut self, margin: f64) {
+        if matches!(self.runs.last(), Some(Run::Text { .. } | Run::Block(_))) {
+            line_break(&mut self.runs);
+        }
+        self.edge = true;
+        self.above = self.above.max(margin);
+    }
+
+    fn open(&mut self, tag: &Tag<'_>, size: f64) {
+        let name = tag.name.as_str();
+        let (mut marks, mut block) = (self.open.last())
+            .map(|e| (e.marks.clone(), e.block.clone()))
+            .unwrap_or_default();
+        // Chromium's own style sheet (`html.css`): a heading's size in the one around it, and in
+        // its own the margin above and below a block, none for a list in a list.
+        let depth = self.open.iter().filter(|e| e.list.is_some()).count();
+        let (times, margin) = match name {
+            "p" => (1.0, 1.0),
+            "ul" | "ol" if depth == 0 => (1.0, 1.0),
+            "h1" => (2.0, 0.67),
+            "h2" => (1.5, 0.83),
+            "h3" => (1.17, 1.0),
+            "h4" => (1.0, 1.33),
+            "h5" => (0.83, 1.67),
+            "h6" => (0.67, 2.33),
+            _ => (1.0, 0.0),
+        };
+        if times != 1.0 {
+            marks.size = Some(marks.size.unwrap_or(size) * times);
+        }
+        tag.apply(&mut marks);
+        let em = marks.size.unwrap_or(size);
+        let (mut below, mut list) = (margin * em, None);
+        if is_block(name) {
+            let attrs = attributes(tag.attrs);
+            let is_list = matches!(name, "ul" | "ol");
+            let (mut above, mut left) = (below, 0.0);
+            let mut padding = if is_list { 40.0 } else { 0.0 };
+            let mut align = attr(&attrs, "align").map(str::to_ascii_lowercase);
+            let mut kind = attr(&attrs, "type").map(str::to_string);
+            for (property, value) in declarations(attr(&attrs, "style").unwrap_or_default()) {
+                // Top, right, bottom and left, one left out as the one across from it.
+                let sides: Vec<f64> = value.split(' ').filter_map(|v| length(v, em)).collect();
+                match (property.as_str(), sides.first()) {
+                    ("margin", Some(&top)) => {
+                        above = top;
+                        below = *sides.get(2).unwrap_or(&top);
+                        left = *sides.get(3).or(sides.get(1)).unwrap_or(&top);
+                    }
+                    ("margin-top", Some(&v)) => above = v,
+                    ("margin-bottom", Some(&v)) => below = v,
+                    ("margin-left", Some(&v)) => left = v,
+                    ("padding-left", Some(&v)) => padding = v,
+                    ("text-align", _) => align = Some(value),
+                    ("list-style-type" | "list-style", _) => {
+                        kind = value.split(' ').next().map(str::to_string);
+                    }
+                    _ => {}
+                }
+            }
+            block.align = match align.as_deref() {
+                Some("left" | "start" | "justify") => Some(Align::Left),
+                Some("center") => Some(Align::Center),
+                Some("right" | "end") => Some(Align::Right),
+                _ => block.align,
+            };
+            block.indent += left + padding;
+            self.edge(above);
+            if is_list {
+                let own = match name {
+                    "ol" => "decimal",
+                    _ => ["disc", "circle", "square"][depth.min(2)],
+                };
+                list = Some((kind.unwrap_or_else(|| own.to_string()), 0));
+            } else if name == "li" {
+                let list = self.open.iter_mut().rev().find_map(|e| e.list.as_mut());
+                let (of, n) = list.map_or(("disc", 0), |(kind, n)| {
+                    *n += 1;
+                    (kind, *n)
+                });
+                let marker = marker(kind.as_deref().unwrap_or(of), n);
+                self.marker = Some((marker, marks.clone()));
+            }
+        }
+        self.open.push(Element {
+            name: tag.name.clone(),
+            marks,
+            block,
+            below,
+            list,
+        });
+    }
+
+    /// The elements from the `i`th in end, the innermost first.
+    fn close(&mut self, i: usize) {
+        while self.open.len() > i {
+            // An empty list item is a line with its marker.
+            if self.marker.is_some() {
+                self.begin();
+            }
+            if let Some(element) = self.open.pop()
+                && is_block(&element.name)
+            {
+                self.edge(element.below);
+            }
+        }
+    }
+}
+
+/// The marker of the item `n` of a list of `kind`, a `list-style-type` or an `<ol type>`.
+// ponytail: letters and Roman numerals are numbers, as draw.io's own editor makes no such list;
+// count in those here if labels turn up that do.
+fn marker(kind: &str, n: u32) -> String {
+    match kind {
+        "none" => String::new(),
+        "disc" => DISC.to_string(),
+        "circle" => CIRCLE.to_string(),
+        "square" => SQUARE.to_string(),
+        _ => format!("{n}. "),
+    }
+}
+
+/// The markers a browser draws as shapes, each a character here.
+pub const DISC: char = '•';
+pub const CIRCLE: char = '◦';
+pub const SQUARE: char = '▪';
+
+/// The declarations of an inline `style`, names and values lowercased.
+fn declarations(style: &str) -> impl Iterator<Item = (String, String)> {
+    style.split(';').filter_map(|declaration| {
+        let (property, value) = declaration.split_once(':')?;
+        let tidy = |s: &str| s.trim().to_ascii_lowercase();
+        Some((tidy(property), tidy(value)))
+    })
+}
+
+/// A CSS length in pixels at font size `em`; a negative one is none, and one without a unit, which
+/// only a zero may be.
+fn length(value: &str, em: f64) -> Option<f64> {
+    let units = [("em", em), ("px", 1.0), ("pt", 4.0 / 3.0), ("", 0.0)];
+    let (number, scale) =
+        (units.iter()).find_map(|(unit, scale)| Some((value.strip_suffix(unit)?, scale)))?;
+    let n: f64 = number.trim().parse().ok()?;
+    n.is_finite().then(|| n.max(0.0) * scale)
 }
 
 /// Split HTML into original markup and text chunks (`true` marks text) so label
@@ -195,7 +427,8 @@ pub fn runs_to_markdown(runs: &[Run]) -> String {
             } => out.push_str(&format!("\\({tex}\\)")),
             Run::Math { tex, display: true } => out.push_str(&format!("$${tex}$$")),
             Run::Break => out.push('\n'),
-            Run::Bullet => out.push_str("- "),
+            Run::Block(block) if block.marker.is_some() => out.push_str("- "),
+            Run::Block(_) => {}
         }
     }
     out
@@ -270,26 +503,19 @@ impl Tag<'_> {
 }
 
 /// The elements that sit on lines of their own.
-// ponytail: lines are flat. Numbered lists get bullets, nested lists lose their indent, `pre`
-// collapses its whitespace like any text and the cells of a table row run together. A run
-// carrying the list depth and number, and a cell gap, would draw those as draw.io does.
+// ponytail: `pre` collapses its whitespace like any text, the cells of a table row run together
+// and a quote has no indent. A cell gap, and margins for the two, would draw those as draw.io does.
 fn is_block(name: &str) -> bool {
-    matches!(
-        name,
-        "div" | "p" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "blockquote" | "pre"
-    )
+    matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
+        || ["div", "p", "ul", "ol", "li", "tr", "blockquote", "pre"].contains(&name)
 }
 
 impl Marks {
     /// The declarations of an inline `style` that change how text looks; the rest (background,
     /// font family, alignment) are ignored.
     pub fn style(&mut self, style: &str) {
-        for declaration in style.split(';') {
-            let Some((property, value)) = declaration.split_once(':') else {
-                continue;
-            };
-            let value = value.trim().to_ascii_lowercase();
-            match property.trim().to_ascii_lowercase().as_str() {
+        for (property, value) in declarations(style) {
+            match property.as_str() {
                 "font-size" => self.size = css_px(&value).or(self.size),
                 "color" => self.color = Color::parse(&value).or(self.color),
                 "font-weight" => {
@@ -361,7 +587,7 @@ fn collapse(runs: &mut Vec<Run>, c: char, marks: &Marks) {
         return;
     }
     match runs.last() {
-        None | Some(Run::Break | Run::Bullet) => {}
+        None | Some(Run::Break | Run::Block(_)) => {}
         Some(Run::Text { text, .. }) if text.ends_with(' ') => {}
         _ => append(runs, " ", marks),
     }
@@ -630,7 +856,7 @@ fn escape_html(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Run::{Break, Bullet};
+    use Run::Break;
 
     fn t(s: &str) -> Run {
         m(s, "")
@@ -656,6 +882,16 @@ mod tests {
             (marks.size, marks.color) = (Some(size), color);
         }
         run
+    }
+
+    /// A block `above` below the last, `indent` in, its marker `marker`.
+    fn block(above: f64, indent: f64, marker: Option<&str>) -> Run {
+        Run::Block(Block {
+            above,
+            indent,
+            align: None,
+            marker: marker.map(|m| (m.into(), Marks::default())),
+        })
     }
 
     fn math(tex: &str, display: bool) -> Run {
@@ -688,7 +924,7 @@ mod tests {
                 vec![sized("a", "", 28.0, teal)],
             ),
             (
-                "<p style='font-size:12pt;font-weight:700'>a</p>",
+                "<p style='margin:0;font-size:12pt;font-weight:700'>a</p>",
                 vec![sized("a", "b", 16.0, None)],
             ),
             ("<b style='font-weight: normal'>a</b>", vec![t("a")]),
@@ -700,14 +936,6 @@ mod tests {
             (
                 "<div>a</div><div><br></div><div>b</div>",
                 vec![t("a"), Break, Break, t("b")],
-            ),
-            (
-                "<ul><li>a</li><li>b</li></ul>c",
-                vec![Bullet, t("a"), Break, Bullet, t("b"), Break, t("c")],
-            ),
-            (
-                "<h1>T</h1>a<p>b</p>",
-                vec![m("T", "b"), Break, t("a"), Break, t("b")],
             ),
             (
                 "&lt;&amp;&gt;&quot;&#39;&#x41;&nbsp;&middot;&mdash;&foo; & x",
@@ -724,6 +952,93 @@ mod tests {
         for (html, runs) in cases {
             assert_eq!(html_to_runs(html, false), runs, "{html}");
         }
+    }
+
+    /// Lists, paragraphs, headings and a block's own alignment, their margins collapsed as in CSS
+    /// (draw.io 31.4.5's export of the same labels).
+    #[test]
+    fn blocks_of_a_label_table() {
+        let aligned = |align| {
+            Run::Block(Block {
+                align,
+                ..Block::default()
+            })
+        };
+        let (left, right) = (Some(Align::Left), Some(Align::Right));
+        let cases = [
+            // The list's margin above and below it, and none between its items.
+            (
+                "a<ul><li>b</li><li></li></ul>c",
+                vec![
+                    t("a"),
+                    Break,
+                    block(10.0, 40.0, Some("•")),
+                    t("b"),
+                    Break,
+                    block(0.0, 40.0, Some("•")),
+                    Break,
+                    block(10.0, 0.0, None),
+                    t("c"),
+                ],
+            ),
+            // A list in a list has no margins and its own marker; a number goes on past it.
+            (
+                "<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>",
+                vec![
+                    block(10.0, 40.0, Some("1. ")),
+                    t("a"),
+                    Break,
+                    block(0.0, 80.0, Some("◦")),
+                    t("b"),
+                    Break,
+                    block(0.0, 40.0, Some("2. ")),
+                    t("c"),
+                    block(10.0, 0.0, None),
+                ],
+            ),
+            // Two paragraphs share the larger margin between them, and the last keeps its own.
+            (
+                "<p>a</p><p style='margin: 20px 0 0 4px'>b</p>",
+                vec![
+                    block(10.0, 0.0, None),
+                    t("a"),
+                    Break,
+                    block(20.0, 4.0, None),
+                    t("b"),
+                ],
+            ),
+            (
+                "<h1>T</h1>a",
+                vec![
+                    block(20.0 * 0.67, 0.0, None),
+                    sized("T", "b", 20.0, None),
+                    Break,
+                    block(20.0 * 0.67, 0.0, None),
+                    t("a"),
+                ],
+            ),
+            (
+                "<div style='text-align:left'>a<div>b</div></div><div align=right>c</div>d",
+                vec![
+                    aligned(left),
+                    t("a"),
+                    Break,
+                    t("b"),
+                    Break,
+                    aligned(right),
+                    t("c"),
+                    Break,
+                    aligned(None),
+                    t("d"),
+                ],
+            ),
+        ];
+        for (html, runs) in cases {
+            assert_eq!(html_runs(html, 10.0, false), runs, "{html}");
+        }
+        let runs = html_runs("a<ul><li>b<br>c</li></ul>", 10.0, false);
+        let lines: Vec<_> = blocks(&runs).iter().map(|(_, lines)| lines.len()).collect();
+        assert_eq!(lines, [1, 3, 0]);
     }
 
     #[test]
@@ -764,7 +1079,14 @@ mod tests {
                 "1\\*2 \\<u> a\\_b \\\\\n\\- x",
             ),
             (
-                vec![Bullet, t("a"), Break, Bullet, m("b", "b")],
+                vec![
+                    block(1.0, 40.0, Some("•")),
+                    t("a"),
+                    Break,
+                    block(0.0, 40.0, Some("1. ")),
+                    m("b", "b"),
+                    block(1.0, 0.0, None),
+                ],
                 "- a\n- **b**",
             ),
             (

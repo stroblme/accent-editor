@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use accent_core::markdown::Macros;
 use accent_core::recolour;
+use accent_drawio::label::{self, Block};
 use accent_drawio::scene::{Snap, line_height, line_width, wrap_width};
 use accent_drawio::{
     Align, Cap, Color, ImageSource, Join, Marks, Paint, PathCmd, Point, Prim, Rect, Run, Stroke,
@@ -680,6 +681,7 @@ pub fn prim(
         Prim::Text {
             anchor,
             wrap,
+            full,
             rotation,
             font,
             background,
@@ -707,17 +709,18 @@ pub fn prim(
                     }
                 }
             };
-            // Where draw.io sets the text, from the block Pango laid out, in page units.
-            let layout = &laid.layout;
-            let (_, logical) = layout.extents();
-            let unit = |v: i32| f64::from(v) / f64::from(pango::SCALE) / frame.scale;
-            let block = (unit(logical.width()), unit(logical.height()));
-            let baseline = unit(layout.baseline());
-            let origin = prim.text_origin(block, baseline, &laid.tops, laid.metrics);
+            // Where draw.io sets the text, from the blocks Pango laid out, in page units.
+            let unit = |v: f64| v / frame.scale;
+            let size = (unit(laid.block.w), unit(laid.block.h));
+            let origin = prim.text_origin(size, unit(laid.baseline), &laid.tops, laid.metrics);
             let (origin, downs) = origin.unwrap_or_default();
-            // A wrapped label's lines are aligned across its layout, an unwrapped one's block
+            // A wrapped label's lines are aligned across its room, an unwrapped one's block
             // starts at its widest line.
-            let left = if *wrap { 0.0 } else { unit(logical.x()) };
+            let left = if *wrap || *full {
+                0.0
+            } else {
+                unit(laid.block.x)
+            };
             let placed = Placed {
                 origin: frame.to_content(Point::new(origin.x - left, origin.y)),
                 downs: downs.iter().map(|down| down * frame.scale).collect(),
@@ -1160,15 +1163,26 @@ struct Placed {
     rotation: f64,
 }
 
-/// A label laid out at a scale, with its formulas where Pango set their placeholders, and in page
-/// units each line's top and its font's ascent and descent.
+/// A label laid out at a scale: its parts, the box they take and their first baseline in the
+/// layout's pixels, and in page units each line's top and its font's ascent and descent.
 #[derive(Clone)]
 struct Laid {
     scale: f64,
-    layout: pango::Layout,
-    formulas: Rc<[Set]>,
+    parts: Rc<[Part]>,
+    block: Rect,
+    baseline: f64,
     tops: Rc<[f64]>,
     metrics: (f64, f64),
+}
+
+/// A block of a laid-out label or a list item's marker, where it is in the label's pixels, the
+/// number of its first line among the label's, and its formulas where Pango set their
+/// placeholders.
+struct Part {
+    layout: pango::Layout,
+    at: (f64, f64),
+    first: usize,
+    formulas: Rc<[Set]>,
 }
 
 /// A formula in a laid-out label, and the left end of its baseline in the layout's pixels.
@@ -1223,83 +1237,88 @@ fn label(
     tint: Tint,
     paper: Option<&RefCell<Vec<PaperText>>>,
 ) -> Rect {
-    let layout = &laid.layout;
-    let (_, logical) = layout.extents();
-    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
-    let (x, y) = (at.origin.x, at.origin.y);
-    let block = Rect::new(
-        x + px(logical.x()),
-        y + px(logical.y()),
-        px(logical.width()),
-        px(logical.height()),
-    );
+    let block = laid.block.translate(at.origin.x, at.origin.y);
     rotated(snapshot, at.anchor, at.rotation, || {
         with_opacity(snapshot, look.opacity, || {
             look.frame(snapshot, &block, tint);
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(x as f32, y as f32));
             let ink = tint.rgba(colour);
-            // How far below where the layout sets it a line is drawn, and its top in the layout,
-            // far below past the last line.
-            const FAR: f32 = 1e6;
-            let down = |line: usize| at.downs.get(line).or(at.downs.last()).copied();
-            let top = |line: usize| laid.tops.get(line).map_or(FAR, |t| (t * laid.scale) as f32);
-            let shifted = |line: usize, paint: &dyn Fn()| {
+            for of in laid.parts.iter() {
+                let layout = &of.layout;
+                let (x, y) = (at.origin.x + of.at.0, at.origin.y + of.at.1);
+                let last = at.downs.len().saturating_sub(1);
+                let downs = &at.downs[of.first.min(last)..];
+                let downs = &downs[..downs.len().min(layout.line_count() as usize)];
                 snapshot.save();
-                let down = down(line).unwrap_or_default() as f32;
-                snapshot.translate(&graphene::Point::new(0.0, down));
-                paint();
-                snapshot.restore();
-            };
-            let lines = at.downs.len();
-            if let Some(texts) = paper {
-                let mut texts = texts.borrow_mut();
-                let room = gsk::ColorNode::new(&ink, &grect(&block.translate(-x, -y)));
-                snapshot.append_node(gsk::DebugNode::new(&room, texts.len().to_string().into()));
-                texts.push(PaperText {
-                    layout: layout.clone(),
-                    ink,
-                    downs: at.downs.clone(),
-                });
-            } else if lines < 2 {
-                shifted(0, &|| snapshot.append_layout(layout, &ink));
-            } else {
-                // The layout drawn once a line, moved by that line's own offset and clipped to
-                // that line, the first open above and the last below for ink past them.
-                for line in 0..lines {
-                    let from = if line == 0 { -FAR } else { top(line) };
-                    let to = top(line + 1);
-                    shifted(line, &|| {
-                        let band = graphene::Rect::new(-FAR, from, 2.0 * FAR, to - from);
-                        snapshot.push_clip(&band);
-                        snapshot.append_layout(layout, &ink);
-                        snapshot.pop();
+                snapshot.translate(&graphene::Point::new(x as f32, y as f32));
+                // How far below where the layout sets it a line is drawn, and its top in the
+                // layout, far below past the last line.
+                const FAR: f32 = 1e6;
+                let lines = downs.len();
+                let down = |line: usize| downs.get(line).or(downs.last()).copied();
+                let top = |line: usize| match line < lines {
+                    true => (laid.tops[of.first + line] * laid.scale - of.at.1) as f32,
+                    false => FAR,
+                };
+                let shifted = |line: usize, paint: &dyn Fn()| {
+                    snapshot.save();
+                    let down = down(line).unwrap_or_default() as f32;
+                    snapshot.translate(&graphene::Point::new(0.0, down));
+                    paint();
+                    snapshot.restore();
+                };
+                if let Some(texts) = paper {
+                    let mut texts = texts.borrow_mut();
+                    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+                    let (_, r) = layout.extents();
+                    let room = Rect::new(px(r.x()), px(r.y()), px(r.width()), px(r.height()));
+                    let room = gsk::ColorNode::new(&ink, &grect(&room));
+                    snapshot
+                        .append_node(gsk::DebugNode::new(&room, texts.len().to_string().into()));
+                    texts.push(PaperText {
+                        layout: layout.clone(),
+                        ink,
+                        downs: downs.to_vec(),
+                    });
+                } else if lines < 2 {
+                    shifted(0, &|| snapshot.append_layout(layout, &ink));
+                } else {
+                    // The layout drawn once a line, moved by that line's own offset and clipped
+                    // to that line, the first open above and the last below for ink past them.
+                    for line in 0..lines {
+                        let from = if line == 0 { -FAR } else { top(line) };
+                        let to = top(line + 1);
+                        shifted(line, &|| {
+                            let band = graphene::Rect::new(-FAR, from, 2.0 * FAR, to - from);
+                            snapshot.push_clip(&band);
+                            snapshot.append_layout(layout, &ink);
+                            snapshot.pop();
+                        });
+                    }
+                }
+                // A formula moves with the line it is set on.
+                let line_at = |y: f32| (1..lines).take_while(|&line| top(line) <= y).count();
+                let colour = |c: accent_math::Color| {
+                    tint.rgba(Color {
+                        r: c.r,
+                        g: c.g,
+                        b: c.b,
+                        a: c.a,
+                    })
+                };
+                for set in of.formulas.iter() {
+                    shifted(line_at(set.at.1), &|| {
+                        math::paint(
+                            snapshot,
+                            &set.formula,
+                            set.at,
+                            laid.scale as f32,
+                            &ink,
+                            colour,
+                        )
                     });
                 }
+                snapshot.restore();
             }
-            // A formula moves with the line it is set on.
-            let line_at = |y: f32| (1..lines).take_while(|&line| top(line) <= y).count();
-            let colour = |c: accent_math::Color| {
-                tint.rgba(Color {
-                    r: c.r,
-                    g: c.g,
-                    b: c.b,
-                    a: c.a,
-                })
-            };
-            for set in laid.formulas.iter() {
-                shifted(line_at(set.at.1), &|| {
-                    math::paint(
-                        snapshot,
-                        &set.formula,
-                        set.at,
-                        laid.scale as f32,
-                        &ink,
-                        colour,
-                    )
-                });
-            }
-            snapshot.restore();
         })
     });
     block
@@ -1360,16 +1379,18 @@ fn text_of(
                 }
             },
             Run::Break => text.push('\n'),
-            Run::Bullet => text.push_str("• "),
+            // A block is a layout of its own ([`lay_out`]).
+            Run::Block(_) => {}
         }
     }
     (text, spans)
 }
 
-/// A Pango layout of label `prim` at `scale`, wrapped where it wraps and its lines as far apart
-/// as draw.io sets them, its runs' own colours through `tint`, and where its formulas are set;
-/// `None` for anything but a label. A formula is laid out at the label's font size, in page
-/// units, so a zoom lays out only the Pango layout again, and read after `declared`.
+/// The Pango layouts of label `prim` at `scale`, one for each of its blocks and list markers,
+/// wrapped where it wraps and its lines as far apart as draw.io sets them, its runs' own colours
+/// through `tint`, and where its formulas are set; `None` for anything but a label. A formula is
+/// laid out at the label's font size, in page units, so a zoom lays out only the Pango layouts
+/// again, and read after `declared`.
 fn lay_out(
     widget: &gtk::Widget,
     prim: &Prim,
@@ -1381,6 +1402,7 @@ fn lay_out(
         rect,
         align,
         wrap,
+        full,
         html,
         font,
         runs,
@@ -1389,11 +1411,6 @@ fn lay_out(
     else {
         return None;
     };
-    let size = font.size as f32;
-    let (text, spans) = text_of(runs, |tex, display| {
-        math::formula(widget, tex, display, size, declared)
-    });
-    let layout = widget.create_pango_layout(Some(&text));
     let px = |size: f64| (size * scale * f64::from(pango::SCALE)) as i32;
     let mut desc = pango::FontDescription::new();
     desc.set_family(&face(widget, &font.family));
@@ -1404,107 +1421,199 @@ fn lay_out(
     if font.italic {
         desc.set_style(pango::Style::Italic);
     }
-    layout.set_font_description(Some(&desc));
-    let attrs = pango::AttrList::new();
-    let put = |mut attr: pango::Attribute, range: &Range<usize>| {
-        attr.set_start_index(range.start as u32);
-        attr.set_end_index(range.end as u32);
-        attrs.insert(attr);
-    };
-    if font.underline {
-        put(
-            pango::AttrInt::new_underline(pango::Underline::Single).into(),
-            &(0..text.len()),
-        );
-    }
-    // Each run's lines as far apart as its size sets them; a formula keeps the room it is given,
-    // as the inline block MathJax sets one in does.
-    let line = |size: f64| pango::AttrInt::new_line_height_absolute(px(line_height(size, *html)));
-    put(line(font.size).into(), &(0..text.len()));
-    for (range, span) in &spans {
-        let marks = match span {
-            Span::Text(marks) => marks,
-            Span::Source => {
-                put(pango::AttrString::new_family("monospace").into(), range);
-                put(
-                    pango::AttrInt::new_foreground_alpha(u16::MAX / 5 * 3).into(),
-                    range,
-                );
-                continue;
-            }
-            Span::Formula {
-                formula: f,
-                display,
-            } => {
-                let units =
-                    |v: f32| (f64::from(v) * scale * f64::from(pango::SCALE)).round() as i32;
-                let (ascent, height) = (units(f.ascent), units(f.ascent + f.descent));
-                let ink = pango::Rectangle::new(0, -ascent, units(f.width), height);
-                // A display formula's line has an em of room above and below it, as MathJax's
-                // display container has (`margin: .7em 0; padding: .3em 2px`).
-                let em = if *display { px(font.size) } else { 0 };
-                let room = pango::Rectangle::new(0, -ascent - em, ink.width(), height + 2 * em);
-                put(pango::AttrShape::new(&ink, &room).into(), range);
-                put(pango::AttrFloat::new_line_height(1.0).into(), range);
-                continue;
-            }
+    let lay = |runs: &[Run]| {
+        let (text, spans) = text_of(runs, |tex, display| {
+            math::formula(widget, tex, display, font.size as f32, declared)
+        });
+        let layout = widget.create_pango_layout(Some(&text));
+        layout.set_font_description(Some(&desc));
+        let attrs = pango::AttrList::new();
+        let put = |mut attr: pango::Attribute, range: &Range<usize>| {
+            attr.set_start_index(range.start as u32);
+            attr.set_end_index(range.end as u32);
+            attrs.insert(attr);
         };
-        if marks.bold {
-            put(
-                pango::AttrInt::new_weight(pango::Weight::Bold).into(),
-                range,
-            );
-        }
-        if marks.italic {
-            put(
-                pango::AttrInt::new_style(pango::Style::Italic).into(),
-                range,
-            );
-        }
-        if marks.underline {
+        if font.underline {
             put(
                 pango::AttrInt::new_underline(pango::Underline::Single).into(),
-                range,
+                &(0..text.len()),
             );
         }
-        if let Some(c) = marks.color.map(|c| tint.colour(c)) {
-            let wide = |v: u8| u16::from(v) * 257;
-            put(
-                pango::AttrColor::new_foreground(wide(c.r), wide(c.g), wide(c.b)).into(),
-                range,
-            );
+        // Each run's lines as far apart as its size sets them; a formula keeps the room it is
+        // given, as the inline block MathJax sets one in does.
+        let line =
+            |size: f64| pango::AttrInt::new_line_height_absolute(px(line_height(size, *html)));
+        put(line(font.size).into(), &(0..text.len()));
+        for (range, span) in &spans {
+            let marks = match span {
+                Span::Text(marks) => marks,
+                Span::Source => {
+                    put(pango::AttrString::new_family("monospace").into(), range);
+                    put(
+                        pango::AttrInt::new_foreground_alpha(u16::MAX / 5 * 3).into(),
+                        range,
+                    );
+                    continue;
+                }
+                Span::Formula {
+                    formula: f,
+                    display,
+                } => {
+                    let units =
+                        |v: f32| (f64::from(v) * scale * f64::from(pango::SCALE)).round() as i32;
+                    let (ascent, height) = (units(f.ascent), units(f.ascent + f.descent));
+                    let ink = pango::Rectangle::new(0, -ascent, units(f.width), height);
+                    // A display formula's line has an em of room above and below it, as MathJax's
+                    // display container has (`margin: .7em 0; padding: .3em 2px`).
+                    let em = if *display { px(font.size) } else { 0 };
+                    let room = pango::Rectangle::new(0, -ascent - em, ink.width(), height + 2 * em);
+                    put(pango::AttrShape::new(&ink, &room).into(), range);
+                    put(pango::AttrFloat::new_line_height(1.0).into(), range);
+                    continue;
+                }
+            };
+            if marks.bold {
+                put(
+                    pango::AttrInt::new_weight(pango::Weight::Bold).into(),
+                    range,
+                );
+            }
+            if marks.italic {
+                put(
+                    pango::AttrInt::new_style(pango::Style::Italic).into(),
+                    range,
+                );
+            }
+            if marks.underline {
+                put(
+                    pango::AttrInt::new_underline(pango::Underline::Single).into(),
+                    range,
+                );
+            }
+            if let Some(c) = marks.color.map(|c| tint.colour(c)) {
+                let wide = |v: u8| u16::from(v) * 257;
+                put(
+                    pango::AttrColor::new_foreground(wide(c.r), wide(c.g), wide(c.b)).into(),
+                    range,
+                );
+            }
+            if let Some(size) = marks.size {
+                put(pango::AttrSize::new_size_absolute(px(size)).into(), range);
+                put(line(size).into(), range);
+            }
         }
-        if let Some(size) = marks.size {
-            put(pango::AttrSize::new_size_absolute(px(size)).into(), range);
-            put(line(size).into(), range);
-        }
-    }
-    layout.set_attributes(Some(&attrs));
-    if *wrap {
-        layout.set_width(px(wrap_width(rect.w)).max(1));
-        // Words only: draw.io's labels let a word too long for its box run over rather than
-        // break it (CSS `word-wrap: normal`).
-        layout.set_wrap(pango::WrapMode::Word);
-    }
-    layout.set_alignment(match align {
-        Align::Left => pango::Alignment::Left,
-        Align::Center => pango::Alignment::Center,
-        Align::Right => pango::Alignment::Right,
+        layout.set_attributes(Some(&attrs));
+        super::render::embed_as_drawn(&layout);
+        (layout, spans)
+    };
+    let pixels = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let metrics = (widget.pango_context().load_font(&desc)).map(|f| f.metrics(None));
+    let metrics = metrics.map_or((0.0, 0.0), |m| {
+        (pixels(m.ascent()) / scale, pixels(m.descent()) / scale)
     });
-    super::render::embed_as_drawn(&layout);
-    let formulas = set(&layout, &spans);
-    let unit = |v: i32| f64::from(v) / f64::from(pango::SCALE) / scale;
-    let mut iter = layout.iter();
-    let mut tops = vec![unit(iter.line_yrange().0)];
-    while iter.next_line() {
-        tops.push(unit(iter.line_yrange().0));
+    let blocks = label::blocks(runs);
+    let alone = !full && matches!(&blocks[..], [(block, _)] if *block == Block::default());
+    let share = |align: Align| match align {
+        Align::Left => 0.0,
+        Align::Center => 0.5,
+        Align::Right => 1.0,
+    };
+    // What the label's lines have across, and the width they take: its room, for one that fills
+    // it or has a line that wraps, else its widest line's, as an inline block shrinks to fit.
+    let room = scale * if *full { rect.w } else { wrap_width(rect.w) };
+    let (mut width, mut y) = (if *full { room } else { 0.0 }, 0.0);
+    // Each part, how much of the width it leaves is before it, and what it takes of that.
+    let (mut parts, mut tops, mut baseline) = (Vec::new(), Vec::new(), None);
+    for (i, (block, lines)) in blocks.iter().enumerate() {
+        y += block.above * scale;
+        // The margin the label ends with.
+        if lines.is_empty() && block.marker.is_none() && i + 1 == blocks.len() {
+            break;
+        }
+        let (layout, spans) = lay(lines);
+        let align = block.align.unwrap_or(*align);
+        layout.set_alignment(match align {
+            Align::Left => pango::Alignment::Left,
+            Align::Center => pango::Alignment::Center,
+            Align::Right => pango::Alignment::Right,
+        });
+        let left = block.indent * scale;
+        let mut own = pixels(layout.extents().1.width());
+        if *wrap && (alone || own > room - left) {
+            own = room - left;
+            layout.set_width(((own * f64::from(pango::SCALE)) as i32).max(1));
+            // Words only: draw.io's labels let a word too long for its box run over rather than
+            // break it (CSS `word-wrap: normal`).
+            layout.set_wrap(pango::WrapMode::Word);
+        }
+        width = width.max(left + own);
+        let first = tops.len();
+        let mut iter = layout.iter();
+        tops.push((y + pixels(iter.line_yrange().0)) / scale);
+        while iter.next_line() {
+            tops.push((y + pixels(iter.line_yrange().0)) / scale);
+        }
+        let base = y + pixels(layout.baseline());
+        baseline.get_or_insert(base);
+        if let Some((marker, marks)) = block.marker.as_ref().filter(|(m, _)| !m.is_empty()) {
+            let size = marks.size.unwrap_or(font.size);
+            let set_at = |size| {
+                let (text, mut marks) = (marker.clone(), marks.clone());
+                marks.size = Some(size);
+                lay(&[Run::Text { text, marks }]).0
+            };
+            let mut sign = set_at(size);
+            let (ink, all) = sign.extents();
+            let mut at = (left - pixels(all.width()), base - pixels(sign.baseline()));
+            // Chromium ends a number where the item starts, and draws a shape as large and as far
+            // from it as the font's ascent says (`ListMarker::InlineMarginsForOutside`,
+            // `RelativeSymbolMarkerRect`): the character's ink takes that box.
+            if marker.starts_with([label::DISC, label::CIRCLE, label::SQUARE]) {
+                let ascent = (metrics.0 * size / font.size).round();
+                let off = (ascent * 2.0 / 3.0).floor();
+                let side = ((off + 1.0) / 2.0).floor();
+                let up = ascent - (3.0 * (ascent - off) / 2.0).floor() - side / 2.0;
+                sign = set_at(size * side * scale / pixels(ink.width()).max(1.0));
+                let ink = sign.extents().0;
+                let middle = |at: i32, long: i32| pixels(at) + pixels(long) / 2.0;
+                at.0 = left - (off + 7.0 - side / 2.0) * scale - middle(ink.x(), ink.width());
+                at.1 = base - up * scale - middle(ink.y(), ink.height());
+            }
+            let marker = Part {
+                layout: sign,
+                at,
+                first,
+                formulas: Rc::default(),
+            };
+            parts.push((marker, 0.0, 0.0));
+        }
+        let height = pixels(layout.extents().1.height());
+        let text = Part {
+            formulas: set(&layout, &spans),
+            layout,
+            at: (left, y),
+            first,
+        };
+        parts.push((text, share(align), left + own));
+        y += height;
     }
-    let metrics = layout.context().load_font(&desc).map(|f| f.metrics(None));
-    let metrics = metrics.map_or((0.0, 0.0), |m| (unit(m.ascent()), unit(m.descent())));
+    let mut block = Rect::new(0.0, 0.0, width, y);
+    if *wrap || *full {
+        block.x = share(*align) * (scale * wrap_width(rect.w) - width);
+    }
+    for (part, share, taken) in &mut parts {
+        part.at.0 += block.x + *share * (width - *taken).max(0.0);
+    }
+    if alone {
+        let r = parts.first()?.0.layout.extents().1;
+        let [x, y, w, h] = [r.x(), r.y(), r.width(), r.height()].map(pixels);
+        block = Rect::new(x, y, w, h);
+    }
     Some(Laid {
         scale,
-        layout,
-        formulas,
+        parts: parts.into_iter().map(|(part, ..)| part).collect(),
+        block,
+        baseline: baseline.unwrap_or_default(),
         tops: tops.into(),
         metrics,
     })
@@ -1599,7 +1708,6 @@ mod tests {
             display,
         };
         let runs = [
-            Run::Bullet,
             Run::Text {
                 text: "ab".into(),
                 marks: bold.clone(),
@@ -1615,8 +1723,8 @@ mod tests {
             items: Vec::new(),
         });
         let (text, spans) = text_of(&runs, |tex, _| (tex != "bad").then(|| formula.clone()));
-        assert_eq!(text, "• ab\u{FFFC}\n\u{FFFC}\n\\(bad\\)");
-        assert_eq!(spans[0], ("• ".len().."• ab".len(), Span::Text(bold)));
+        assert_eq!(text, "ab\u{FFFC}\n\u{FFFC}\n\\(bad\\)");
+        assert_eq!(spans[0], (0.."ab".len(), Span::Text(bold)));
         let laid = |display| Span::Formula {
             formula: formula.clone(),
             display,

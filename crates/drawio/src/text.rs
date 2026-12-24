@@ -93,7 +93,7 @@ pub fn line(cell: &Cell) -> String {
             .map(|run| match run {
                 Run::Text { text, .. } => text.as_str(),
                 Run::Math { tex, .. } => tex.as_str(),
-                Run::Break | Run::Bullet => " ",
+                Run::Break | Run::Block(_) => " ",
             })
             .collect(),
         false => cell.label().to_string(),
