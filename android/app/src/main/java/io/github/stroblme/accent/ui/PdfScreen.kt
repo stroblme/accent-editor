@@ -7,6 +7,7 @@ import android.graphics.Rect as AndroidRect
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.text.format.Formatter
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -78,6 +79,7 @@ import io.github.stroblme.accent.PdfPlace
 import io.github.stroblme.accent.VaultModel
 import io.github.stroblme.accent.failure
 import io.github.stroblme.accent.ffi.Comment
+import io.github.stroblme.accent.ffi.Compacted
 import io.github.stroblme.accent.ffi.Elsewhere
 import io.github.stroblme.accent.ffi.InkStyle
 import io.github.stroblme.accent.ffi.LinkTarget
@@ -128,6 +130,22 @@ fun PdfScreen(model: VaultModel, pdf: OpenPdf, indexing: Boolean, chrome: Chrome
             model.printing(false)
         }
     }
+    // Compact PDF from the palette, as Print… is, its outcome in the desktop's words.
+    LaunchedEffect(pdf.compacting, doc) {
+        val open = doc ?: return@LaunchedEffect
+        if (!pdf.compacting) return@LaunchedEffect
+        val name = File(path).name
+        try {
+            model.said(
+                open.compact().fold(
+                    { compacted(name, it) { size -> Formatter.formatFileSize(context, size) } },
+                    { failure("Cannot compact $name", it) },
+                ),
+            )
+        } finally {
+            model.compacting(false)
+        }
+    }
     Reader(
         doc,
         failed,
@@ -144,6 +162,14 @@ fun PdfScreen(model: VaultModel, pdf: OpenPdf, indexing: Boolean, chrome: Chrome
         onFinding = model::finding,
         fileFacts = { fileDetails(model.stat(pdf.rel), context) },
     ) { it.save() }
+}
+
+/** What Compact PDF came to on the file [name], each size as [shown] writes it. */
+internal fun compacted(name: String, to: Compacted, shown: (Long) -> String): String = when (to) {
+    is Compacted.Smaller ->
+        "Compacted $name from ${shown(to.before.toLong())} to ${shown(to.after.toLong())}"
+    Compacted.Unchanged -> "$name has nothing to drop"
+    Compacted.Signed -> "$name is signed, and compacting it would break its signatures"
 }
 
 /**

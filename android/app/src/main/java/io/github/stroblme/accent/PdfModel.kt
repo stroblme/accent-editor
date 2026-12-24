@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.stroblme.accent.ffi.Comment
+import io.github.stroblme.accent.ffi.Compacted
 import io.github.stroblme.accent.ffi.Glyph
 import io.github.stroblme.accent.ffi.InkStyle
 import io.github.stroblme.accent.ffi.Info
@@ -177,6 +178,11 @@ class PdfModel(private val session: PdfSession) : AutoCloseable {
     /** Write the strokes back, refusing if the file moved under us. Its own error is the answer. */
     suspend fun save(): Result<Unit> = on {
         runCatching { session.save() }.map { readHistory() }
+    }
+
+    /** Write the file again without what it no longer reaches, and read it again: Undo is cleared. */
+    suspend fun compact(): Result<Compacted> = on {
+        runCatching { session.compact() }.onSuccess { readHistory() }
     }
 
     /**

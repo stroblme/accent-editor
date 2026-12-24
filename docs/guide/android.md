@@ -53,5 +53,7 @@ Tap a highlight to open its note, then press Back to return to the page.
 A link into another PDF of the vault opens that file, and Back returns to it in the same way.
 Use **Print…** in Command to print a note or PDF, or choose Save as PDF in Android's print screen.
 
+Use **Compact PDF** in Command to make a PDF smaller by dropping what was deleted from it for good.
+
 PDF drawing and page editing are currently available in the [desktop app](pdf.md).
 The desktop app also edits [draw.io diagrams](diagrams.md) and provides [Git](git.md) tools.

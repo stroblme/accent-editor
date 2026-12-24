@@ -35,6 +35,28 @@ struct State {
     inks: HashMap<usize, Vec<NamedInk>>,
 }
 
+impl State {
+    /// `doc` as just read from `path`.
+    fn new(doc: PdfDoc, path: PathBuf) -> Self {
+        State {
+            etag: Etag::of(&path).ok(),
+            doc,
+            path,
+            ink: Ink::default(),
+            glyphs: HashMap::new(),
+            inks: HashMap::new(),
+        }
+    }
+}
+
+/// What [`PdfSession::compact`] came to, sizes in bytes.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum Compacted {
+    Smaller { before: u64, after: u64 },
+    Unchanged,
+    Signed,
+}
+
 #[derive(uniffi::Object)]
 pub struct PdfSession(Mutex<State>);
 
@@ -49,15 +71,7 @@ impl PdfSession {
                 reason: "this file has no pages".to_string(),
             });
         }
-        let etag = Etag::of(&path).ok();
-        Ok(PdfSession(Mutex::new(State {
-            doc,
-            path,
-            etag,
-            ink: Ink::default(),
-            glyphs: HashMap::new(),
-            inks: HashMap::new(),
-        })))
+        Ok(PdfSession(Mutex::new(State::new(doc, path))))
     }
 }
 
@@ -366,6 +380,25 @@ impl PdfSession {
         })
     }
 
+    /// Write the file again whole of the objects it still reaches, as the desktop's Compact PDF
+    /// does, rejecting external changes, and read it again: Undo starts over, its steps naming
+    /// objects that went.
+    pub fn compact(&self) -> Answer<Compacted> {
+        self.with(|s| {
+            let (bytes, before) = match s.doc.compacted()? {
+                pdf::Compacted::Smaller { bytes, before } => (bytes, before),
+                pdf::Compacted::Unchanged => return Ok(Compacted::Unchanged),
+                pdf::Compacted::Signed => return Ok(Compacted::Signed),
+            };
+            accent_core::fs::write_bytes(&s.path, &bytes, s.etag)?;
+            *s = State::new(PdfDoc::open(&s.path)?, s.path.clone());
+            Ok(Compacted::Smaller {
+                before,
+                after: bytes.len() as u64,
+            })
+        })
+    }
+
     /// The whole document as bytes, for a caller that has to write it somewhere itself. It stays
     /// dirty until the caller has written them and says so ([`mark_saved`](Self::mark_saved)).
     pub fn save_bytes(&self) -> Answer<Vec<u8>> {
@@ -509,6 +542,43 @@ mod tests {
             matches!(s.save(), Err(AccentError::ChangedOnDisk { .. })),
             "a save against a stale stamp must be refused"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Compact PDF drops an erased stroke for good and clears Undo, the document going on from the
+    /// file it wrote, and leaves a file changed on disk as it is.
+    #[test]
+    fn compacting_drops_what_nothing_reaches_and_starts_undo_over() {
+        if !pdf::available() {
+            eprintln!("skipping: no libpdfium");
+            return;
+        }
+        let path = scratch("compact");
+        std::fs::write(&path, pdf::blank_pdf(pdf::A4).unwrap()).unwrap();
+        let s = PdfSession::open(path.to_string_lossy().into_owned()).unwrap();
+        s.add_stroke(0, line(), pen(), 1.0).unwrap();
+        s.save().unwrap();
+        s.undo();
+        s.save().unwrap();
+        let size = || std::fs::metadata(&path).unwrap().len();
+        let before = size();
+        let compacted = s.compact().unwrap();
+        let after = size();
+        assert_eq!(compacted, Compacted::Smaller { before, after });
+        assert!(after < before && !s.history().undo && !s.history().redo);
+        assert_eq!(s.compact().unwrap(), Compacted::Unchanged);
+
+        s.add_stroke(0, line(), pen(), 1.0).unwrap();
+        s.save()
+            .unwrap()
+            .expect("the session goes on from the file it wrote");
+        s.undo();
+        std::fs::write(&path, "changed").unwrap();
+        assert!(matches!(
+            s.compact(),
+            Err(AccentError::ChangedOnDisk { .. })
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"changed");
         let _ = std::fs::remove_file(&path);
     }
 

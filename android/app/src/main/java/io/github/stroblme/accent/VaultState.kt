@@ -75,6 +75,8 @@ data class OpenPdf(
     val at: PdfPlace? = null,
     val finding: Boolean = false,
     val printing: Boolean = false,
+    /** Compact PDF asked for, until its screen has done it. */
+    val compacting: Boolean = false,
     override val back: Back? = null,
 ) : Doc
 
@@ -180,6 +182,10 @@ data class VaultState(
             else -> doc
         },
     )
+
+    /** Compact PDF asked for, or done, on the PDF in front. */
+    fun compacting(on: Boolean): VaultState =
+        copy(doc = (doc as? OpenPdf)?.copy(compacting = on) ?: doc)
 
     /** How many tabs are open, the one in front among them. */
     val tabCount: Int get() = tabs.size + if (doc == null) 0 else 1
@@ -364,7 +370,11 @@ class Latest {
 
 /** [what] could not be done, with the core's reason when it gave one. */
 fun failure(what: String, e: Throwable): String {
-    val why = (e as? AccentException.Failed)?.reason ?: e.message
+    val why = when (e) {
+        is AccentException.Failed -> e.reason
+        is AccentException.ChangedOnDisk -> "the file changed on disk"
+        else -> e.message
+    }
     return if (why.isNullOrBlank()) what else "$what: $why"
 }
 

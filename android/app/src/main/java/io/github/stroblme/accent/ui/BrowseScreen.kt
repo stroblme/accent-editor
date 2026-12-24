@@ -79,6 +79,8 @@ fun BrowseScreen(
     openQuery: String?,
     /** Whether a note or a PDF is in front, which is what Find and Print… act on. */
     printable: Boolean,
+    /** Whether a PDF is, which is what Compact PDF writes again. */
+    pdf: Boolean,
     /** Whether an ebook is in front, which Convert to Note acts on. */
     book: Boolean,
     onOpen: (rel: String, find: String?) -> Unit,
@@ -88,7 +90,11 @@ fun BrowseScreen(
     // Tab a document.
     val palette = Commands.filter {
         (it !== Find || printable) && (it !== CloseTab || front != null)
-    } + listOfNotNull(Print.takeIf { printable }, ConvertToNote.takeIf { book })
+    } + listOfNotNull(
+        Print.takeIf { printable },
+        CompactPdf.takeIf { pdf },
+        ConvertToNote.takeIf { book },
+    )
     val pager = rememberPagerState(if (openTag != null) Mode.Tags.ordinal else 0) { Mode.entries.size }
     val scope = rememberCoroutineScope()
     // Which page the pager is nearest, which is what the field means and which chip is lit: both
@@ -330,6 +336,7 @@ fun BrowseScreen(
                             headlineContent = {
                                 Text(command.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
+                            supportingContent = command.note?.let { { Text(it) } },
                             colors = flatRow(),
                             modifier = Modifier.row {
                                 model.recents.touch(Recents.Kind.Commands, command.label)
@@ -765,7 +772,12 @@ private fun MarkIcon(icon: Int, description: String) = Icon(
 )
 
 /** What the palette can do here. Everything a phone has no place for is simply not in the list. */
-class Command(val label: String, val run: (VaultModel) -> Unit)
+class Command(
+    val label: String,
+    /** What it does that [label] leaves unsaid, under it in its row. */
+    val note: String? = null,
+    val run: (VaultModel) -> Unit,
+)
 
 /**
  * Offer templates for New from Template… and dated targets for Today's Note.
@@ -811,6 +823,12 @@ val Commands = listOf(
 
 /** Offer system Print… for the front document; it also supports Save as PDF. */
 val Print = Command("Print…") { it.printing(true) }
+
+/** Write the PDF in front again without what it no longer shows, its note the desktop's. */
+val CompactPdf = Command(
+    "Compact PDF",
+    note = "Drops deleted pages and strokes for good, and clears Undo",
+) { it.compacting(true) }
 
 /** Write the ebook in front as a note beside it, and open that ([VaultModel.convertToNote]). */
 val ConvertToNote = Command("Convert to Note") { it.convertToNote() }

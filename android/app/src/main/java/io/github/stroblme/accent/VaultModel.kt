@@ -1172,6 +1172,9 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     /** Toggle printing for the open note or PDF; its screen performs the print. */
     fun printing(on: Boolean) = _state.update { it.printing(on) }
 
+    /** Toggle compacting for the open PDF; its screen writes it. */
+    fun compacting(on: Boolean) = _state.update { it.compacting(on) }
+
     fun said(message: String?) = _state.update { it.copy(message = message) }
 
     // ------------------------------------------------------------------------------ helpers

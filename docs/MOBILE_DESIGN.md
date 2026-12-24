@@ -37,7 +37,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A scrolling row rather than shorter labels or icons, because each is the one word for its page and the platform's own chips scroll the same way.
 - Search is the default: the tree until there is a query, then what the notes say.
   Files is the switcher — the recent files, then names ranked against the query — and Command the palette; both lay their rows out from the bottom up, so the best match is nearest the thumb, and both put the keyboard up when their page lands.
-  Command lists what applies to the document in front, as the desktop's palette does (DESIGN.md, Palette): Find and Print… while a note or a PDF is, Close Tab while any document is.
+  Command lists what applies to the document in front, as the desktop's palette does (DESIGN.md, Palette): Find and Print… while a note or a PDF is, Compact PDF while a PDF is, Close Tab while any document is.
   Files lists the index's names at once, and the notes in the folders git ignores join when their walk lands, which over shared storage is a walk of the whole vault; the names are ranked on the core's side, so a key sends the query and not them.
 - The tree opens under the vault's name, as the desktop's Files pane does, and a chip at that row's end names the order it is listed in ("Name A–Z ▾") and opens the orders as a menu, file name or modified time each either way, with Folders Among Files under them (user decision 2026-11-10).
   The vault's name gives way to the chip on a narrow screen, so the chip is never cut.
@@ -127,6 +127,8 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - A tap while text is selected lets the selection go and does nothing else.
 - Find — the bar's or the palette's — searches the whole document a page at a time, from the page under the middle of the screen round to the one before it, lands on the first match at or after that page and steps round the ends; the matches are at the desktop's 30 %, the current one at 60 %.
   Its bar sits at the foot of the pages, as a note's does.
+- Compact PDF is a palette command, listed while a PDF of the vault is in front, and writes the file again without what it no longer shows (DESIGN.md, PDF).
+  Its row says under the name what goes for good, as the desktop's does, and the `Snackbar` says what it came to.
 - The annotation toolbar is off (`PdfScreen.ANNOTATIONS`) until its design settles: until then no tool can be picked and a finger only ever moves the page.
 
 ### Image
