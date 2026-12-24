@@ -551,6 +551,12 @@ mod tests {
             "{h}"
         );
 
+        let h = bare("| a |\n|---|\n| [[Note#Head\\|alias]] |");
+        assert!(
+            h.contains("<a href=\"accent://open/Note#Head\" class=\"wikilink\">alias</a>"),
+            "{h}"
+        );
+
         let h = bare("![[img.png]]");
         assert!(h.contains("<img src=\"accent://file/img.png\">"), "{h}");
         assert!(!h.contains("alt="), "embed alt text is dropped: {h}");
@@ -652,6 +658,10 @@ mod tests {
             (
                 "| a |\n|---|\n| ![a\\|30](b.png) |",
                 "<td><img src=\"b.png\" alt=\"a\" width=\"30\"></td>",
+            ),
+            (
+                "| a |\n|---|\n| ![[a.png\\|30]] |",
+                "<td><img src=\"accent://file/a.png\" width=\"30\"></td>",
             ),
             ("![a|b](a.png)", "<img src=\"a.png\" alt=\"a|b\" />"),
             ("![300](a.png)", "<img src=\"a.png\" alt=\"300\" />"),

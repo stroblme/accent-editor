@@ -12,7 +12,7 @@ An ordinary list item becomes a task on the first press.
 ## Links and tags
 
 Use `[[Trip plan]]` to link to another note, or `[[Trip plan#Packing]]` to link to its heading.
-Add a label with `[[Trip plan|our plan]]`.
+Add a label with `[[Trip plan|our plan]]`, and write the bar as `\|` inside a table.
 If the note does not exist yet, following the link offers to create it.
 Accent suggests notes as you type `[[`, and you can browse the links to and from the current note in [Info](search.md#info-and-outline).
 

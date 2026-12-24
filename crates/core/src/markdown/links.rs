@@ -17,7 +17,7 @@ pub(super) fn pending(
 ) -> Pending {
     match link_type {
         LinkType::WikiLink { has_pothole } => {
-            let (target, anchor) = split_anchor(dest);
+            let (target, anchor) = wiki_target(dest, has_pothole);
             Pending {
                 range,
                 kind: if image {
@@ -51,6 +51,13 @@ pub(super) fn pending(
             }
         }
     }
+}
+
+/// The target and anchor of the wikilink to `dest`, less the backslash its bar is written with in
+/// a table's cell, `\|`, where it has one: pulldown-cmark leaves it at the end.
+pub(super) fn wiki_target(dest: &str, has_pothole: bool) -> (&str, Option<&str>) {
+    let bare = dest.strip_suffix('\\').filter(|_| has_pothole);
+    split_anchor(bare.unwrap_or(dest))
 }
 
 pub(super) fn split_anchor(dest: &str) -> (&str, Option<&str>) {
@@ -888,6 +895,32 @@ mod tests {
         }
         assert_eq!(&t[a.links[0].range.clone()], "[[Note]]");
         assert_eq!(&t[a.links[4].range.clone()], "[[Note#Heading|alias]]");
+    }
+
+    /// A table's cell writes a wikilink's bar `\|`, and Obsidian reads one so written anywhere:
+    /// its backslash is no part of the target or the anchor, and stays where a rename finds it.
+    #[test]
+    fn an_escaped_bar_ends_a_wikilinks_target() {
+        let t = "[[Old\\|x]]\n\n| a |\n|---|\n| [[Old#H\\|x]] ![[Old.png\\|300]] [[Old]] |\n";
+        let links = analyze(t).links;
+        let read: Vec<_> = (links.iter())
+            .map(|l| (l.target.as_str(), l.anchor.as_deref(), l.alias.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Old", None, Some("x")),
+                ("Old", Some("H"), Some("x")),
+                ("Old.png", None, Some("300")),
+                ("Old", None, None),
+            ]
+        );
+        assert_eq!(
+            renamed(t, "Old.md", "New.md").unwrap(),
+            t.replace("[[Old", "[[New").replace("![[New", "![[Old")
+        );
+        let pdf = "| [[a.pdf#page=2\\|p]] |\n|---|\n";
+        assert_eq!(analyze(pdf).links[0].anchor.as_deref(), Some("page=2"));
     }
 
     #[test]

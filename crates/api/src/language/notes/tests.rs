@@ -1069,12 +1069,12 @@ fn a_link_to_a_folder_outside_the_vault_is_followed() {
 }
 
 /// A link to a folder of the vault answers the folder, which the Files pane reveals, and never
-/// the note New File would write for it.
+/// the note New File would write for it, a wikilink's bar written as in a table's cell too.
 #[test]
 fn a_link_to_a_folder_of_the_vault_is_followed() {
     let vault = tempfile::tempdir().unwrap();
     std::fs::create_dir(vault.path().join("sub")).unwrap();
-    std::fs::write(vault.path().join("a.md"), "[[sub]] [x](sub/)\n").unwrap();
+    std::fs::write(vault.path().join("a.md"), "[[sub]] [x](sub/) [[sub\\|x]]\n").unwrap();
     let cache = tempfile::tempdir().unwrap();
     let db = cache.path().join("i.db");
     Index::open(&db)
@@ -1091,7 +1091,7 @@ fn a_link_to_a_folder_of_the_vault_is_followed() {
     )
     .unwrap();
     let sub = format!("{}/", root.join("sub").display());
-    for character in [3, 10] {
+    for character in [3, 10, 21] {
         let found = notes
             .definition("a.md", Pos { line: 0, character })
             .unwrap();

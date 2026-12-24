@@ -12,7 +12,7 @@ use super::blocks::block_ids;
 use super::frontmatter::scan_tags;
 use super::html::mathml;
 use super::links::{
-    followed_anchor, heading_named, is_image, pdf_anchor, percent_decode, slugs, split_anchor,
+    followed_anchor, heading_named, is_image, pdf_anchor, percent_decode, slugs, wiki_target,
 };
 use super::options;
 use super::spans::list_marker;
@@ -963,7 +963,7 @@ impl<'a> Builder<'a> {
                     ref dest_url,
                     ..
                 }) => {
-                    let (target, anchor) = split_anchor(dest_url);
+                    let (target, anchor) = wiki_target(dest_url, has_pothole);
                     if has_pothole && selection(anchor) {
                         quoting = Some((self.nodes.len(), String::new()));
                     }
@@ -998,7 +998,7 @@ impl<'a> Builder<'a> {
                     ref dest_url,
                     ..
                 }) => {
-                    let (target, anchor) = split_anchor(dest_url);
+                    let (target, anchor) = wiki_target(dest_url, has_pothole);
                     let size = match events.peek() {
                         Some((Event::Text(alias), _)) if has_pothole => asked(alias),
                         _ => None,
