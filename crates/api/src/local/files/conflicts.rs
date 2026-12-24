@@ -1,5 +1,5 @@
 //! Sync conflicts, where Keep Theirs writes the conflict copy over the original once the original
-//! is backed up beside it.
+//! is backed up beside it, or where it was before it was deleted.
 
 use std::io;
 
@@ -13,7 +13,8 @@ use crate::{Etag, Result, fs};
 impl Local {
     /// Keep theirs by writing the conflict copy over the original after UI
     /// comparison and choice. First preserve the original in a sibling
-    /// `*.sync-conflict-<timestamp>-accent.md` so the dialog can offer it back.
+    /// `*.sync-conflict-<timestamp>-accent.md` so the dialog can offer it back; one deleted
+    /// meanwhile is written again with nothing to preserve.
     /// Leave the winning copy for system-trash cleanup. Keeping mine only
     /// trashes the conflict copy and needs no call here. The copy is read within `cap` bytes, as
     /// the original's tab reads, or whole.
@@ -36,7 +37,16 @@ impl Local {
         let failed = |e| accent_core::Error::io(original, e);
         // The backup and the write's gate are one version of the original: the etag comes from
         // the handle the backup is copied from, so an edit landing meanwhile refuses the write.
-        let (src, _) = open_file(&target).map_err(failed)?;
+        let src = match open_file(&target) {
+            Ok((src, _)) => src,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let written = fs::write_new(&target, &text).map_err(named(original))?;
+                let rel = original.to_string();
+                self.post(Msg::Update { rel, own: true });
+                return Ok(written);
+            }
+            Err(e) => return Err(failed(e).into()),
+        };
         let seen = src.metadata().map_err(failed)?;
         let (name, backup) =
             claim_backup(&target, basename(original), now, &seen).map_err(failed)?;

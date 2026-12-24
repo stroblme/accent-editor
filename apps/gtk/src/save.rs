@@ -901,38 +901,32 @@ impl App {
             let keep_mine = gtk::Button::with_label("Keep Mine");
             keep_mine.add_css_class("suggested-action");
             // Keeping theirs adopts the copy and reloads the tab over it: what was Mine, unsaved
-            // edits included, was on screen and is the side the user gave up.
+            // edits included, was on screen and is the side the user gave up. Both answers are
+            // about the files where a rename has put them meanwhile.
             keep_theirs.connect_clicked(glib::clone!(
                 #[weak]
                 app,
                 #[weak]
                 tab,
-                #[strong]
-                original,
-                #[strong]
-                conflict,
                 move |_| {
+                    let Some(copy) = tab.conflict_copy() else {
+                        return;
+                    };
                     tab.leave_compare();
-                    app.keep_theirs(&tab, &original, &conflict);
+                    app.keep_theirs(&tab, copy);
                 }
             ));
-            // Keeping mine is only the copy going away: the merge is the buffer, and the buffer
-            // saves as it always does, through the tab's own etag gate.
             keep_mine.connect_clicked(glib::clone!(
                 #[weak]
                 app,
                 #[weak]
                 tab,
-                #[strong]
-                original,
-                #[strong]
-                conflict,
                 move |_| {
+                    let Some(copy) = tab.conflict_copy() else {
+                        return;
+                    };
                     tab.leave_compare();
-                    if tab.save.modified.get() {
-                        app.save_tab(&tab, false);
-                    }
-                    app.finish_conflict(&original, &conflict);
+                    app.keep_mine(&tab, copy);
                 }
             ));
             tab.compare(
@@ -944,21 +938,56 @@ impl App {
                 "Sync Conflict",
             );
             tab.comparing_answers(Alert::Conflict);
+            tab.set_conflict_copy(conflict);
         });
     }
 
-    /// The copy takes the original's place and the tab reloads over it. The copy is adopted on a
-    /// worker, being a round trip on a remote vault.
-    fn keep_theirs(self: &Rc<Self>, tab: &Rc<Tab>, original: &str, conflict: &str) {
+    /// The buffer is written first, as a save writes it or where the note was before it was
+    /// deleted, and the copy goes once it is on disk: a write refused keeps both.
+    fn keep_mine(self: &Rc<Self>, tab: &Rc<Tab>, conflict: String) {
+        self.ask_at_disk(tab, move |app, tab, disk| {
+            app.land_save(tab, false);
+            let editable = tab.view.is_editable();
+            if disk.is_some() && !(editable && tab.save.modified.get()) {
+                return app.finish_conflict(&tab.rel(), &conflict);
+            }
+            // A deleted note open read-only has no text to write back, so its copy stays.
+            if !editable {
+                return;
+            }
+            let text = tab.for_disk();
+            app.start_write(
+                tab,
+                false,
+                disk.and(tab.save.etag.get()),
+                Self::save_tab,
+                move |app, tab, report| {
+                    let landed = match disk {
+                        Some(_) => app.land_save(tab, report),
+                        None => app.land_answer(tab, report, "Saved"),
+                    };
+                    if landed == Some(true) {
+                        app.finish_conflict(&tab.rel(), &conflict);
+                    }
+                    landed
+                },
+                move || text,
+            );
+        });
+    }
+
+    /// The copy takes the original's place, a deleted one's too, and the tab reloads over it. The
+    /// copy is adopted on a worker, being a round trip on a remote vault.
+    fn keep_theirs(self: &Rc<Self>, tab: &Rc<Tab>, conflict: String) {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
-        let cap = self.read_cap(original);
-        let (original, conflict) = (original.to_string(), conflict.to_string());
+        let original = tab.rel();
+        let cap = self.read_cap(&original);
         let (app, kept) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let adopted = crate::work::attempt("resolve", {
-                let (original, conflict) = (original.clone(), conflict.clone());
+                let conflict = conflict.clone();
                 move || vault.adopt_conflict(&original, &conflict, cap)
             })
             .await;
@@ -970,7 +999,7 @@ impl App {
             }
             tab.discard();
             app.refresh_tab(&tab);
-            app.finish_conflict(&original, &conflict);
+            app.finish_conflict(&tab.rel(), &conflict);
         });
     }
 

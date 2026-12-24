@@ -2213,6 +2213,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A band's buttons hold at the top of the text while the band is beside it and go once its bottom reaches them, never over the columns' title rows.
   A sync conflict and a changed-on-disk note keep the Keep Theirs / Keep Mine bar under the panes; Keep Mine on a changed-on-disk note writes against the version it showed.
   Keep Theirs on a sync conflict keeps the note it replaces as a conflict copy of its own, `-accent` and then `-accent-2` within one second, and is refused when the note changed after that copy was taken.
+  Both act on the files where they are when pressed, a rename since the comparison opened included.
+  Keep Mine saves the note first, and the copy goes to the trash only once that save is on disk, so a refused save keeps both.
+  Where the note was deleted meanwhile, Keep Mine writes it back and Keep Theirs puts the copy in its place.
   The banner that asked drops its button while its comparison is on screen.
 - A press on a button laid over the text is the button's alone: the caret and the keyboard stay where they were, as on a conflict block's band.
 - A staged change or a commit compares two texts that are not files, in a transient tab of two read-only panes keyed by what it compares, so asking twice updates one tab.

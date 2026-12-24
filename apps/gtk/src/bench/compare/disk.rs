@@ -395,6 +395,111 @@ pub(in crate::bench) fn bench_compare_conflict(app: &Rc<App>, rel: &str) {
     });
 }
 
+/// Keep Theirs and Keep Mine over a sync conflict whose files changed under the open comparison,
+/// each pressed on a note and a copy of its own: the note renamed and another file given its old
+/// name, its folder renamed with the copy in it, the note deleted under unsaved edits, and the
+/// note written from outside under them. Prints the files left, each by its text, and what the
+/// tab holds. Writes into the vault, and needs a trash (`HOME` on the vault's file system).
+pub(in crate::bench) fn bench_compare_keep(app: &Rc<App>) {
+    scratch_only(app, "ACCENT_BENCH_COMPARE=keep");
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        for case in ["renamed", "folder", "deleted", "written"] {
+            for side in ["Theirs", "Mine"] {
+                keep(&app, case, side).await;
+            }
+        }
+        bench_quit(&app);
+    });
+}
+
+async fn keep(app: &Rc<App>, case: &str, side: &str) {
+    let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
+    let dir = format!("{case}-{side}");
+    let (note, root) = (format!("{dir}/note.md"), app.root());
+    let copy = format!("{dir}/note.sync-conflict-20260903-101500-ABCDEFG.md");
+    let write = |rel: &str, text: &str| std::fs::write(root.join(rel), text);
+    let made = std::fs::create_dir_all(root.join(&dir))
+        .and_then(|()| write(&note, "mine\n"))
+        .and_then(|()| write(&copy, "theirs\n"));
+    if let Err(e) = made {
+        return println!("bench compare_keep wrote=false {e}");
+    }
+    wait(1500).await;
+    app.open_path(&note);
+    let tab = until("compare_keep", "banner", 5000, || {
+        let tab = app.tab_for(&note)?;
+        (tab.alert() == Some(Alert::Conflict)).then_some(tab)
+    });
+    let Some(tab) = tab.await else { return };
+    tab.banner.emit_by_name::<()>("button-clicked", &[]);
+    let label = format!("Keep {side}");
+    let button = || {
+        find_widget(app.window.upcast_ref(), &|w| {
+            w.is_mapped()
+                && w.downcast_ref::<gtk::Button>()
+                    .is_some_and(|b| b.label().as_deref() == Some(&label))
+        })
+        .and_downcast::<gtk::Button>()
+    };
+    let Some(button) = until("compare_keep", "button", 5000, button).await else {
+        return;
+    };
+    let edit = || tab.buffer.insert(&mut tab.buffer.end_iter(), "edited\n");
+    let changed = match case {
+        "renamed" => std::fs::rename(root.join(&note), root.join(&dir).join("moved.md")),
+        "folder" => std::fs::rename(root.join(&dir), root.join(format!("{dir}-moved"))),
+        "deleted" => {
+            edit();
+            std::fs::remove_file(root.join(&note))
+        }
+        _ => {
+            edit();
+            write(&note, "outside\n")
+        }
+    };
+    let known = until("compare_keep", "change", 5000, || {
+        tab.rel() != note || tab.save.disk_changed.get()
+    });
+    if known.await.is_none() || changed.is_err() {
+        return;
+    }
+    if case == "renamed" {
+        let _ = write(&note, "another\n");
+        wait(1000).await;
+    }
+    button.emit_clicked();
+    wait(2500).await;
+    let mut files = Vec::new();
+    for dir in [dir.clone(), format!("{dir}-moved")] {
+        for entry in std::fs::read_dir(root.join(&dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // A backup's name holds the time it was made at.
+            let name = match name.ends_with("-accent.md") {
+                true => name.split('.').next().unwrap_or_default().to_string() + " backup",
+                false => name,
+            };
+            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            files.push(format!("{dir}/{name}={}", text.trim().replace('\n', "+")));
+        }
+    }
+    files.sort();
+    println!("bench compare_keep {case} {side} files={files:?}");
+    println!(
+        "bench compare_keep {case} {side} tab={:?} text={:?} modified={} alert={:?}",
+        tab.rel(),
+        tab.text(),
+        tab.save.modified.get(),
+        tab.alert()
+    );
+    tab.discard();
+    app.close_page(&tab.page);
+}
+
 /// The banner's button as it reads on screen: `None` for none.
 fn bench_banner_button(tab: &Tab) -> Option<glib::GString> {
     tab.banner.button_label().filter(|label| !label.is_empty())

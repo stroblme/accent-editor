@@ -818,6 +818,17 @@ drill_compare_released() {
 	has "$dir/compare-released" 'bench compare_released focused=true released=true'
 }
 
+# Keep Theirs and Keep Mine once the note under the open comparison was renamed, its old name taken
+# by another file, or went with its folder, was deleted or was written from outside: each acts on
+# the files where they are now, and a version leaves for the trash only once the other is on disk.
+# The trash is the scratch one, for which HOME has to be on the vault's file system.
+drill_compare_keep() {
+	mkdir -p "$dir/home"
+	export HOME="$dir/home"
+	launch 120 ACCENT_BENCH_COMPARE=keep >"$dir/keep"
+	expect keep compare_keep
+}
+
 drill_preview() {
 	launch 60 ACCENT_BENCH_PREVIEW=render >"$dir/preview"
 	expect preview preview

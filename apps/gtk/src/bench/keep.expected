@@ -1,0 +1,16 @@
+bench compare_keep renamed Theirs files=["renamed-Theirs/moved backup=mine", "renamed-Theirs/moved.md=theirs", "renamed-Theirs/note.md=another"]
+bench compare_keep renamed Theirs tab="renamed-Theirs/moved.md" text="theirs\n" modified=false alert=Some(Conflict)
+bench compare_keep renamed Mine files=["renamed-Mine/moved.md=mine", "renamed-Mine/note.md=another"]
+bench compare_keep renamed Mine tab="renamed-Mine/moved.md" text="mine\n" modified=false alert=None
+bench compare_keep folder Theirs files=["folder-Theirs-moved/note backup=mine", "folder-Theirs-moved/note.md=theirs"]
+bench compare_keep folder Theirs tab="folder-Theirs-moved/note.md" text="theirs\n" modified=false alert=Some(Conflict)
+bench compare_keep folder Mine files=["folder-Mine-moved/note.md=mine"]
+bench compare_keep folder Mine tab="folder-Mine-moved/note.md" text="mine\n" modified=false alert=None
+bench compare_keep deleted Theirs files=["deleted-Theirs/note.md=theirs"]
+bench compare_keep deleted Theirs tab="deleted-Theirs/note.md" text="theirs\n" modified=false alert=None
+bench compare_keep deleted Mine files=["deleted-Mine/note.md=mine+edited"]
+bench compare_keep deleted Mine tab="deleted-Mine/note.md" text="mine\nedited\n" modified=false alert=None
+bench compare_keep written Theirs files=["written-Theirs/note backup=outside", "written-Theirs/note.md=theirs"]
+bench compare_keep written Theirs tab="written-Theirs/note.md" text="theirs\n" modified=false alert=Some(Conflict)
+bench compare_keep written Mine files=["written-Mine/note.md=outside", "written-Mine/note.sync-conflict-20260903-101500-ABCDEFG.md=theirs"]
+bench compare_keep written Mine tab="written-Mine/note.md" text="mine\nedited\n" modified=true alert=Some(Compare)

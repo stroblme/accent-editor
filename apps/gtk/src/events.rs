@@ -25,6 +25,12 @@ impl App {
             .map(|key| renamed(&key).unwrap_or(key))
             .collect();
         for doc in self.docs() {
+            // A conflict copy compared with moves with its folder, or on its own.
+            if let Some(tab) = doc.tab()
+                && let Some(copy) = tab.conflict_copy().and_then(|copy| renamed(&copy))
+            {
+                tab.set_conflict_copy(copy);
+            }
             let key = doc.key();
             let Some(moved) = renamed(&key) else {
                 continue;

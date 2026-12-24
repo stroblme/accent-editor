@@ -1216,6 +1216,19 @@ mod tests {
         );
     }
 
+    /// A note deleted while its conflict is compared leaves nothing to back up: the copy takes its
+    /// name.
+    #[test]
+    fn adopt_conflict_writes_a_note_that_is_gone() {
+        let f = Fixture::open(VaultConfig::default());
+        f.write(CONFLICT, "theirs\n");
+
+        f.vault.adopt_conflict("Note.md", CONFLICT, None).unwrap();
+
+        assert_eq!(f.read("Note.md"), "theirs\n");
+        assert!(kept(&f).is_empty());
+    }
+
     /// Two adopts within one second each keep the version they replaced, under names of their own.
     #[test]
     fn adopts_within_one_second_keep_every_replaced_version() {

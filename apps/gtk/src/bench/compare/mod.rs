@@ -14,8 +14,9 @@ mod merge;
 
 pub(super) use disk::{
     bench_compare, bench_compare_conflict, bench_compare_diag, bench_compare_folds,
-    bench_compare_gap, bench_compare_gutter, bench_compare_left, bench_compare_page,
-    bench_compare_press, bench_compare_reader, bench_compare_runaway, bench_compare_unfold,
+    bench_compare_gap, bench_compare_gutter, bench_compare_keep, bench_compare_left,
+    bench_compare_page, bench_compare_press, bench_compare_reader, bench_compare_runaway,
+    bench_compare_unfold,
 };
 pub(super) use drawing::bench_compare_drawing;
 pub(super) use git::{

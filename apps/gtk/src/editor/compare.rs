@@ -118,6 +118,8 @@ pub(super) struct Comparing {
     titles: Titles,
     /// The banner question this comparison is the answer to, see [`Tab::comparing_answers`].
     pub(super) answers: Option<Alert>,
+    /// The sync conflict copy compared with, see [`Tab::conflict_copy`].
+    copy: Option<String>,
     /// Opened fold headers as text and edit-tracking marks ([`Tab::open_folds`]).
     shut: Vec<(gtk::TextMark, String)>,
     /// The Line Numbers preference, which the editor's numbers go back to when the comparison
@@ -426,6 +428,7 @@ impl Tab {
             label: label.to_string(),
             titles,
             answers: None,
+            copy: None,
             shut,
             numbers,
             minimap,
@@ -472,6 +475,18 @@ impl Tab {
     /// The comparison or the merge the tab hosts.
     pub fn hosted(&self) -> Option<Hosted> {
         self.comparing.borrow().as_ref().map(|c| c.hosted.clone())
+    }
+
+    /// The path of the sync conflict copy the editor is compared with, which follows a rename as
+    /// the tab's own does ([`crate::App::follow_rename`]).
+    pub fn conflict_copy(&self) -> Option<String> {
+        self.comparing.borrow().as_ref()?.copy.clone()
+    }
+
+    pub fn set_conflict_copy(&self, copy: String) {
+        if let Some(comparing) = self.comparing.borrow_mut().as_mut() {
+            comparing.copy = Some(copy);
+        }
     }
 
     /// The editor alone again, from a comparison or a merge. A no-op when neither is up.

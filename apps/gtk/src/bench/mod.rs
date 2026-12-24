@@ -107,10 +107,11 @@ use chrome::{bench_chrome, bench_chrome_find, bench_chrome_keys};
 use compare::{
     bench_compare, bench_compare_clicks, bench_compare_conflict, bench_compare_diag,
     bench_compare_drawing, bench_compare_folds, bench_compare_gap, bench_compare_gutter,
-    bench_compare_large, bench_compare_left, bench_compare_lines, bench_compare_merge,
-    bench_compare_pads, bench_compare_page, bench_compare_pick, bench_compare_press,
-    bench_compare_reader, bench_compare_released, bench_compare_row, bench_compare_runaway,
-    bench_compare_session, bench_compare_stale, bench_compare_typing, bench_compare_unfold,
+    bench_compare_keep, bench_compare_large, bench_compare_left, bench_compare_lines,
+    bench_compare_merge, bench_compare_pads, bench_compare_page, bench_compare_pick,
+    bench_compare_press, bench_compare_reader, bench_compare_released, bench_compare_row,
+    bench_compare_runaway, bench_compare_session, bench_compare_stale, bench_compare_typing,
+    bench_compare_unfold,
 };
 use diagnostics::bench_diagnostics;
 use diagram::bench_diagram;
@@ -262,7 +263,8 @@ use user_commands::bench_commands;
 ///   still a window's focus),
 ///   `stale:<rel>` (buffer/disk mismatch), `diag:<rel_text_file>` (hidden
 ///   diagnostics), `gutter:<rel_text_file>` (hold for screenshot),
-///   `conflict:<rel_text_file>` (sync banner), `left:<rel>` (leave comparison),
+///   `conflict:<rel_text_file>` (sync banner), `keep` (its Keep Theirs and Keep Mine once the
+///   note was renamed, deleted or written under them), `left:<rel>` (leave comparison),
 ///   `folds:<rel>` (fold/run overlap), `gap:<rel>` (expand runs), `page:<rel>`
 ///   (zoom/indent), `press:<rel>` (XTEST hunk actions), `reader:<rel>` (reader
 ///   input before first hunk), `merge:<rel>` (XTEST conflict actions),
@@ -871,6 +873,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "clicks" {
                 return bench_compare_clicks(&app);
+            }
+            if rel == "keep" {
+                return bench_compare_keep(&app);
             }
             if rel == "released" {
                 return bench_compare_released(&app);
