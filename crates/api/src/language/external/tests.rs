@@ -822,12 +822,14 @@ fn rust_analyzer_answers_about_a_crate() {
     let main = "fn add(a: i32, b: i32) -> i32 { a + b }\nfn main() { let s: i32 = \"no\"; println!(\"{}\", add(1, 2)); }\n";
     std::fs::write(root.path().join("src/main.rs"), main).unwrap();
 
-    let (vault, events) = crate::Vault::open_at(
-        root.path(),
-        &cache.path().join("index.db"),
-        crate::VaultConfig::default(),
-    )
-    .unwrap();
+    // A target directory of its own: in one it inherits, its `cargo check` waits for whatever
+    // build holds that one's lock.
+    let target = format!("CARGO_TARGET_DIR={}", cache.path().join("target").display());
+    let mut cfg = crate::VaultConfig::default();
+    let server = ["env", &target, "rust-analyzer"].map(String::from);
+    (cfg.lsp.servers).insert("rust".to_string(), server.to_vec());
+    let (vault, events) =
+        crate::Vault::open_at(root.path(), &cache.path().join("index.db"), cfg).unwrap();
     accent_lsp::runtime().block_on(async {
         let support = vault
             .open_document("src/main.rs", "rust", main.to_string())
