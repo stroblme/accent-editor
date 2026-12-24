@@ -87,128 +87,6 @@ fn output_save_due(kernel: Option<&Kernel>) -> bool {
     kernel.is_none_or(|kernel| kernel.runs.borrow().is_empty())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::cell::Execution;
-    use super::*;
-
-    #[test]
-    fn queued_and_aborted_runs_keep_the_last_settled_result() {
-        assert_eq!(Execution::Unrun.stale(), Execution::Unrun);
-        assert_eq!(Execution::Succeeded.stale(), Execution::StaleSucceeded);
-        assert_eq!(Execution::Failed.stale(), Execution::StaleFailed);
-        let (last, shown) = after_run(Execution::Unrun, Status::Ok, true);
-        assert_eq!((last, shown), (Execution::Succeeded, Execution::Running));
-        assert_eq!(
-            after_run(last, Status::Aborted, false),
-            (Execution::Succeeded, Execution::Succeeded)
-        );
-        assert_eq!(
-            after_run(Execution::Succeeded, Status::Error, false),
-            (Execution::Failed, Execution::Failed)
-        );
-        assert_eq!(
-            after_run(Execution::Succeeded, Status::Aborted, true),
-            (Execution::Succeeded, Execution::Running)
-        );
-        assert_eq!(
-            after_run(Execution::StaleFailed, Status::Aborted, false),
-            (Execution::StaleFailed, Execution::StaleFailed)
-        );
-        assert_eq!(
-            after_run(Execution::StaleSucceeded, Status::Ok, false),
-            (Execution::Succeeded, Execution::Succeeded)
-        );
-    }
-
-    #[test]
-    fn a_queued_run_of_old_source_does_not_mark_the_edited_source_running() {
-        let notebook =
-            accent_core::notebook::read("cell.ipynb", accent_core::notebook::EMPTY_IPYNB).unwrap();
-        let id = notebook.cells()[0].id();
-        let kernel = Kernel {
-            session: 1,
-            ..Kernel::default()
-        };
-        kernel.runs.borrow_mut().insert(
-            1,
-            RunJob {
-                cell: id,
-                source: "old".into(),
-            },
-        );
-        assert!(!queued_for_source(Some(&kernel), id, "new"));
-        kernel.runs.borrow_mut().insert(
-            2,
-            RunJob {
-                cell: id,
-                source: "new".into(),
-            },
-        );
-        assert!(queued_for_source(Some(&kernel), id, "new"));
-    }
-
-    #[test]
-    fn only_the_run_the_kernel_is_on_can_be_stopped_from_its_cell() {
-        let notebook = accent_core::notebook::read("cells.ipynb", TWO_CELLS).unwrap();
-        let (a, b) = (notebook.cells()[0].id(), notebook.cells()[1].id());
-        let kernel = Kernel {
-            session: 1,
-            ..Kernel::default()
-        };
-        assert_eq!(turn_of(None, a), Turn::Free);
-        assert_eq!(turn_of(Some(&kernel), a), Turn::Free);
-        for (run, cell) in [(1, a), (2, b)] {
-            let source = String::new();
-            kernel
-                .runs
-                .borrow_mut()
-                .insert(run, RunJob { cell, source });
-        }
-        // A kernel still starting runs nothing yet: every cell waits for it.
-        assert_eq!(turn_of(Some(&kernel), a), Turn::Waiting);
-        kernel.info.replace(Some(Info {
-            interpreter: "python3".into(),
-            implementation: "ipython".into(),
-            version: "9".into(),
-        }));
-        assert_eq!(turn_of(Some(&kernel), a), Turn::Running);
-        assert_eq!(turn_of(Some(&kernel), b), Turn::Waiting);
-        kernel.runs.borrow_mut().remove(&1);
-        assert_eq!(turn_of(Some(&kernel), a), Turn::Free);
-        assert_eq!(turn_of(Some(&kernel), b), Turn::Running);
-    }
-
-    /// Two empty code cells.
-    const TWO_CELLS: &str = r#"{"cells": [
-        {"cell_type": "code", "id": "a", "metadata": {}, "source": [], "outputs": [],
-         "execution_count": null},
-        {"cell_type": "code", "id": "b", "metadata": {}, "source": [], "outputs": [],
-         "execution_count": null}
-    ], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#;
-
-    #[test]
-    fn stream_updates_save_only_after_the_run_finishes() {
-        let notebook =
-            accent_core::notebook::read("cell.ipynb", accent_core::notebook::EMPTY_IPYNB).unwrap();
-        let kernel = Kernel {
-            session: 1,
-            ..Kernel::default()
-        };
-        assert!(output_save_due(Some(&kernel)));
-        kernel.runs.borrow_mut().insert(
-            1,
-            RunJob {
-                cell: notebook.cells()[0].id(),
-                source: String::new(),
-            },
-        );
-        assert!(!output_save_due(Some(&kernel)));
-        kernel.runs.borrow_mut().clear();
-        assert!(output_save_due(Some(&kernel)));
-    }
-}
-
 /// A tab's kernel, from its start until it ends.
 #[derive(Default)]
 pub(super) struct Kernel {
@@ -1447,5 +1325,127 @@ impl NotebookTab {
                 v.width() > 0 && v.measure(gtk::Orientation::Vertical, v.width()).1 != v.height()
             })
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::cell::Execution;
+    use super::*;
+
+    #[test]
+    fn queued_and_aborted_runs_keep_the_last_settled_result() {
+        assert_eq!(Execution::Unrun.stale(), Execution::Unrun);
+        assert_eq!(Execution::Succeeded.stale(), Execution::StaleSucceeded);
+        assert_eq!(Execution::Failed.stale(), Execution::StaleFailed);
+        let (last, shown) = after_run(Execution::Unrun, Status::Ok, true);
+        assert_eq!((last, shown), (Execution::Succeeded, Execution::Running));
+        assert_eq!(
+            after_run(last, Status::Aborted, false),
+            (Execution::Succeeded, Execution::Succeeded)
+        );
+        assert_eq!(
+            after_run(Execution::Succeeded, Status::Error, false),
+            (Execution::Failed, Execution::Failed)
+        );
+        assert_eq!(
+            after_run(Execution::Succeeded, Status::Aborted, true),
+            (Execution::Succeeded, Execution::Running)
+        );
+        assert_eq!(
+            after_run(Execution::StaleFailed, Status::Aborted, false),
+            (Execution::StaleFailed, Execution::StaleFailed)
+        );
+        assert_eq!(
+            after_run(Execution::StaleSucceeded, Status::Ok, false),
+            (Execution::Succeeded, Execution::Succeeded)
+        );
+    }
+
+    #[test]
+    fn a_queued_run_of_old_source_does_not_mark_the_edited_source_running() {
+        let notebook =
+            accent_core::notebook::read("cell.ipynb", accent_core::notebook::EMPTY_IPYNB).unwrap();
+        let id = notebook.cells()[0].id();
+        let kernel = Kernel {
+            session: 1,
+            ..Kernel::default()
+        };
+        kernel.runs.borrow_mut().insert(
+            1,
+            RunJob {
+                cell: id,
+                source: "old".into(),
+            },
+        );
+        assert!(!queued_for_source(Some(&kernel), id, "new"));
+        kernel.runs.borrow_mut().insert(
+            2,
+            RunJob {
+                cell: id,
+                source: "new".into(),
+            },
+        );
+        assert!(queued_for_source(Some(&kernel), id, "new"));
+    }
+
+    #[test]
+    fn only_the_run_the_kernel_is_on_can_be_stopped_from_its_cell() {
+        let notebook = accent_core::notebook::read("cells.ipynb", TWO_CELLS).unwrap();
+        let (a, b) = (notebook.cells()[0].id(), notebook.cells()[1].id());
+        let kernel = Kernel {
+            session: 1,
+            ..Kernel::default()
+        };
+        assert_eq!(turn_of(None, a), Turn::Free);
+        assert_eq!(turn_of(Some(&kernel), a), Turn::Free);
+        for (run, cell) in [(1, a), (2, b)] {
+            let source = String::new();
+            kernel
+                .runs
+                .borrow_mut()
+                .insert(run, RunJob { cell, source });
+        }
+        // A kernel still starting runs nothing yet: every cell waits for it.
+        assert_eq!(turn_of(Some(&kernel), a), Turn::Waiting);
+        kernel.info.replace(Some(Info {
+            interpreter: "python3".into(),
+            implementation: "ipython".into(),
+            version: "9".into(),
+        }));
+        assert_eq!(turn_of(Some(&kernel), a), Turn::Running);
+        assert_eq!(turn_of(Some(&kernel), b), Turn::Waiting);
+        kernel.runs.borrow_mut().remove(&1);
+        assert_eq!(turn_of(Some(&kernel), a), Turn::Free);
+        assert_eq!(turn_of(Some(&kernel), b), Turn::Running);
+    }
+
+    /// Two empty code cells.
+    const TWO_CELLS: &str = r#"{"cells": [
+        {"cell_type": "code", "id": "a", "metadata": {}, "source": [], "outputs": [],
+         "execution_count": null},
+        {"cell_type": "code", "id": "b", "metadata": {}, "source": [], "outputs": [],
+         "execution_count": null}
+    ], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#;
+
+    #[test]
+    fn stream_updates_save_only_after_the_run_finishes() {
+        let notebook =
+            accent_core::notebook::read("cell.ipynb", accent_core::notebook::EMPTY_IPYNB).unwrap();
+        let kernel = Kernel {
+            session: 1,
+            ..Kernel::default()
+        };
+        assert!(output_save_due(Some(&kernel)));
+        kernel.runs.borrow_mut().insert(
+            1,
+            RunJob {
+                cell: notebook.cells()[0].id(),
+                source: String::new(),
+            },
+        );
+        assert!(!output_save_due(Some(&kernel)));
+        kernel.runs.borrow_mut().clear();
+        assert!(output_save_due(Some(&kernel)));
     }
 }
