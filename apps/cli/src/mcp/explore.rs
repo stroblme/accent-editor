@@ -58,9 +58,10 @@ const WHOLE: usize = 40;
 const AROUND: usize = 2;
 /// Lines shown for unmatched files and the head of long declarations.
 const HEAD: usize = 8;
-/// Show declarations up to this length in full, longer in a file the question asks its words of,
-/// including up to [`DOC`] preceding lines.
+/// Show declarations up to this length in full, longer where the question names them or asks its
+/// words of their file, including up to [`DOC`] preceding lines.
 const SYMBOL: usize = 60;
+const SYMBOL_NAMED: usize = 120;
 const SYMBOL_ASKED: usize = 200;
 const DOC: usize = 12;
 /// Initial limits for outline lines, links, backlinks, and tags on each card.
@@ -188,6 +189,8 @@ struct Found {
     title: Option<String>,
     /// The declarations in it to show: named in the question, or calling or called by one.
     symbols: Vec<CodeSymbol>,
+    /// How many of them, the first, the question names.
+    named: usize,
     /// The lines of the declarations that hold the most of the question, which its outline names.
     nearest: Vec<u32>,
 }
@@ -210,14 +213,8 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     // Files named and nothing else asked: their whole cards, alone where it is one.
     let files_alone = q.tags.is_empty() && q.words.is_empty();
     if let ([rel], true) = (q.pins.as_slice(), files_alone) {
-        let found = Found::default();
-        out.push_str(&card(
-            s,
-            rel,
-            &found,
-            budget.saturating_sub(out.len()),
-            true,
-        )?);
+        let room = budget.saturating_sub(out.len());
+        out.push_str(&card(s, rel, &Found::default(), (room, room), true)?);
         return Ok(out);
     }
 
@@ -254,17 +251,18 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
             let at = at.unwrap_or_else(|| {
                 let was = found.iter().position(|(r, _)| *r == sym.rel_path);
                 let was = was.map(|i| found.remove(i).1).unwrap_or_default();
-                let (score, lines, symbols) = (was.score.max(SURE), Vec::new(), Vec::new());
                 let f = Found {
-                    score,
-                    lines,
-                    symbols,
+                    score: was.score.max(SURE),
+                    lines: Vec::new(),
+                    symbols: Vec::new(),
+                    named: 0,
                     ..was
                 };
                 first.push((sym.rel_path.clone(), f));
                 first.len() - 1
             });
             first[at].1.symbols.push(sym);
+            first[at].1.named += usize::from(line.is_none());
             first[at].1.lines.extend(line);
         }
         callers = first.len();
@@ -308,7 +306,7 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
                 false if f.asked => cap.max(3 * budget / 4 / asked).min(room),
                 false => cap.min(room),
             };
-            let card = card(s, rel, f, cap, whole)?;
+            let card = card(s, rel, f, (cap, room), whole)?;
             if card.len() <= room {
                 out.push_str(&card);
                 continue;
@@ -804,6 +802,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         let e = found.entry(seed.sym.rel_path.clone()).or_default();
         e.score += 50.0 - 0.01 * i as f64;
         e.symbols.push(seed.sym.clone());
+        e.named = e.symbols.len();
     }
     // The declarations that a word of the question may name, or that its words make the name of,
     // `settle_index` for "settle the index", say only which files to read: what a name, its path
@@ -898,6 +897,10 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
             let best = best.filter(|c| in_any(&q.folders, &c.rel_path));
             let telling = best.take(WORD_SEEDS).filter(|c| codey(&c.name));
             seeds.extend(telling.map(|sym| Seed { sym, named: false }));
+            for Seed { sym, .. } in seeds.iter().rev() {
+                let e = found.entry(sym.rel_path.clone()).or_default();
+                e.symbols.insert(0, sym.clone());
+            }
         }
         for h in s.vault.headings_matching(&q.words, 100).map_err(fail)? {
             if shown(&h.rel_path) {
@@ -1131,8 +1134,14 @@ fn mask(line: &str, words: &[String]) -> u32 {
 
 /// One file's card, at most about `cap` characters: its outline, its links out and in, and its
 /// text — the lines `f` found and the sections around them, or all of it when `whole`, as far
-/// as `cap` goes.
-fn card(s: &Shared, rel: &str, f: &Found, cap: usize, whole: bool) -> Result<String, String> {
+/// as `cap` goes; past it, up to `most`, where the declarations the question names need it.
+fn card(
+    s: &Shared,
+    rel: &str,
+    f: &Found,
+    (cap, most): (usize, usize),
+    whole: bool,
+) -> Result<String, String> {
     let mut out = format!("### `{rel}`");
     let max = if whole { LIST_WHOLE } else { LIST };
     let pdf = path::file_type(rel) == FileType::Pdf;
@@ -1244,16 +1253,30 @@ fn card(s: &Shared, rel: &str, f: &Found, cap: usize, whole: bool) -> Result<Str
     let all: Vec<&str> = text.lines().collect();
     let fence = "`".repeat(longest_tick_run(&text).max(2) + 1);
     let cut = format!("... (cut: read_note `{rel}` for the rest)\n");
+    let long = |named: bool| match (f.asked, named) {
+        (true, _) => SYMBOL_ASKED,
+        (_, true) => SYMBOL_NAMED,
+        _ => SYMBOL,
+    };
+    let named = (f.symbols[..f.named].iter())
+        .filter(|c| ((c.end_line - c.line) as usize) < long(true))
+        .map(|c| doc_start(&all, c.line as usize)..=c.end_line as usize)
+        .map(|r| cost(&r, &all, &lines));
+    let frame = out.len() + 2 * fence.len() + cut.len() + 20;
+    let cap = cap.max(frame + named.sum::<usize>()).min(most);
     // The whole file is one run of lines, and the list of runs below holds just it.
     #[allow(clippy::single_range_in_vec_init)]
     let ranges = match (whole, symbols.is_empty()) {
         (true, _) => vec![1..=all.len().max(1)],
         (false, none) => {
-            let room = cap.saturating_sub(out.len() + 2 * fence.len() + cut.len() + 20);
-            let long = if f.asked { SYMBOL_ASKED } else { SYMBOL };
+            let room = cap.saturating_sub(frame);
             let ranges = match none {
                 true => shown_lines(all.len(), &heads, &ranked),
-                false => code_lines(&all, &symbols, &f.symbols, &ranked, long),
+                false => {
+                    let show = f.symbols.iter().enumerate();
+                    let show = show.map(|(i, c)| (c, long(i < f.named)));
+                    code_lines(&all, &symbols, show.collect(), &ranked, long(false))
+                }
             };
             fitting(ranges, &all, &lines, room)
         }
@@ -1368,32 +1391,33 @@ fn shown_lines(len: usize, heads: &[usize], found: &[usize]) -> Vec<RangeInclusi
 }
 
 /// Choose 1-based ranges for named declarations and matches, including preceding docs and
-/// attributes, in the order they matter: the declarations `show` names first, in its order, then
+/// attributes, in the order they matter: the declarations of `show` first, in its order, then
 /// those the matches are in, the best match first, then the matches outside any. Abbreviate
-/// declarations of more than `long` lines and show context for unmatched lines.
+/// declarations of more lines than `show` has beside each, `long` for the others, and show context
+/// for unmatched lines.
 fn code_lines(
     all: &[&str],
     symbols: &[CodeSymbol],
-    show: &[CodeSymbol],
+    show: Vec<(&CodeSymbol, usize)>,
     found: &[usize],
     long: usize,
 ) -> Vec<RangeInclusive<usize>> {
     let len = all.len();
     let mut ranges: Vec<RangeInclusive<usize>> = Vec::new();
     let mut loose: Vec<RangeInclusive<usize>> = Vec::new();
-    let mut whole: Vec<&CodeSymbol> = show.iter().collect();
+    let mut whole = show;
     for &n in found.iter().filter(|&&n| n >= 1 && n <= len) {
         let inner = symbols
             .iter()
             .filter(|c| (c.line as usize) <= n && n <= c.end_line as usize)
             .min_by_key(|c| c.end_line - c.line);
         match inner {
-            Some(c) if whole.iter().any(|w| w.byte_start == c.byte_start) => {}
-            Some(c) => whole.push(c),
+            Some(c) if whole.iter().any(|(w, _)| w.byte_start == c.byte_start) => {}
+            Some(c) => whole.push((c, long)),
             None => loose.push(n.saturating_sub(AROUND).max(1)..=(n + AROUND).min(len)),
         }
     }
-    for c in whole {
+    for (c, long) in whole {
         let (line, end) = (c.line as usize, (c.end_line as usize).min(len));
         let start = doc_start(all, line);
         if end - start < long {
@@ -1420,13 +1444,6 @@ fn fitting(
     found: &BTreeSet<usize>,
     room: usize,
 ) -> Vec<RangeInclusive<usize>> {
-    // A line costs its number, a tab and a newline beside its text; a run, its gap line.
-    let cost = |r: &RangeInclusive<usize>| -> usize {
-        let lines = r.clone().filter_map(|n| Some((n, all.get(n - 1)?)));
-        let shown = |n| if found.contains(&n) { FOUND_LINE } else { LINE };
-        let lines = lines.map(|(n, l)| l.len().min(shown(n)) + 8);
-        lines.sum::<usize>() + 14
-    };
     let mut used = 0;
     let mut kept: Vec<RangeInclusive<usize>> = Vec::new();
     for r in ranges {
@@ -1436,13 +1453,22 @@ fn fitting(
         {
             continue;
         }
-        let c = cost(&r);
+        let c = cost(&r, all, found);
         if kept.is_empty() || used + c <= room {
             used += c;
             kept.push(r);
         }
     }
     merge(kept)
+}
+
+/// The characters the lines `r` take: each its number, a tab and a newline beside its text, longer
+/// where it is `found`, and the run its gap line.
+fn cost(r: &RangeInclusive<usize>, all: &[&str], found: &BTreeSet<usize>) -> usize {
+    let lines = r.clone().filter_map(|n| Some((n, all.get(n - 1)?)));
+    let shown = |n| if found.contains(&n) { FOUND_LINE } else { LINE };
+    let lines = lines.map(|(n, l)| l.len().min(shown(n)) + 8);
+    lines.sum::<usize>() + 14
 }
 
 /// The first line of the doc comments and attributes of a declaration at `line`, both 1-based.

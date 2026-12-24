@@ -780,3 +780,34 @@ fn explore_shows_the_code_of_the_callers_asked_for() {
     assert!(cards[1].contains("9\tfn wax() {"), "{answer}");
     c.close();
 }
+
+/// A function the question names stands whole, however little a card has room for, and a longer one
+/// is cut between its head and the lines asked about.
+#[test]
+fn explore_shows_a_named_function_whole() {
+    let scratch = Scratch::new("whole");
+    let body = |lines: usize| -> String {
+        (0..lines)
+            .map(|n| format!("    step(\"the {n}th of many steps\");\n"))
+            .collect()
+    };
+    let code = format!(
+        "fn long_walk() {{\n{}}}\n\nfn far_walk() {{\n{}}}\n",
+        body(100),
+        body(150)
+    );
+    std::fs::write(scratch.dir.join("vault/walk.rs"), code).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut said = |query: &str| {
+        let args = json!({ "query": query, "max_chars": 6000 });
+        c.call("explore", args).0.remove(0)
+    };
+    let answer = said("what does long_walk take steps for");
+    assert!(answer.contains("1\tfn long_walk() {"), "{answer}");
+    assert!(answer.contains("\n102\t}\n"), "{answer}");
+    let answer = said("what does far_walk take steps for");
+    assert!(answer.contains("104\tfn far_walk() {"), "{answer}");
+    assert!(!answer.contains("\n255\t}\n"), "{answer}");
+    c.close();
+}

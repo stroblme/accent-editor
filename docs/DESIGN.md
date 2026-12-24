@@ -347,6 +347,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A file that holds much less of the question than the best one is pointed at in the closing list and gets no card, so an answer that has shown what was asked ends short.
   A note whose title is the question comes before everything its words find, as it does in a search.
   A path beside words asks them of that file first, so its declarations of those names stand whole on a card of up to three quarters of the answer, and other files take what is left.
+  A function the question names stands whole up to 120 lines, its card taking the room it needs, and a longer one shows its head and the lines asked about.
   A card too small for every passage keeps the best ones and shows them in the file's order.
   By name, a function's callers are the places that call its name, or name it by its path, in its own language, so a variable or a parameter of that name is none. A type, a const or a trait counts every reference instead and lists what implements or extends it, which the scanner keeps as rows of their own (`SymbolKind::Impl`).
   A name a string puts in is a use too, `{name}` in a Rust format string or an f-string, `${name}` in a Kotlin or JavaScript template.
