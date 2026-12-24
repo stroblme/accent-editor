@@ -1,21 +1,26 @@
 #!/bin/sh
-# Fetches draw.io's stencil packs, the XML files that draw a diagram's `shape=mxgraph.…` shapes,
-# into the folder accent reads them from.
+# Fetches all of draw.io's stencil packs, the XML files that draw a diagram's `shape=mxgraph.…`
+# shapes, into the folder accent reads them from. accent offers each as a diagram needs it, so this
+# is for having them all at once.
 #
-# accent does not ship them, since they are 43 MB of optional third-party data (Apache-2.0, and
-# their LICENSE comes along), and a diagram opens without them, with such shapes as placeholders.
-# Only `src/main/webapp/stencils` of draw.io is fetched, at a pinned commit, through a blobless
-# sparse checkout, so the download is the packs and not the whole repository.
+# accent does not ship them, since draw.io's LICENSE for them, which comes along, restricts their use
+# in Atlassian's products. They are 43 MB, and about 6 MB to download.
+# Only `src/main/webapp/stencils` of draw.io is fetched, at the commit accent's own list of its files
+# is from, through a blobless sparse checkout, so the download is the packs and not the whole
+# repository.
 #
 # Usage: build-aux/stencils.sh [dest]
 # dest defaults to $XDG_DATA_HOME/accent/stencils, and the script does nothing when it holds them.
 set -eu
-# draw.io v31.4.5, checked after the fetch.
 repo=https://github.com/jgraph/drawio
-commit=f3abfe0f082c18f7b4fee8a34c2d07b1987687fd
+list=$(dirname "$0")/../crates/drawio/src/downloads.txt
+commit=$(head -n 1 "$list")
 dest=${1:-${XDG_DATA_HOME:-$HOME/.local/share}/accent/stencils}
 
-if [ -f "$dest/aws4.xml" ]; then
+missing=$(sed -n 's/^[^ ]* [^ ]* [^ ]* stencils\///p' "$list" | while read -r file; do
+	[ -f "$dest/$file" ] || echo "$file"
+done)
+if [ -z "$missing" ]; then
 	echo "The stencil packs are already in $dest."
 	exit 0
 fi

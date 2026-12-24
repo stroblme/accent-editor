@@ -1,18 +1,20 @@
 // Derived from draw.io js/grapheditor/Graph.js and js/diagramly/Editor.js (Apache-2.0, Copyright (c) 2006-2026 JGraph Holdings Ltd / draw.io AG), ported to Rust and modified for accent; see crates/drawio/NOTICE.
 //! draw.io's stencil packs, which hold the `<shape>` element a style's `shape=mxgraph.…` draws.
 //! accent has the Basic palette's of its own and does not ship the others, so they are read from a
-//! folder when there is one (`make stencils` fills it), a file at a time as its stencils are asked
-//! for (`mxStencilRegistry.getStencil`).
+//! folder when there is one ([`crate::downloads`], or `make stencils` for all of them), a file at a
+//! time as its stencils are asked for (`mxStencilRegistry.getStencil`).
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
+
+use super::stencil;
 
 /// The Basic palette's stencils, mxGraph's own, and where each is, under its registered name.
 const BASIC: &str = include_str!("basic.xml");
@@ -22,9 +24,29 @@ static IN_BASIC: LazyLock<HashMap<String, Range<u64>>> =
 /// The packs [`source`] reads, once [`set_dir`] has named their folder.
 static LIBRARY: Mutex<Option<Library>> = Mutex::new(None);
 
-/// Point the lookup at draw.io's `stencils` folder. Called once at startup by the app.
+/// The packs' folder in accent's data folder, as in draw.io's.
+pub(crate) const PACKS: &str = "stencils";
+
+fn shared() -> MutexGuard<'static, Option<Library>> {
+    LIBRARY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Look for draw.io's files in accent's data folder `dir`. Called once at startup by the app.
 pub fn set_dir(dir: impl Into<PathBuf>) {
-    *LIBRARY.lock().unwrap_or_else(PoisonError::into_inner) = Some(Library::new(dir.into()));
+    *shared() = Some(Library::new(dir.into()));
+}
+
+/// The folder [`set_dir`] named.
+pub(crate) fn dir() -> Option<PathBuf> {
+    shared().as_ref().map(|library| library.dir.clone())
+}
+
+/// Read the packs again, after one was downloaded: a shape missed so far may be there now.
+pub fn reread() {
+    if let Some(library) = shared().as_mut() {
+        *library = Library::new(std::mem::take(&mut library.dir));
+    }
+    stencil::forget();
 }
 
 /// The XML text of the `<shape>` element draw.io registers under `name`
@@ -35,14 +57,13 @@ pub(crate) fn source(name: &str) -> Option<String> {
     if let Some(Range { start, end }) = IN_BASIC.get(name) {
         return Some(BASIC[*start as usize..*end as usize].to_string());
     }
-    let mut library = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
-    library.as_mut()?.source(name)
+    shared().as_mut()?.source(name)
 }
 
-/// A folder of stencil packs and what has been read of it.
+/// accent's data folder and what has been read of the stencil packs in it.
 struct Library {
     dir: PathBuf,
-    /// The files asked for so far, as paths in `dir`, whether they were there or not.
+    /// The packs asked for so far, as paths in [`PACKS`], whether they were there or not.
     files: Vec<String>,
     /// Each stencil read so far, under its registered name: its file, an index into `files`, and
     /// the bytes of its element there.
@@ -67,7 +88,7 @@ impl Library {
             }
         }
         let (at, range) = self.shapes.get(name)?;
-        let mut file = File::open(self.dir.join(&self.files[*at])).ok()?;
+        let mut file = File::open(self.dir.join(PACKS).join(&self.files[*at])).ok()?;
         file.seek(SeekFrom::Start(range.start)).ok()?;
         let mut text = String::new();
         file.take(range.end - range.start)
@@ -82,7 +103,8 @@ impl Library {
     fn read(&mut self, file: String) {
         let path = Path::new(&file);
         let inside = path.components().all(|c| matches!(c, Component::Normal(_)));
-        let text = inside.then(|| std::fs::read_to_string(self.dir.join(path)).ok());
+        let path = self.dir.join(PACKS).join(path);
+        let text = inside.then(|| std::fs::read_to_string(path).ok());
         let found = text
             .flatten()
             .as_deref()
@@ -98,7 +120,7 @@ impl Library {
 /// The files draw.io loads to find stencil `name`, as paths in the stencils folder
 /// (`mxStencilRegistry.getStencil` and `getBasenameForStencil`): `mxgraph.a.b.c` is in `a/b.xml`,
 /// unless package `a/b` is one of [`library`]'s.
-fn files(name: &str) -> Vec<String> {
+pub(crate) fn files(name: &str) -> Vec<String> {
     let mut parts: Vec<&str> = name.split('.').collect();
     // The last part names the stencil, the second the package even when it is the last.
     if parts.len() > 2 {
@@ -281,7 +303,7 @@ mod tests {
     fn a_stencil_is_its_element_under_its_registered_name() {
         let dir = std::env::temp_dir().join(format!("accent-stencils-{}", std::process::id()));
         let write = |file: &str, xml: &str| {
-            let path = dir.join(file);
+            let path = dir.join(PACKS).join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, xml).unwrap();
         };

@@ -199,9 +199,9 @@ fn main() -> glib::ExitCode {
             accent_api::language::set_cli(cli);
         }
     }
-    // draw.io's stencil packs, where `make stencils` puts them: a diagram's library shapes are
-    // drawn from there, in an export from the command line too.
-    accent_drawio::shapes::library::set_dir(glib::user_data_dir().join("accent/stencils"));
+    // Where draw.io's stencil packs and sidebar pictures are kept once downloaded: a diagram's
+    // library shapes are drawn from there, in an export from the command line too.
+    accent_drawio::shapes::library::set_dir(glib::user_data_dir().join("accent"));
     // `--help` and the like are answered here, never reaching a running instance; so is an
     // export from the command line, `accent-cli mcp`'s pages among them.
     if let Some(code) = export::cli::command(std::env::args_os()) {

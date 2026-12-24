@@ -9,6 +9,7 @@ pub mod base64;
 pub mod clipboard;
 mod comic;
 pub mod diff;
+pub mod downloads;
 pub mod edit;
 pub mod entities;
 pub mod geom;

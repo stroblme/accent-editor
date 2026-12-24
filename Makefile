@@ -214,7 +214,7 @@ $(PDFIUM_LIB):
 	tar -xzf $(PDFIUM_LIB).tgz -C $(dir $(PDFIUM_LIB)) LICENSE VERSION
 	rm -f $(PDFIUM_LIB).tgz
 
-## stencils: fetch draw.io's stencil packs into ~/.local/share/accent/stencils (does nothing if they are already there)
+## stencils: fetch all of draw.io's stencil packs into ~/.local/share/accent/stencils (does nothing if they are already there)
 stencils:
 	build-aux/stencils.sh
 

@@ -263,6 +263,11 @@ impl Cache {
     }
 }
 
+/// Read every stencil afresh, the library shapes that were missed among them.
+pub(super) fn forget() {
+    Cache::shared().shapes.clear();
+}
+
 /// Includes nested deeper than this are not drawn, which ends a shape that includes itself.
 const MAX_INCLUDES: usize = 8;
 
@@ -284,7 +289,7 @@ impl Stencil {
 
     /// The library shape `name`, which is how a stencil's `<include-shape>` names one, draw.io
     /// finding it in its registry by name.
-    fn named(name: &str) -> Option<Arc<Stencil>> {
+    pub(crate) fn named(name: &str) -> Option<Arc<Stencil>> {
         name.starts_with("mxgraph.")
             .then(|| Cache::shared().library(name))
             .flatten()

@@ -8,6 +8,10 @@ rust-version.workspace = true
 # NOTICE and those headers.
 license.workspace = true
 
+[features]
+# What only the gtk crate's drills call, on with its own `bench`.
+bench = []
+
 [dependencies]
 thiserror.workspace = true
 # Reading only: the writer is a string builder of our own over `quick_xml::escape`.
