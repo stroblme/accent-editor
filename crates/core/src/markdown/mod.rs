@@ -51,6 +51,7 @@ pub use task::{click_box, toggle_task};
 pub(crate) use task::{clicked_box, toggle_box};
 pub use uri::{Click, accent_file, base_uri, click, outside_href};
 
+use crate::note::Cuts;
 use frontmatter::{frontmatter, scan_tags};
 use links::pending;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag as Cm, TagEnd};
@@ -215,6 +216,11 @@ struct Pending {
 
 /// Analyse a note. Must be fast enough to run on every (debounced) keystroke.
 pub fn analyze(text: &str) -> Analysis {
+    analyze_cut(text).0
+}
+
+/// [`analyze`], and where the note may be cut to read a part of it alone.
+pub(crate) fn analyze_cut(text: &str) -> (Analysis, Cuts) {
     // Git's conflict markers are not markdown: read as it, `=======` makes the current side a
     // heading and `>>>>>>>` a quote. Blanked, each side reads as the prose it is.
     let blank = crate::conflict::blank_markers(text);
@@ -226,8 +232,31 @@ pub fn analyze(text: &str) -> Analysis {
     let mut in_meta = false;
     let mut in_code = false;
     let mut in_html = false;
+    let events = Parser::new_ext(text, options()).into_offset_iter();
+    // Each label a link or a footnote may be read by, defined by itself.
+    let mut named: Vec<(usize, String)> = (events.reference_definitions().iter())
+        .map(|(label, def)| (def.span.start, format!("[{label}]: x\n\n")))
+        .collect();
+    let (mut starts, mut depth) = (Vec::new(), 0);
+    let mut unclosed = None;
 
-    for (ev, r) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (ev, r) in events {
+        match &ev {
+            Event::Start(tag) => {
+                if depth == 0 && starts_alone(text, r.start, matches!(tag, Cm::Heading { .. })) {
+                    starts.push(line_start(text, r.start));
+                }
+                if let Cm::FootnoteDefinition(label) = tag {
+                    named.push((r.start, format!("[^{label}]: x\n\n")));
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            Event::Rule if may_open(&text[r.start..]) => {
+                unclosed.get_or_insert(starts.len());
+            }
+            _ => {}
+        }
         match ev {
             Event::Start(Cm::Heading { level, .. }) => {
                 let hr = trim_eol(text, &r);
@@ -370,7 +399,47 @@ pub fn analyze(text: &str) -> Analysis {
         .find(|h| h.level == 1)
         .map(|h| h.text.clone())
         .or(fm_title);
-    a
+    // A side of a conflict, or of one a marker still missing would make, is read as such only in
+    // the whole note.
+    if text.starts_with("<<<<<<<") || text.contains("\n<<<<<<<") || blank.is_some() {
+        starts.clear();
+    }
+    starts.truncate(unclosed.unwrap_or(starts.len()));
+    (a, Cuts::new(starts, last_close(text), text.len(), named))
+}
+
+/// Whether the rule `text` starts with would open a front matter block, were there a line below to
+/// close it, which then takes in all between them: `---`, and a line under it that is not blank.
+fn may_open(text: &str) -> bool {
+    let mut lines = text.lines();
+    lines.next().map(str::trim_end) == Some("---")
+        && lines.next().is_some_and(|line| !line.trim().is_empty())
+}
+
+/// Where the last line of `text` starts that closes a front matter block opened above it.
+fn last_close(text: &str) -> Option<usize> {
+    let mut end = text.len();
+    text.rsplit('\n').find_map(|line| {
+        let start = end - line.len();
+        end = start.saturating_sub(1);
+        matches!(line.trim_end_matches([' ', '\r']), "---" | "...").then_some(start)
+    })
+}
+
+/// Where the line holding the byte `at` starts.
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// Whether a block of the page itself starting at `at`, a `heading` or not, reads the same with
+/// nothing above it: it opens its line, and the line above is blank or it is an ATX heading, which
+/// ends whatever block is above.
+fn starts_alone(text: &str, at: usize, heading: bool) -> bool {
+    let line = line_start(text, at);
+    let above = text[..line].strip_suffix('\n').unwrap_or_default();
+    text[line..at].trim().is_empty()
+        && (above[line_start(above, above.len())..].trim().is_empty()
+            || heading && text[at..].starts_with('#'))
 }
 
 fn sp(range: Range<usize>, style: Style) -> Span {

@@ -206,11 +206,13 @@ pub(super) const TYPING_SECTION: &str = "## Section\n\nSome prose with **bold**,
     ```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n";
 
 /// `ACCENT_BENCH_STYLE=typing:<rel>` measures typing in 4, 15, 64 and 256 KiB fixtures at 150 ms
-/// per key. Report main-thread CPU versus wall time, preceding `idle` share, median `key_us` and
-/// full unchanged `pass_us`. Size 15 stays below `editor::INSTANT`; `typing:<rel>:<kb>` selects
-/// one size for profiling.
+/// per key. Report main-thread CPU versus wall time, preceding `idle` share, median `key_us`, the
+/// worst stall while typing and full unchanged `pass_us`. Size 15 stays below `editor::INSTANT`;
+/// `typing:<rel>:<kb>` selects one size for profiling, and `typing:<rel>:note` types into the note
+/// itself, then has [`bench_typed_lines`] type its markup.
 pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
     let (rel, sizes) = match arg.rsplit_once(':') {
+        Some((rel, "note")) => (rel, vec![0]),
         Some((rel, kb)) if kb.parse::<usize>().is_ok() => (rel, vec![kb.parse().unwrap_or(4)]),
         _ => (arg, vec![4, 15, 64, 256]),
     };
@@ -230,7 +232,9 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
         };
         let busy = |cpu: u64, wall: Duration| cpu as f64 / wall.as_nanos() as f64;
         for kb in sizes {
-            tab.set_text(&TYPING_SECTION.repeat(kb * 1024 / TYPING_SECTION.len()));
+            if kb > 0 {
+                tab.set_text(&TYPING_SECTION.repeat(kb * 1024 / TYPING_SECTION.len()));
+            }
             let middle = tab.buffer.line_count() / 2;
             if let Some(at) = tab.buffer.iter_at_line(middle) {
                 tab.buffer.place_cursor(&at);
@@ -242,6 +246,7 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
             glib::timeout_future(Duration::from_secs(1)).await;
             let idle = busy(cpu() - idle, t0.elapsed());
             let (cpu0, t0) = (cpu(), Instant::now());
+            let beat = super::native::Beat::start();
             let mut keys = Vec::with_capacity(TYPING_KEYS);
             for ch in TYPING_WORDS.chars().cycle().take(TYPING_KEYS) {
                 let key = Instant::now();
@@ -253,12 +258,13 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
             // The debounced pass after the last key, and the layout it leaves.
             glib::timeout_future(Duration::from_millis(500)).await;
             let (used, wall) = (cpu() - cpu0, t0.elapsed());
+            let (held, _) = beat.stop();
             // One full pass over the note as it now stands, which changes nothing.
             let pass = Instant::now();
             crate::highlight::apply(&tab.buffer, accent_core::note::Syntax::Markdown, false);
             println!(
                 "bench style_typing kb={kb} chars={} keys={TYPING_KEYS} wall_ms={} cpu_ms={} \
-                 busy={:.2} idle={idle:.2} key_us={} pass_us={}",
+                 busy={:.2} idle={idle:.2} key_us={} held_ms={held:.0} pass_us={}",
                 tab.buffer.char_count(),
                 wall.as_millis(),
                 used / 1_000_000,
@@ -266,9 +272,44 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
                 keys[TYPING_KEYS / 2],
                 pass.elapsed().as_micros()
             );
+            if kb == 0 {
+                bench_typed_lines(&tab);
+            }
         }
         bench_quit(&app);
     });
+}
+
+/// Type markup into a long note a key at a time, with no pause for its full pass, in four places
+/// of it, and count the keys after which the caret's line is not styled as the whole note styles
+/// it: fences, comments, tables, headings, links by label and front matter opened, filled and
+/// closed again. `text_wrong` counts the keys after which the tab's text is not the buffer's.
+fn bench_typed_lines(tab: &Rc<Tab>) {
+    let Flavour::Note(syntax) = tab.flavour() else {
+        return;
+    };
+    let marked = "\n\n```rust\n# a\n```\n# b\n\n<!-- c\n\n*d* -->\n\n| e | f |\n| --- | --- |\n| *g* | h |\n\n\
+        Setext *i*\n===\n\n- [ ] j\n\n  k\n\n[l]: https://example.org\n\n[l] and [^m]\n\n[^m]: n\n\n---\no: p\n---\n\n\
+        > q\nr\n\n$$\ns\n$$\n";
+    let (mut keys, mut wrong, mut text_wrong) = (0, Vec::new(), 0);
+    for part in 0..4 {
+        let at = tab.buffer.char_count() / 4 * part;
+        tab.buffer.place_cursor(&tab.buffer.iter_at_offset(at));
+        for ch in marked.chars() {
+            tab.buffer.insert_at_cursor(&ch.to_string());
+            keys += 1;
+            text_wrong += (tab.text() != crate::highlight::text(&tab.buffer)) as usize;
+            let line = crate::editor::caret(&tab.buffer).line();
+            wrong.extend(
+                (crate::highlight::line_mismatches(&tab.buffer, line, syntax).into_iter())
+                    .map(|name| format!("{part}:{ch:?}:{name}")),
+            );
+        }
+    }
+    println!(
+        "bench style_lines keys={keys} text_wrong={text_wrong} wrong={} {wrong:?}",
+        wrong.len()
+    );
 }
 
 /// Hold folded-section drag tests for XTEST, ten rounds alternating Ctrl-copy. Report

@@ -30,6 +30,7 @@ mod diff;
 mod difftab;
 mod doc;
 mod ebook;
+mod edited;
 mod editor;
 mod editors;
 mod events;

@@ -94,7 +94,7 @@ const DEBOUNCE: Duration = Duration::from_millis(150);
 ///
 /// Full passes fit comfortably in a frame for short notes, but total typing costs rise before
 /// analysis alone exhausts the budget. Longer notes style the caret line immediately through
-/// [`highlight::apply_line`] and debounce the full pass.
+/// [`highlight::Typed::apply_line`] and debounce the full pass.
 const INSTANT: i32 = 16 * 1024;
 /// In how many places a file read again may differ to be brought up to date line by line: each
 /// takes GTK and the edit's followers some 0.2 ms, and 1 MB of dense markup some 700 ms as a whole.
@@ -314,7 +314,7 @@ pub struct Tab {
     pub view: sourceview5::View,
     pub buffer: sourceview5::Buffer,
     /// Committed text and diff gutter, or `None` for untracked/nonrepository files.
-    head: RefCell<Option<String>>,
+    head: RefCell<Option<Arc<str>>>,
     marks: crate::marks::Renderer,
     /// Page content and document, retained so comparisons can insert and
     /// remove a paned around the editor ([`Tab::compare`]).
@@ -431,7 +431,10 @@ pub struct Tab {
     /// frame owes the rest of its text.
     debounce: crate::widgets::Debounce,
     /// A CSV's column colouring, kept between passes: see [`highlight::Csv`].
-    csv: Rc<highlight::Csv>,
+    csv: highlight::Csv,
+    /// What a long note's line is styled from as it is typed.
+    typed: highlight::Typed,
+    kept: crate::edited::Kept,
     autosave: crate::widgets::Debounce,
     /// First-wins caret debounce ([`crate::widgets::Debounce::call_once`])
     /// so held arrow keys keep updating the outline during movement.
@@ -562,9 +565,9 @@ impl Tab {
 
     /// Set committed text for git change bars, or clear with `None`. The Git
     /// pane supplies it because it already queries the repository.
-    pub fn set_head(&self, head: Option<String>) {
+    pub fn set_head(self: &Rc<Self>, head: Option<String>) {
         let showing = head.is_some();
-        *self.head.borrow_mut() = head;
+        *self.head.borrow_mut() = head.map(Arc::from);
         self.marks.set_visible(showing || self.marks.checked());
         match showing {
             true => self.update_marks(),
@@ -656,7 +659,7 @@ impl Tab {
     /// Take `flavour`, another syntax of the same kind of page — a language, a table's
     /// delimiter, org for markdown — or a note's page becoming code's or back ([`Tab::set_kind`]),
     /// in place: the buffer, its edits and its undo are kept.
-    fn set_syntax(&self, flavour: Flavour) {
+    fn set_syntax(self: &Rc<Self>, flavour: Flavour) {
         let kind = self.flavour.replace(flavour).is_note() != flavour.is_note();
         let language = match flavour {
             Flavour::Code => guess_language(&self.path(), &self.text()),
@@ -697,8 +700,7 @@ impl Tab {
     }
 
     pub fn text(&self) -> String {
-        let (s, e) = self.buffer.bounds();
-        self.buffer.text(&s, &e, true).to_string()
+        self.kept.text(&self.buffer)
     }
 
     /// Replace buffer text without dirtying the tab during loading or a pending write, as no step
@@ -1391,15 +1393,15 @@ impl Tab {
             // Too long for a full pass inside a frame, so the line under the caret is styled now
             // and everything else waits: what a typist watches change is the line they are typing.
             let line = caret(&self.buffer).line();
-            highlight::apply_line(&self.buffer, line, syntax);
+            self.typed.apply_line(&self.buffer, line, syntax);
         }
         // An end-of-line message is cut to the room its line leaves (`diagnostics::fit`), and
         // typing on that line takes some of it: the caret's line is measured again now, styled,
         // rather than by the next publish.
         self.diagnostics.edited(caret(&self.buffer).line());
-        // The change bars are a second whole-buffer copy and a line diff against the committed
-        // text, which is too much to spend on a keystroke however short the note is, and nothing
-        // a typist watches: they follow the debounce at either size.
+        // The change bars are a line diff of the whole text against the committed one, which is too
+        // much to spend on a keystroke however short the note is, and nothing a typist watches:
+        // they follow the debounce at either size.
         self.debounce.call(glib::clone!(
             #[weak(rename_to = tab)]
             self,
@@ -1427,7 +1429,7 @@ impl Tab {
         let Flavour::Note(syntax) = self.flavour() else {
             return self.reanalyse();
         };
-        let (text, changes) = (highlight::text(&self.buffer), self.changes.get());
+        let (text, changes) = (self.text(), self.changes.get());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             // The words too, which the status bar asks for after each save.
@@ -1450,7 +1452,7 @@ impl Tab {
 
     /// Refresh all text-derived state, including change bars, after whole
     /// replacements such as reloads or templates.
-    fn analyse(&self) {
+    fn analyse(self: &Rc<Self>) {
         self.analyse_text(false);
         self.update_marks();
     }
@@ -1473,7 +1475,8 @@ impl Tab {
     }
 
     /// Bring the rest of what comes from a note's text up to `read`, which its tags are.
-    fn follow_read(&self, read: highlight::Read) {
+    fn follow_read(&self, mut read: highlight::Read) {
+        self.typed.passed(&mut read);
         let offsets = &read.offsets;
         *self.links.borrow_mut() = (read.analysis.links.into_iter())
             .map(|link| {
@@ -1493,17 +1496,29 @@ impl Tab {
         }
     }
 
-    /// Debounce change-bar diffing because it copies the whole buffer.
-    fn update_marks(&self) {
-        let head = self.head.borrow();
-        let Some(head) = head.as_ref() else {
+    /// Bring the change bars up to the text, a long one compared with the committed text on a
+    /// worker. An edit made meanwhile leaves that unused, and its own pause compares them again.
+    fn update_marks(self: &Rc<Self>) {
+        let Some(head) = self.head.borrow().clone() else {
             return;
         };
-        let lines = accent_core::diff::line_ops(head, &self.text());
-        self.marks.set_marks(crate::marks::marks(
-            &lines,
-            self.buffer.line_count() as usize,
-        ));
+        let (text, lines) = (self.text(), self.buffer.line_count() as usize);
+        let old = head.clone();
+        let compare = move || crate::marks::marks(&accent_core::diff::line_ops(&old, &text), lines);
+        if self.buffer.char_count() <= INSTANT {
+            return self.marks.set_marks(compare());
+        }
+        let (weak, changes) = (Rc::downgrade(self), self.changes.get());
+        glib::spawn_future_local(async move {
+            let marks = crate::work::off_thread("change bars", compare).await;
+            let (Some(tab), Some(marks)) = (weak.upgrade(), marks) else {
+                return;
+            };
+            let same = (tab.head.borrow().as_ref()).is_some_and(|now| Arc::ptr_eq(now, &head));
+            if same && tab.changes.get() == changes {
+                tab.marks.set_marks(marks);
+            }
+        });
     }
 
     fn schedule_autosave(self: &Rc<Self>) {

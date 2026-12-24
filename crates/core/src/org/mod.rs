@@ -24,6 +24,7 @@ pub use table::table_key;
 pub use task::{click_box, toggle_task};
 
 use crate::markdown::{Analysis, CodeBlock, Heading, Span, Style, Tag, heading_for, slugs};
+use crate::note::Cuts;
 use links::OrgLink;
 use std::ops::Range;
 
@@ -39,6 +40,23 @@ struct Scan {
 /// any line of the file may set, and one for the rest: fast enough for every keystroke.
 pub fn analyze(text: &str) -> Analysis {
     scan(text).analysis
+}
+
+/// [`analyze`], and where the file may be cut to read a part of it alone: at its headings, which no
+/// block or drawer reaches past.
+pub(crate) fn analyze_cut(text: &str) -> (Analysis, Cuts) {
+    let analysis = scan(text).analysis;
+    let starts = analysis.headings.iter().map(|h| h.range.start).collect();
+    let todo = (lines(text).into_iter())
+        .filter(|line| keyword(text, line.clone()).is_some_and(|(key, _)| sets_keywords(key)))
+        .map(|line| (line.start, format!("{}\n", &text[line])))
+        .collect();
+    (analysis, Cuts::new(starts, None, text.len(), todo))
+}
+
+/// Whether `#+KEY:` lines of `key` set the TODO keywords a heading may open with.
+fn sets_keywords(key: &str) -> bool {
+    (["todo", "seq_todo", "typ_todo"].iter()).any(|k| key.eq_ignore_ascii_case(k))
 }
 
 /// Where an anchor lands, read as `org-link-search` reads a link's search ([`Search`]): a match,
@@ -357,10 +375,7 @@ fn keywords<'a>(text: &'a str, lines: &[Range<usize>]) -> Vec<Vec<(&'a str, bool
         let Some((key, value)) = keyword(text, line.clone()) else {
             continue;
         };
-        if ["todo", "seq_todo", "typ_todo"]
-            .iter()
-            .any(|k| key.eq_ignore_ascii_case(k))
-        {
+        if sets_keywords(key) {
             let words: Vec<&str> = text[value]
                 .split_whitespace()
                 .filter_map(|w| w.split('(').next())

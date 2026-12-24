@@ -2632,9 +2632,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Where to break is Pango's own answer, so base64, a path or a paragraph of CJK still wraps where it may break, and `Alt+Z` still unwraps the line; the rendered preview and a notebook's outputs and cells wrap such a line alike, and a label holding one, a link's preview in the hover say, wraps all of its text so.
 - Markup is styled as it is typed in a note below 16 KB.
   Above that the line under the caret is styled on the keystroke and the full pass waits for the 150 ms debounce: it reads every tag back off the buffer in one walk a range, 2.4 ms at 64 KB of dense markup, and a keystroke that runs it costs 3–6 ms at 31 KB against 0.9–1.6 ms for the caret's line alone.
-  That pass reads the note on a worker, and an edit made meanwhile leaves what it read unused, that edit's own pause reading the note again.
+  The line is read with the few blocks around it alone, cut where the last pass found a block to start and nothing has changed since, and with the link definitions the rest of the note holds, so a fence, a comment, a table or front matter typed open or shut styles its line at once as the whole note would (`note::Cuts`).
+  Only a definition that an edit elsewhere has just hidden, by opening a fence over it say, still counts until the pause, and a note holding a merge conflict is read whole on each key.
+  The full pass reads the note on a worker, and an edit made meanwhile leaves what it read unused, that edit's own pause reading the note again.
   It brings the tags within 32K characters of the caret up to date at once and the rest of the note in idle time, 16K characters at a time and half a frame a turn, and a fence's wash whole, since a line's wrap and the sticky title read it.
-  On the generated 1 MB note a typed line then holds AMCOMP's main loop for some 15 ms, where reading the note there held it for some 30 ms.
+  A tab keeps its text from one asking to the next and reads only what was edited since from the buffer again (`edited::Kept`), as GTK takes some 12 ms to copy 1 MB, and the change bars of a text above 16 KB are compared on a worker.
+  On the generated 1 MB note a key then holds AMCOMP's main loop for some 0.7 ms and a pause for some 2 ms, where reading the whole note held it for some 23 ms a key, and copying and comparing it in a repository for some 29 ms a pause.
   A note opened or put back is tagged whole at once, since its caret may not yet be where the reader looks.
   A file read again from disk has only the lines that differ replaced, in up to 256 places, so the others keep their tags and their layout.
   With one line changed that holds AMCOMP's main loop for some 80 ms on the generated 1 MB note, where putting its text in whole held it for some 630 ms.

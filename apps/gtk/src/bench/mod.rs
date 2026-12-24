@@ -244,7 +244,8 @@ use user_commands::bench_commands;
 ///   centred, XTEST; writes into a scratch vault), `toasts` (toast replacement, counts and motion).
 /// - `ACCENT_BENCH_PATHS=1`: path-entry completion and sizing.
 /// - `ACCENT_BENCH_STYLE=<rel_path>`: styling latency, tag transfer and edits.
-///   Modes: `typing:<rel>` (4–256 KB typing), `wrap:<rel>,<rel>…` (wrap indent,
+///   Modes: `typing:<rel>` (4–256 KB typing; `typing:<rel>:note` into the note itself, its lines
+///   checked after each key), `wrap:<rel>,<rel>…` (wrap indent,
 ///   including 10k code lines in the last file), `dragfold:<rel>` (XTEST folded
 ///   selection drag), `seam:<rel>` (hidden-line layout), `listing:<rel>`
 ///   (LaTeX listing colours), `blocks:<rel>` (a long note's blocks of code coloured after it

@@ -315,6 +315,8 @@ fn assemble(
         paste_link,
         debounce: crate::widgets::Debounce::new(DEBOUNCE),
         csv: highlight::Csv::tracking(&buffer),
+        typed: highlight::Typed::tracking(&buffer),
+        kept: crate::edited::Kept::tracking(&buffer),
         autosave: crate::widgets::Debounce::new(autosave),
         cursor: crate::widgets::Debounce::new(CURSOR),
         turn: Cell::new((false, false)),

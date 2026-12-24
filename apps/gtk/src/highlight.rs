@@ -1,10 +1,11 @@
 //! Editor styling: core `Span`s and CSV `Cell`s (byte ranges) -> `gtk::TextTag`s on the buffer.
 
 use crate::codeblocks::{self, BUDGET};
+use crate::edited::Edited;
 use crate::theme;
 use accent_core::csv;
 use accent_core::markdown::{self, Span, Style};
-use accent_core::note::Syntax;
+use accent_core::note::{Cuts, Syntax};
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use std::cell::{Cell, RefCell};
@@ -296,18 +297,21 @@ pub fn restyle(buffer: &sourceview5::Buffer, view: &sourceview5::View) {
 /// to a worker. Shared with the text's other readers, so it is copied, parsed and its bytes counted
 /// in characters once.
 pub struct Read {
-    pub text: glib::GString,
+    pub text: String,
     pub analysis: markdown::Analysis,
     pub offsets: Offsets,
     /// Where each of the note's tags goes.
     wanted: HashMap<&'static str, Vec<Range<i32>>>,
     blocks: Vec<markdown::CodeBlock>,
+    /// Where the note may be cut to read a line's block alone, in characters.
+    cuts: Cuts,
 }
 
 impl Read {
-    pub fn new(text: glib::GString, syntax: Syntax) -> Read {
-        let analysis = syntax.analyze(&text);
+    pub fn new(text: String, syntax: Syntax) -> Read {
+        let (analysis, cuts) = syntax.analyze_cut(&text);
         let offsets = Offsets::new(&text);
+        let cuts = cuts.scaled(|byte| offsets.char_of(byte) as usize);
         let mut wanted: HashMap<&str, Vec<Range<i32>>> = HashMap::new();
         for span in &analysis.spans {
             let range = offsets.char_of(span.range.start)..offsets.char_of(span.range.end);
@@ -336,14 +340,15 @@ impl Read {
             offsets,
             wanted,
             blocks,
+            cuts,
         }
     }
 }
 
 /// All of `buffer`'s text, as [`Read::new`] takes it.
-pub fn text(buffer: &sourceview5::Buffer) -> glib::GString {
+pub fn text(buffer: &sourceview5::Buffer) -> String {
     let (start, end) = buffer.bounds();
-    buffer.text(&start, &end, true)
+    buffer.text(&start, &end, true).into()
 }
 
 /// Read the buffer and [`put`] its tags on.
@@ -734,12 +739,12 @@ pub fn mismatches(buffer: &sourceview5::Buffer) -> Vec<&'static str> {
     install_tags(&fresh);
     let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
     fresh.set_text(&text);
-    let offsets = Offsets::new(&text);
+    let tag = tagger(&fresh, &text, 0);
     for span in &markdown::analyze(&text).spans {
-        tag_span(&fresh, &offsets, &text, span, Syntax::Markdown);
+        tag_span(&text, span, Syntax::Markdown, &tag);
     }
     for r in addresses(&text, Syntax::Markdown) {
-        tag_bytes(&fresh, &offsets, NO_SPELL, r);
+        tag(NO_SPELL, r);
     }
     let lookup = |buffer: &sourceview5::Buffer, name: &str| {
         let tag = buffer.tag_table().lookup(name).expect("an installed tag");
@@ -752,8 +757,49 @@ pub fn mismatches(buffer: &sourceview5::Buffer) -> Vec<&'static str> {
         .collect()
 }
 
+/// The tags that lie on `line` anywhere other than where reading the whole note puts them, for
+/// `ACCENT_BENCH_STYLE=typing:`.
+#[cfg(feature = "bench")]
+pub fn line_mismatches(
+    buffer: &sourceview5::Buffer,
+    line: i32,
+    syntax: Syntax,
+) -> Vec<&'static str> {
+    let text = text(buffer);
+    let bytes = line_bytes(&text, line as usize).expect("a line of the buffer");
+    let offsets = Offsets::new(&text);
+    let want: RefCell<HashMap<String, Vec<Range<i32>>>> = RefCell::default();
+    let tag = |name: &str, r: Range<usize>| {
+        let range = offsets.char_of(r.start)..offsets.char_of(r.end);
+        want.borrow_mut()
+            .entry(name.into())
+            .or_default()
+            .push(range);
+    };
+    for span in clipped(&syntax.analyze(&text).spans, &bytes) {
+        tag_span(&text, &span, syntax, &tag);
+    }
+    for r in addresses(&text[bytes.clone()], syntax) {
+        tag(NO_SPELL, bytes.start + r.start..bytes.start + r.end);
+    }
+    let table = buffer.tag_table();
+    let tags: Vec<_> = (TAG_NAMES.iter())
+        .filter_map(|name| table.lookup(name))
+        .collect();
+    let range = offsets.char_of(bytes.start)..offsets.char_of(bytes.end);
+    let have = match range.is_empty() {
+        true => vec![Vec::new(); tags.len()],
+        false => runs_of(buffer, &tags, &range),
+    };
+    (TAG_NAMES.iter().copied())
+        .zip(have)
+        .filter(|(name, have)| merged(want.borrow_mut().remove(*name).unwrap_or_default()) != *have)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// Return span style tags and ATX hanging tags when visible markers remain.
-/// [`apply_line`] clipping may exclude markers; clipped body text must not receive heading hang.
+/// [`Typed::apply_line`] clipping may exclude markers; clipped body text must not receive heading hang.
 fn tags_of(text: &str, span: &Span, syntax: Syntax) -> impl Iterator<Item = &'static str> {
     let hang = match span.style {
         Style::Heading(level) if is_atx(text, span.range.start, heading_mark(syntax)) => {
@@ -764,29 +810,26 @@ fn tags_of(text: &str, span: &Span, syntax: Syntax) -> impl Iterator<Item = &'st
     std::iter::once(tag_name(span.style)).chain(hang)
 }
 
-/// Tag one span with [`tags_of`] it, over whatever is there already.
-fn tag_span(
-    buffer: &sourceview5::Buffer,
-    offsets: &Offsets,
-    text: &str,
-    span: &Span,
-    syntax: Syntax,
-) {
-    let s = buffer.iter_at_offset(offsets.char_of(span.range.start));
-    let e = buffer.iter_at_offset(offsets.char_of(span.range.end));
+/// Tag one span with [`tags_of`] it, over whatever is there already: `tag` puts the tag of a name
+/// on bytes of `text`.
+fn tag_span(text: &str, span: &Span, syntax: Syntax, tag: &impl Fn(&str, Range<usize>)) {
     for name in tags_of(text, span, syntax) {
-        buffer.apply_tag_by_name(name, &s, &e);
+        tag(name, span.range.clone());
     }
     if let Some(r) = unchecked(text, span, syntax) {
-        tag_bytes(buffer, offsets, NO_SPELL, r);
+        tag(NO_SPELL, r);
     }
 }
 
-/// Tag the bytes `range` of the text with the tag called `name`.
-fn tag_bytes(buffer: &sourceview5::Buffer, offsets: &Offsets, name: &str, range: Range<usize>) {
-    let s = buffer.iter_at_offset(offsets.char_of(range.start));
-    let e = buffer.iter_at_offset(offsets.char_of(range.end));
-    buffer.apply_tag_by_name(name, &s, &e);
+/// What puts the tag of a name on bytes of `text`, which `buffer` holds from the character `from`.
+fn tagger<'b>(
+    buffer: &'b sourceview5::Buffer,
+    text: &str,
+    from: i32,
+) -> impl Fn(&str, Range<usize>) + use<'b> {
+    let offsets = Offsets::new(text);
+    let at = move |byte| buffer.iter_at_offset(from + offsets.char_of(byte));
+    move |name, r| buffer.apply_tag_by_name(name, &at(r.start), &at(r.end))
 }
 
 /// What of `span` the spell checker passes over: code, math, markup and tags whole, and of a link
@@ -864,36 +907,63 @@ fn clipped(spans: &[Span], range: &Range<usize>) -> Vec<Span> {
         .collect()
 }
 
-/// Style one line from a whole-document analysis while long notes await a debounced full pass.
-///
-/// Parsing is cheaper than tag churn. Whole-document context keeps fence and frontmatter
-/// styling correct while only the edited line's tags change.
-pub fn apply_line(buffer: &sourceview5::Buffer, line: i32, syntax: Syntax) {
-    let (start, end) = buffer.bounds();
-    let text = buffer.text(&start, &end, true);
-    let Some(bytes) = usize::try_from(line)
-        .ok()
-        .and_then(|n| line_bytes(&text, n))
-    else {
-        return;
-    };
-    let analysis = syntax.analyze(&text);
-    let offsets = Offsets::new(&text);
-    let s = buffer.iter_at_offset(offsets.char_of(bytes.start));
-    let e = buffer.iter_at_offset(offsets.char_of(bytes.end));
-    for name in TAG_NAMES {
-        buffer.remove_tag_by_name(name, &s, &e);
+/// What a long note's last pass left for styling the line being typed: where the note may be cut
+/// around it, and where it was edited since.
+pub struct Typed {
+    cuts: RefCell<Cuts>,
+    edited: Rc<Edited>,
+}
+
+impl Typed {
+    /// For `buffer`, its edits counted from now on.
+    pub fn tracking(buffer: &sourceview5::Buffer) -> Typed {
+        Typed {
+            cuts: RefCell::default(),
+            edited: Edited::tracking(buffer),
+        }
     }
-    for span in clipped(&analysis.spans, &bytes) {
-        tag_span(buffer, &offsets, &text, &span, syntax);
+
+    /// Take `read`, the note as it is now.
+    pub fn passed(&self, read: &mut Read) {
+        self.cuts.replace(std::mem::take(&mut read.cuts));
+        self.edited.take();
     }
-    for r in addresses(&text[bytes.clone()], syntax) {
-        tag_bytes(
-            buffer,
-            &offsets,
-            NO_SPELL,
-            bytes.start + r.start..bytes.start + r.end,
+
+    /// Style `line` as the whole note would, while a long note awaits its debounced full pass.
+    ///
+    /// Only the blocks around the line and the edits since the last pass are read ([`Cuts::part`]),
+    /// with what the rest of the note gives them their meaning by, so a fence, a comment or the
+    /// front matter the line is in is known, and only the line's own tags change.
+    // ponytail: a block as long as the note, one list say, is read whole on every key; reading an
+    // item of it alone is the way on if that shows.
+    pub fn apply_line(&self, buffer: &sourceview5::Buffer, line: i32, syntax: Syntax) {
+        let Some(s) = buffer.iter_at_line(line) else {
+            return;
+        };
+        let (e, len) = (crate::editor::line_end(buffer, line), buffer.char_count());
+        let kept = self.edited.get().unwrap_or((len, len));
+        let cuts = self.cuts.borrow();
+        let part = cuts.part(
+            s.offset() as usize..e.offset() as usize,
+            (kept.0 as usize, kept.1 as usize),
+            len as usize,
         );
+        let from = buffer.iter_at_offset(part.range.start as i32);
+        let text = buffer.text(&from, &buffer.iter_at_offset(part.range.end as i32), true);
+        let Some(bytes) = line_bytes(&text, (line - from.line()) as usize) else {
+            return;
+        };
+        let spans = cuts.spans(syntax, &text, &part);
+        for name in TAG_NAMES {
+            buffer.remove_tag_by_name(name, &s, &e);
+        }
+        let tag = tagger(buffer, &text, from.offset());
+        for span in clipped(&spans, &bytes) {
+            tag_span(&text, &span, syntax, &tag);
+        }
+        for r in addresses(&text[bytes.clone()], syntax) {
+            tag(NO_SPELL, bytes.start + r.start..bytes.start + r.end);
+        }
     }
 }
 
@@ -975,34 +1045,22 @@ type Tagged = (i32, i32, usize);
 pub struct Csv {
     /// The records the last pass read, `None` before the first pass.
     rows: RefCell<Option<Rows>>,
-    /// How many characters lie before the first edit since that pass, and after the last one.
-    edited: Cell<Option<(i32, i32)>>,
+    edited: Rc<Edited>,
 }
 
 impl Csv {
-    /// Colouring for `buffer`, its edits counted from now on, ahead of each landing.
-    pub fn tracking(buffer: &sourceview5::Buffer) -> Rc<Csv> {
-        let csv = Rc::new(Csv::default());
-        let c = csv.clone();
-        buffer.connect_insert_text(move |buffer, at, _| {
-            c.edit(at.offset(), buffer.char_count() - at.offset());
-        });
-        let c = csv.clone();
-        buffer.connect_delete_range(move |buffer, from, to| {
-            c.edit(from.offset(), buffer.char_count() - to.offset());
-        });
-        csv
+    /// Colouring for `buffer`, its edits counted from now on.
+    pub fn tracking(buffer: &sourceview5::Buffer) -> Csv {
+        Csv {
+            rows: RefCell::default(),
+            edited: Edited::tracking(buffer),
+        }
     }
 
     /// Forget the last pass, so the next reads every record again.
     pub fn reset(&self) {
         self.rows.take();
         self.edited.take();
-    }
-
-    fn edit(&self, before: i32, after: i32) {
-        let (b, a) = self.edited.get().unwrap_or((before, after));
-        self.edited.set(Some((b.min(before), a.min(after))));
     }
 
     /// Tag all cells initially, then edited records until [`Rows::resume`] rejoins unchanged records.
@@ -1387,7 +1445,7 @@ mod tests {
         assert_eq!(line_bytes("", 1), None);
     }
 
-    /// What [`apply_line`] tags: everything the line touches, clipped to it. The enclosing case is
+    /// What [`Typed::apply_line`] tags: everything the line touches, clipped to it. The enclosing case is
     /// the one that matters — a line inside a fence keeps the block's span across its full width,
     /// which is how a whole-document parse gives a per-line pass its context.
     #[test]
