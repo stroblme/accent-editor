@@ -87,6 +87,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - A vault keeps its tabs on the phone, each where the reader left it, so they are back whenever it opens.
   It holds 20 at most (`MAX_TABS`), and past them the tab used longest ago closes without a word (user decision 2026-12-12).
 - A PDF from another app keeps its own viewer outside the tabs, since it belongs to no vault, and a tap on the launcher's icon leaves it for the vault, as that viewer has no way back of its own.
+  Its page colour runs on behind the status bar and the gesture strip, as every screen's does.
 
 ### Note
 

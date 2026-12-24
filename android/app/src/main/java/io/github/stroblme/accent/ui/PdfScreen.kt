@@ -210,22 +210,24 @@ fun LoosePdfScreen(uri: Uri, onOpened: () -> Unit) {
     // No palette out here, so the bar's Find is the only way in and the flag is this screen's own.
     var finding by remember(uri) { mutableStateOf(false) }
     // Opened straight from another app, so there is no vault screen around this one to keep it
-    // clear of the status bar and the gesture strip.
-    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Reader(
-            doc,
-            failed,
-            name.removeSuffix(".pdf"),
-            chrome,
-            linkName = name,
-            invertKey = uri.toString(),
-            finding = finding,
-            onFinding = { finding = it },
-            fileFacts = { uriDetails(context, uri) },
-        ) { model ->
-            // No path on this side: the bytes go back through whatever handed them over.
-            model.saveThrough { bytes ->
-                context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+    // clear of the status bar and the gesture strip, nor to paint the page's colour behind them.
+    Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Reader(
+                doc,
+                failed,
+                name.removeSuffix(".pdf"),
+                chrome,
+                linkName = name,
+                invertKey = uri.toString(),
+                finding = finding,
+                onFinding = { finding = it },
+                fileFacts = { uriDetails(context, uri) },
+            ) { model ->
+                // No path on this side: the bytes go back through whatever handed them over.
+                model.saveThrough { bytes ->
+                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+                }
             }
         }
     }
