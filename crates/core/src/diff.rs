@@ -1,7 +1,7 @@
 //! Line diffs shared by conflict and git views, independent of the UI toolkit.
 
 use serde::{Deserialize, Serialize};
-use similar::{ChangeTag, DiffTag, TextDiff};
+use similar::{ChangeTag, DiffTag, DiffableStr, TextDiff};
 use std::ops::{Range, RangeInclusive};
 use std::time::{Duration, Instant};
 
@@ -144,6 +144,62 @@ pub fn replaced(old: &str, new: &str) -> Vec<(Range<usize>, String)> {
             (op.old_range(), text)
         })
         .collect()
+}
+
+/// `old` with `stretches` put in ([`replaced`]).
+pub fn replace_lines(old: &str, stretches: &[(Range<usize>, String)]) -> String {
+    let mut lines = old.tokenize_lines();
+    for (range, text) in stretches.iter().rev() {
+        lines.splice(range.clone(), [text.as_str()]);
+    }
+    lines.concat()
+}
+
+/// What `theirs` changed of `base`, as replacements of the lines of `ours` ([`replaced`]), or
+/// `None` where one of its changes meets one of `ours`: on the same line, on the line next to it,
+/// or by adding at the same place. A change both made alike is in `ours` already.
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Option<Vec<(Range<usize>, String)>> {
+    let lines = base.tokenize_lines();
+    let reaching = |changed: &str| -> Vec<_> {
+        let changes = replaced(base, changed).into_iter();
+        changes.map(|c| (reach(&lines, &c), c)).collect()
+    };
+    let mine = reaching(ours);
+    let mut put = Vec::new();
+    for (reached, change) in reaching(theirs) {
+        let mut near = (mine.iter())
+            .filter(|(m, _)| m.start <= reached.end && reached.start <= m.end)
+            .peekable();
+        if near.peek().is_some() {
+            match near.all(|(_, m)| *m == change) {
+                true => continue,
+                false => return None,
+            }
+        }
+        // Past the changes of `ours` above it.
+        let (mut added, mut gone) = (0, 0);
+        for (_, (m, text)) in mine.iter().filter(|(_, (m, _))| m.end < change.0.start) {
+            (added, gone) = (added + text.tokenize_lines().len(), gone + m.len());
+        }
+        let (range, text) = change;
+        put.push((range.start + added - gone..range.end + added - gone, text));
+    }
+    Some(put)
+}
+
+/// The lines a change of `base` could as well stand at: a line added to a run of lines like it, or
+/// taken out of one, a blank line most often, reads the same wherever in the run it is.
+fn reach(base: &[&str], (range, text): &(Range<usize>, String)) -> Range<usize> {
+    let moved = match (range.is_empty(), text.is_empty()) {
+        (true, _) => text.tokenize_lines(),
+        (_, true) => base[range.clone()].to_vec(),
+        _ => return range.clone(),
+    };
+    let above = base[..range.start].iter().rev();
+    let up = above.zip(moved.iter().rev().cycle());
+    let below = base[range.end..].iter().zip(moved.iter().cycle());
+    range.start - up.take_while(|(a, b)| a == b).count()
+        ..range.end + below.take_while(|(a, b)| a == b).count()
 }
 
 /// How long [`follow`] looks for the characters two texts share, on the main loop too.
@@ -1133,6 +1189,135 @@ mod tests {
         }
         assert_eq!(stretches[0], (1..2, "B\n".to_string()));
         assert!(replaced(old, old).is_empty());
+    }
+
+    /// Each case both ways round, since neither side of a merge comes first.
+    #[test]
+    fn changes_merge_where_none_meets_another() {
+        let poem = "a\nb\nc\nd\ne\n";
+        for (case, base, ours, theirs, merged) in [
+            (
+                "apart",
+                poem,
+                "A\nb\nc\nd\ne\n",
+                "a\nb\nc\nD\ne\n",
+                Some("A\nb\nc\nD\ne\n"),
+            ),
+            (
+                "both ends",
+                poem,
+                "0\na\nb\nc\nd\ne\n",
+                "a\nb\nc\nd\ne\nf\n",
+                Some("0\na\nb\nc\nd\ne\nf\n"),
+            ),
+            (
+                "taken out",
+                poem,
+                "b\nc\nd\ne\n",
+                "a\nb\nc\nd\n",
+                Some("b\nc\nd\n"),
+            ),
+            (
+                "one line between",
+                poem,
+                "a\nB\nc\nd\ne\n",
+                "a\nb\nc\nD\ne\n",
+                Some("a\nB\nc\nD\ne\n"),
+            ),
+            (
+                "the next line",
+                poem,
+                "a\nB\nc\nd\ne\n",
+                "a\nb\nC\nd\ne\n",
+                None,
+            ),
+            (
+                "the same line",
+                poem,
+                "a\nb1\nc\nd\ne\n",
+                "a\nb2\nc\nd\ne\n",
+                None,
+            ),
+            (
+                "added at one place",
+                poem,
+                "a\nx\nb\nc\nd\ne\n",
+                "a\ny\nb\nc\nd\ne\n",
+                None,
+            ),
+            (
+                "added at the end",
+                poem,
+                "a\nb\nc\nd\ne\nx\n",
+                "a\nb\nc\nd\ne\ny\n",
+                None,
+            ),
+            (
+                "changed in what is gone",
+                poem,
+                "a\nb\nC\nd\ne\n",
+                "a\ne\n",
+                None,
+            ),
+            (
+                "the same edit",
+                poem,
+                "a\nB\nc\nd\ne\n",
+                "a\nB\nc\nd\ne\n",
+                Some("a\nB\nc\nd\ne\n"),
+            ),
+            (
+                "the same edit and one more",
+                poem,
+                "a\nB\nc\nd\ne\n",
+                "a\nB\nc\nd\nE\n",
+                Some("a\nB\nc\nd\nE\n"),
+            ),
+            // Which of the blank lines went, neither text says.
+            (
+                "in a run of blank lines",
+                "a\n\n\n\nb\n",
+                "a\n\n\nb\n",
+                "a\n\n\n\n\nb\n",
+                None,
+            ),
+            (
+                "no newline at the end",
+                "a\nb\nc",
+                "A\nb\nc",
+                "a\nb\nc\nd",
+                Some("A\nb\nc\nd"),
+            ),
+            (
+                "a newline at the end",
+                "a\nb\nc",
+                "a\nb\nc\n",
+                "a\nb\nC",
+                None,
+            ),
+            (
+                "CRLF",
+                "a\r\nb\r\nc\r\n",
+                "A\r\nb\r\nc\r\n",
+                "a\r\nb\r\nC\r\n",
+                Some("A\r\nb\r\nC\r\n"),
+            ),
+            (
+                "other line endings",
+                "a\nb\nc\n",
+                "A\nb\nc\n",
+                "a\r\nb\r\nc\r\n",
+                None,
+            ),
+            ("from nothing", "", "a\n", "b\n", None),
+            ("nothing done", poem, poem, "a\n", Some("a\n")),
+        ] {
+            for (ours, theirs) in [(ours, theirs), (theirs, ours)] {
+                let put = merge(base, ours, theirs).map(|put| replace_lines(ours, &put));
+                assert_eq!(put.as_deref(), merged, "{case}: {ours:?} and {theirs:?}");
+            }
+        }
+        assert_eq!(merge(poem, "x\n", "x\n"), Some(Vec::new()));
     }
 
     #[test]
