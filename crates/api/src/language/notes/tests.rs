@@ -1030,6 +1030,40 @@ fn a_link_out_of_the_vault_names_its_absolute_path() {
     assert_eq!(out("a.md", LinkKind::External, "/x"), None);
 }
 
+/// Go to Definition on a link to a PDF outside the vault says the page it names.
+#[test]
+fn a_link_to_a_pdf_outside_the_vault_keeps_its_page() {
+    let outside = tempfile::tempdir().unwrap();
+    let pdf = outside.path().canonicalize().unwrap().join("x.pdf");
+    std::fs::write(&pdf, "%PDF-").unwrap();
+    let pdf = pdf.to_str().unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::write(vault.path().join("a.md"), format!("[x]({pdf}#page=3)\n")).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("i.db");
+    Index::open(&db)
+        .unwrap()
+        .reconcile(vault.path(), |_| {})
+        .unwrap();
+    let notes = Notes::open_at(
+        vault.path().to_path_buf(),
+        &db,
+        std::sync::mpsc::channel().0,
+        Arc::new(Ignored::new(vault.path().to_path_buf())),
+        Arc::default(),
+    )
+    .unwrap();
+    let at = Pos {
+        line: 0,
+        character: 1,
+    };
+    let found = notes.definition("a.md", at).unwrap();
+    assert_eq!(
+        (found[0].path.as_str(), found[0].anchor.as_deref()),
+        (pdf, Some("page=3"))
+    );
+}
+
 /// Go to Definition on a link to a folder outside the vault answers its path with a `/` after
 /// it, which the window shows in the Files pane; the vault's own file still wins a wikilink.
 #[test]

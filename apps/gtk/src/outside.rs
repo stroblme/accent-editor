@@ -191,7 +191,7 @@ impl App {
     /// a path from home (`~/`), one climbing out of the vault as the preview hands it on
     /// (`markdown::outside_href`), and with `absolute`, once nothing in the vault answered, an
     /// absolute path. A folder is shown in the Files pane and a file opened from outside the
-    /// vault. Whether `target` was one.
+    /// vault where its `#anchor` says. Whether `target` was one.
     pub(crate) fn open_elsewhere(self: &Rc<Self>, target: &str, absolute: bool) -> bool {
         let remote = self.vault().is_some_and(|v| v.is_remote());
         if target.starts_with("file:") {
@@ -201,7 +201,8 @@ impl App {
             }
             return true;
         }
-        let path = target.split_once('#').map_or(target, |(path, _)| path);
+        let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
+        let anchor = anchor.to_string();
         let named = match path {
             _ if path.starts_with("~/") => path.to_string(),
             _ if path.starts_with('/') && absolute => path.to_string(),
@@ -231,7 +232,7 @@ impl App {
             match found {
                 Ok(Some((dir, true))) => app.open_outside_folder(&dir),
                 Ok(Some((file, false))) => match tab_key(&file, remote) {
-                    Some(key) => app.open_preview(&key),
+                    Some(key) => app.land_on(&key, &anchor, false),
                     None => app.cannot(&what, "only text opens from the host"),
                 },
                 Ok(None) => app.cannot(&what, "nothing is there"),

@@ -700,7 +700,7 @@ fn row_aim(app: &Rc<App>, title: &str) -> Option<String> {
 
 /// Four A4 pages, their bookmarks Introduction on page 2, [`LONG`] on page 3 and Appendix on
 /// page 4.
-fn outlined_pdf() -> Vec<u8> {
+pub(super) fn outlined_pdf() -> Vec<u8> {
     // 1 the catalog, 2 the page tree, 3 to 6 the pages, 7 the outline and 8 to 10 its entries.
     let entry = |title: &str, page: usize, links: &str| {
         format!(

@@ -1630,9 +1630,12 @@ drill_dangling() {
 # revealed there rather than listed twice, a folder of the vault handed to Open Folder… revealed in
 # the vault and the folder holding the vault refused, and the arrow keys walking from the vault's
 # last row over the heading into the folder, a file's tab revealed in it, a note's link climbing
-# out of the vault followed in the preview, and the folder taken out again by its ×, clicked
-# through XTEST.
+# out of the vault followed in the preview, a PDF in HOME, a scratch one, opened at the page a link
+# names from the preview, the editor and a notebook's cell, and the folder taken out again by its
+# ×, clicked through XTEST.
 drill_outside() {
+	export HOME="$dir/home"
+	mkdir "$HOME"
 	out=$dir/out
 	mkdir -p "$out/sub" "$out/build" "$vault/notes"
 	echo 'build/' >"$out/.gitignore"
@@ -1653,6 +1656,9 @@ drill_outside() {
 		'bench outside reveal selected=Some("~/a.md")' \
 		'bench outside preview followed=true selected=Some("~/sub")' \
 		'bench outside cell selected=Some("~/sub")' \
+		'bench outside page preview Some(3)' \
+		'bench outside page editor Some(3)' \
+		'bench outside page cell Some(3)' \
 		'bench outside removed heading=false roots=0'
 }
 

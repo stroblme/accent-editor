@@ -363,8 +363,11 @@ impl Notes {
         if meta.is_dir() {
             shown.push('/');
         }
+        // A heading's place would take reading the file, so only a PDF's page is said.
+        let page = (link.anchor.as_deref()).filter(|a| markdown::pdf_anchor(a).is_some());
         Some(Location {
             path: shown,
+            anchor: page.map(|a| markdown::followed_anchor(a, link.alias.as_deref())),
             ..Location::default()
         })
     }

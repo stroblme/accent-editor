@@ -1181,7 +1181,7 @@ impl App {
 
     /// Open `rel` and land where `anchor` says: a PDF's page and selection, a diagram's page, or
     /// a note's heading; a `link`'s in another window where that one has `rel` open instead.
-    fn land_on(self: &Rc<Self>, rel: &str, anchor: &str, link: bool) {
+    pub(crate) fn land_on(self: &Rc<Self>, rel: &str, anchor: &str, link: bool) {
         if link && self.land_elsewhere(rel, |app, key| app.land_on(key, anchor, false)) {
             return;
         }
