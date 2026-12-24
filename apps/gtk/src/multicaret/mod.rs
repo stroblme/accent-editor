@@ -1108,6 +1108,32 @@ impl View {
         self.show_column();
     }
 
+    /// Every caret and the other end of its selection, the primary's first, in character offsets.
+    pub(crate) fn places(&self) -> Vec<(i32, i32)> {
+        let spans = self.spans();
+        spans.iter().map(|span| (span.caret, span.anchor)).collect()
+    }
+
+    /// Run `replace`, which puts another text in, and leave every caret and selection at `to`,
+    /// where the [`places`](Self::places) of before are in it. GTK's undo steps go with the text
+    /// before, and so do the column's.
+    pub(crate) fn moving_carets(&self, to: &[(i32, i32)], replace: impl FnOnce()) {
+        let buffer = self.buffer();
+        self.keeping_carets(|| {
+            replace();
+            for ((mark, anchor), (caret, bound)) in self.pairs().iter().zip(to) {
+                buffer.move_mark(mark, &buffer.iter_at_offset(*caret));
+                buffer.move_mark(anchor, &buffer.iter_at_offset(*bound));
+            }
+        });
+        // `keeping_carets` sees to this where there is a column.
+        if let Some(shown) = crate::fold::shown(&buffer, &caret(&buffer)) {
+            buffer.place_cursor(&shown);
+        }
+        self.imp().undo.take();
+        self.imp().redo.take();
+    }
+
     /// The caret furthest down (or up), which is the one the next line is measured from.
     fn outermost(&self, below: bool) -> gtk::TextIter {
         let buffer = self.buffer();

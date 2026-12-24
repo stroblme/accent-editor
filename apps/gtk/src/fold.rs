@@ -252,6 +252,45 @@ pub fn unfold_all(buffer: &gtk::TextBuffer) {
     }
 }
 
+/// What is folded, as character offsets: each hidden run's header line, and where the run ends.
+pub fn folded(buffer: &gtk::TextBuffer) -> Vec<(i32, i32)> {
+    let Some(tag) = tag(buffer) else {
+        return Vec::new();
+    };
+    let header = |start| line_start(buffer, buffer.iter_at_offset(start).line() - 1).offset();
+    (runs(buffer, &tag).into_iter())
+        .map(|(start, end)| (header(start), end))
+        .collect()
+}
+
+/// Hide what is under each header of `folded` up to the run's end, both offsets where they are
+/// now that other text is in, and nothing else. [`resync`] then holds the runs against the blocks
+/// that text has.
+pub fn refold(buffer: &gtk::TextBuffer, folded: &[(i32, i32)]) {
+    let Some(tag) = tag(buffer) else {
+        return;
+    };
+    let run = |&(header, end): &(i32, i32)| {
+        let start = line_start(buffer, buffer.iter_at_offset(header).line() + 1);
+        let mut end = buffer.iter_at_offset(end);
+        if !end.starts_line() {
+            end.forward_line();
+        }
+        (start.offset(), end.offset())
+    };
+    let wanted: Vec<(i32, i32)> = (folded.iter().map(run))
+        .filter(|(start, end)| start < end)
+        .collect();
+    if runs(buffer, &tag) == wanted {
+        return;
+    }
+    unfold_all(buffer);
+    for (start, end) in wanted {
+        let (start, end) = (buffer.iter_at_offset(start), buffer.iter_at_offset(end));
+        buffer.apply_tag(&tag, &start, &end);
+    }
+}
+
 /// Reconcile hidden runs with the server's new block analysis.
 ///
 /// Existing runs follow edits without hiding new adjacent text. Trim runs to new block ends;

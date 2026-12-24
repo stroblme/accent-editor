@@ -441,16 +441,6 @@ pub struct Tab {
     scratch: Option<Scratch>,
 }
 
-/// Reload position: caret and top-line viewport offset, retaining the
-/// same visible text even when new bytes shift its location.
-#[derive(Clone, Copy)]
-struct Anchor {
-    offset: i32,
-    top_line: i32,
-    top_y: i32,
-    scrolled: f64,
-}
-
 /// Detect GtkSourceView language from filename and guessed content type.
 /// This supports named extensionless files (Makefile/Dockerfile) and
 /// content-sniffed scripts such as `#!/bin/sh`.
@@ -704,26 +694,73 @@ impl Tab {
     /// Notify the language layer explicitly because `loading` suppresses edit callbacks;
     /// otherwise symbols, folds and diagnostics would remain stale until typing resumes.
     pub fn set_text(self: &Rc<Self>, text: &str) {
+        self.replacing(|| {
+            // A fold is about the text as it was, so it opens until the language layer reads the
+            // new.
+            fold::unfold_all(self.text_buffer());
+            let old = self.text();
+            self.put_stretches(&old, accent_core::diff::replaced(&old, text), text);
+            // Where GTK's own replacement leaves the caret, with nothing selected.
+            self.buffer.place_cursor(&self.buffer.end_iter());
+        });
+    }
+
+    /// [`set_text`](Self::set_text) for the text the file holds now, the reader staying where they
+    /// are in the old: every caret and selection, and what is folded, on the text it was on.
+    /// Answers where the character at `top` is now.
+    fn follow_text(self: &Rc<Self>, text: &str, top: i32) -> i32 {
+        let Some(view) = self.view.downcast_ref::<multicaret::View>() else {
+            self.set_text(text);
+            return top;
+        };
+        let old = self.text();
+        let stretches = accent_core::diff::replaced(&old, text);
+        let (folded, carets) = (fold::folded(self.text_buffer()), view.places());
+        let folds = folded.len();
+        let pairs = [folded, carets].concat();
+        let places: Vec<i32> = std::iter::once(top)
+            .chain(pairs.iter().flat_map(|(a, b)| [*a, *b]))
+            .collect();
+        let places = crate::diff::follow(&old, &stretches, &places);
+        let pairs: Vec<(i32, i32)> = places[1..].chunks(2).map(|p| (p[0], p[1])).collect();
+        let (folded, carets) = pairs.split_at(folds);
+        self.replacing(|| {
+            view.moving_carets(carets, || {
+                self.put_stretches(&old, stretches, text);
+                fold::refold(self.text_buffer(), folded);
+            });
+        });
+        places[0]
+    }
+
+    /// Replace the lines of `old`, what the buffer holds, that `stretches` tell from `text`'s, or
+    /// all of them where they are too many.
+    fn put_stretches(
+        &self,
+        old: &str,
+        stretches: Vec<(std::ops::Range<usize>, String)>,
+        text: &str,
+    ) {
+        if stretches.len() <= STRETCHES {
+            crate::diff::put_lines(&self.buffer, old, stretches, |_, _| {});
+        }
+        // Whatever the lines came to: the next save writes what the buffer reads.
+        if self.text() != text {
+            self.replaced.set(self.replaced.get() + 1);
+            self.buffer.set_text(text);
+        }
+    }
+
+    /// Run `put`, which replaces text without dirtying the tab, the breakpoints and the paused
+    /// line staying on their lines, and have the new text read by all that reads an edit.
+    fn replacing(self: &Rc<Self>, put: impl FnOnce()) {
         self.save.edits.set(self.save.edits.get() + 1);
-        self.replaced.set(self.replaced.get() + 1);
         // Replacing the text moves every mark in it to where the old text was deleted.
         let breakpoints = breakpoints::each_line(self);
         let paused = self.execution.borrow().clone();
         let paused = paused.map(|mark| (self.buffer.iter_at_mark(&mark).line(), mark));
-        // A fold is about the text as it was, so it opens until the language layer reads the new.
-        crate::fold::unfold_all(self.buffer.upcast_ref());
-        let old = self.text();
         self.loading.set(true);
-        let stretches = accent_core::diff::replaced(&old, text);
-        if stretches.len() <= STRETCHES {
-            crate::diff::put_lines(&self.buffer, &old, stretches, |_, _| {});
-        }
-        // Whatever the lines came to: the next save writes what the buffer reads.
-        if self.text() != text {
-            self.buffer.set_text(text);
-        }
-        // Where GTK's own replacement leaves the caret, with nothing selected.
-        self.buffer.place_cursor(&self.buffer.end_iter());
+        put();
         self.loading.set(false);
         breakpoints::put_back(self, &breakpoints);
         if let Some((line, mark)) = paused {
@@ -816,39 +853,26 @@ impl Tab {
 
     /// Put a reload's text in the buffer and the reader back where they were looking.
     fn adopt_reload(self: &Rc<Self>, text: fs::Text) {
-        // Where the caret and the page are, measured before the text goes: replacing the buffer
-        // empties it, which drops the view to line one, and a scroll to the caret from there parks
-        // it against whichever edge is nearer instead of putting the page back.
-        let (top_iter, _) = self.view.line_at_y(self.view.visible_rect().y());
-        let anchor = Anchor {
-            offset: caret(&self.buffer).offset(),
-            top_line: top_iter.line(),
-            top_y: self.view.line_yrange(&top_iter).0,
-            scrolled: self.view.vadjustment().map_or(0.0, |v| v.value()),
-        };
+        // Where the page is, measured before lines above it come and go.
+        let (top, _) = self.view.line_at_y(self.view.visible_rect().y());
+        let top_y = self.view.line_yrange(&top).0;
+        let scrolled = self.view.vadjustment().map_or(0.0, |v| v.value());
         self.crlf.set(text.crlf);
         self.lossy.set(text.lossy);
         let etag = text.etag;
         self.save.digest.set(Some(text.digest()));
-        self.set_text(&text.text);
+        let top = self.follow_text(&text.text, top.offset());
         // Read as the file is at open, which a formatter may have indented anew.
         if !self.flavour().is_note() {
             indent::adopt(&self.view, &text.text, self.buffer.language().as_ref());
         }
-        let iter = self
-            .buffer
-            .iter_at_offset(anchor.offset.min(self.buffer.char_count()));
-        self.buffer.place_cursor(&iter);
         // One idle later, because the buffer has only just been replaced: a position measured
         // against lines the view has not laid out yet lands short of the line it was given.
         let (view, buffer) = (self.view.clone(), self.buffer.clone());
         glib::idle_add_local_once(move || {
-            let iter = buffer
-                .iter_at_line(anchor.top_line.min(buffer.line_count() - 1))
-                .unwrap_or_else(|| buffer.end_iter());
-            let moved = view.line_yrange(&iter).0 - anchor.top_y;
+            let moved = view.line_yrange(&buffer.iter_at_offset(top)).0 - top_y;
             if let Some(vadjustment) = view.vadjustment() {
-                vadjustment.set_value(anchor.scrolled + f64::from(moved));
+                vadjustment.set_value(scrolled + f64::from(moved));
             }
         });
         self.mark_clean(etag);

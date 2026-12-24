@@ -237,6 +237,40 @@ pub(crate) fn put_lines(
     buffer.end_irreversible_action();
 }
 
+/// Where each of `places` in `old`, character offsets, is once [`put_lines`] has put `stretches`
+/// in: at the same character of a line that stays, and in one that goes at the same character of
+/// what comes for it, where that has it ([`diff::follow`]).
+pub(crate) fn follow(old: &str, stretches: &[(Range<usize>, String)], places: &[i32]) -> Vec<i32> {
+    let starts = line_starts(old);
+    let mut to = places.to_vec();
+    for (lines, new) in stretches {
+        let (from, end) = (starts[lines.start], starts[lines.end]);
+        let grown = new.chars().count() as i32 - (end - from);
+        // The end of the text is in its last line, or in front of what comes after an empty one.
+        let last = starts.last() == Some(&end) && (from == end || !old.ends_with('\n'));
+        let inside = |at: i32| from <= at && (at < end || last && at == end);
+        let within: Vec<usize> = (places.iter().filter(|at| inside(**at)))
+            .map(|at| (at - from) as usize)
+            .collect();
+        let mut within = match within.is_empty() {
+            true => within,
+            false => {
+                let was = old.chars().skip(from as usize).take((end - from) as usize);
+                diff::follow(&was.collect::<String>(), new, &within)
+            }
+        }
+        .into_iter();
+        for (place, to) in places.iter().zip(&mut to) {
+            if inside(*place) {
+                *to += within.next().map_or(0, |at| at as i32) - (place - from);
+            } else if *place >= end {
+                *to += grown;
+            }
+        }
+    }
+    to
+}
+
 /// Where `a` and `b` differ, in characters: how much they share at the start, and where in each
 /// what they share at the end begins.
 fn differing(a: &str, b: &str) -> (usize, usize, usize) {
@@ -1293,6 +1327,33 @@ mod tests {
             "the shared end never overlaps the start"
         );
         assert_eq!(differing("same", "same"), (4, 4, 4));
+    }
+
+    /// A place, the bar in each text, stays on its character while the lines around it change.
+    #[test]
+    fn a_place_follows_its_text() {
+        for (old, new) in [
+            ("a\nb|b\n", "new\na\nb|b\n"),
+            ("a\n|b\n", "a\nnew\n|b\n"),
+            ("x=f(a|)\n", "x = f(a|)\n"),
+            ("if a:\n  b\n  c|\n", "if a:\n    b\n    c|\n"),
+            ("a\nb|b\nc\n", "a\n|c\n"),
+            ("a\nb|\n", "a\nb|\nb\n"),
+            // The end of the text: in front of what is added there, and behind a changed line.
+            ("a\n|", "a\n|b\n"),
+            ("a\nb|", "a\nb|\nc\n"),
+            ("a\nb\n|", "a\nB\n|"),
+            ("|", "|a\n"),
+            // Two stretches, the place after both and between them.
+            ("a\nb\nc\n|d\n", "A1\nb\n|d\n"),
+            ("a\n|b\nc\n", "A1\n|b\nc2\n"),
+        ] {
+            let bare = |text: &str| text.replace('|', "");
+            let bar = |text: &str| text.chars().position(|c| c == '|').unwrap() as i32;
+            let stretches = diff::replaced(&bare(old), &bare(new));
+            let to = follow(&bare(old), &stretches, &[bar(old)]);
+            assert_eq!(to, [bar(new)], "{old:?} to {new:?}");
+        }
     }
 
     /// Verify character-offset addressing for U+2029, which GTK counts as

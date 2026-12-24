@@ -146,6 +146,31 @@ pub fn replaced(old: &str, new: &str) -> Vec<(Range<usize>, String)> {
         .collect()
 }
 
+/// How long [`follow`] looks for the characters two texts share, on the main loop too.
+const FOLLOWED: Duration = Duration::from_millis(10);
+
+/// Where each of `places` in `old`, character offsets, is in `new`: at the same character, or
+/// where what stands in its place begins.
+///
+/// ponytail: in more text than 64 KiB a place keeps its offset instead, which only a file whose
+/// lines nearly all changed comes to; pair the lines first if a caret there has to stay.
+pub fn follow(old: &str, new: &str, places: &[usize]) -> Vec<usize> {
+    if old.len() + new.len() > 64 * 1024 {
+        let end = new.chars().count();
+        return places.iter().map(|at| *at.min(&end)).collect();
+    }
+    let diff = TextDiff::configure().timeout(FOLLOWED).diff_chars(old, new);
+    // What the end of the text comes behind.
+    let last = diff.ops().iter().rfind(|op| !op.old_range().is_empty());
+    let end = last.map_or(0, |op| op.new_range().end);
+    let place = |at: &usize| match diff.ops().iter().find(|op| op.old_range().contains(at)) {
+        Some(op) if op.tag() == DiffTag::Equal => op.new_range().start + at - op.old_range().start,
+        Some(op) => op.new_range().start,
+        None => end,
+    };
+    places.iter().map(place).collect()
+}
+
 /// [`line_ops`] with each line's text as its own text has it, line ending included: what
 /// [`apply_lines`] puts back together.
 fn changes(old: &str, new: &str) -> Vec<DiffLine> {

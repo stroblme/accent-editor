@@ -275,7 +275,9 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
 /// edits, and counts the times its text is read into the tab: none for a save of its own (`own`)
 /// and for the bytes it holds (`same`), and one for a write in place, a rename over it, and a
 /// program that stops halfway for a second (`paused`), whose half is never shown. The time to the
-/// text is on a `reload_ms` line of its own. Writes the file; use a scratch vault.
+/// text is on a `reload_ms` line of its own. Then, with a caret, a selection, a second caret,
+/// a folded section and the page scrolled, it changes the lines around each and says where they
+/// are (`stays`). Writes the file; use a scratch vault.
 pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
     scratch_only(app, "ACCENT_BENCH_ANSWER");
     let (app, rel) = (app.clone(), rel.to_string());
@@ -332,8 +334,114 @@ pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
                 tab.alert(),
             );
         }
+        reader_stays(&tab).await;
         bench_quit(&app);
     });
+}
+
+/// What [`bench_answer_reload`] reads into a tab somebody is reading.
+async fn reader_stays(tab: &Rc<Tab>) {
+    let rest: String = (1..700).map(|n| format!("line {n}\n")).collect();
+    let base = format!(
+        "# Note\n\nalpha\nbeta\ngamma\n\n## Shut\n\nhidden one\nhidden two\n\n## Open\n\n{rest}"
+    );
+    let buffer = &tab.buffer;
+    let line_of = |text: &str| {
+        let at = tab.text().lines().position(|line| line == text);
+        at.expect("a line of the note") as i32
+    };
+    let column = tab.view.downcast_ref::<crate::multicaret::View>();
+    let column = column.expect("an editor's view");
+    let put = async |text: &str| {
+        std::fs::write(tab.path(), text).expect("the note");
+        until("reload", "the text", 10_000, || tab.text() == text).await;
+        // Its blocks are read and its lines laid out.
+        glib::timeout_future(Duration::from_millis(700)).await;
+    };
+    for (case, from, to) in [
+        ("above", "# Note\n", "# Note\n\nnew one\nnew two\n"),
+        ("on_caret", "beta\n", "a beta, longer\n"),
+        ("removed", "beta\n", ""),
+        ("in_fold", "hidden one\n", "hidden 1\nhidden 1b\n"),
+        ("fold_last", "hidden two\n", "hidden 2\n"),
+        ("fold_header", "## Shut\n", "## Shut now\n"),
+        ("fold_gone", "## Shut\n\nhidden one\nhidden two\n\n", ""),
+        ("all", "", ""),
+    ] {
+        tab.unfold_all();
+        buffer.place_cursor(&buffer.start_iter());
+        put(&base).await;
+        // Once the new text's blocks are known, which nothing shuts before.
+        let shut = || {
+            let header = line_of("## Shut");
+            let folded = || crate::fold::is_folded(buffer.upcast_ref(), header);
+            if !folded() {
+                tab.toggle_fold(header);
+            }
+            folded()
+        };
+        until("reload", "the fold", 10_000, shut).await;
+        let top = buffer.iter_at_line(line_of("line 50"));
+        let y = tab.view.line_yrange(&top.expect("line 50")).0;
+        let scroll = tab.view.vadjustment().expect("a scrolled view");
+        scroll.set_value(f64::from(y));
+        // "ta" selected in "beta", its caret at the end, and one more caret in the line below.
+        let beta = line_of("beta");
+        let at = |column| buffer.iter_at_line_offset(beta, column).expect("beta");
+        buffer.select_range(&at(4), &at(2));
+        if case != "removed" {
+            tab.add_caret(true);
+        }
+        let text = match case {
+            // Every second line, more stretches than are put in one by one.
+            "all" => (base
+                .replace("beta", "beta ")
+                .split_inclusive('\n')
+                .enumerate())
+            .map(|(n, line)| match line.starts_with("line") && n % 2 == 0 {
+                true => format!("a {line}"),
+                false => line.to_string(),
+            })
+            .collect(),
+            _ => base.replacen(from, to, 1),
+        };
+        let whole = tab.replaced();
+        put(&text).await;
+        let whole = tab.replaced() != whole;
+        let (top, _) = tab.view.line_at_y(scroll.value() as i32);
+        let line = |line: i32| {
+            let text = tab.text();
+            text.lines()
+                .nth(line as usize)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let carets: Vec<String> = (column.caret_positions().into_iter())
+            .map(|(at, column)| {
+                let text: Vec<char> = line(at).chars().collect();
+                let (before, after) = text.split_at(column as usize);
+                format!("{}|{}", String::from_iter(before), String::from_iter(after))
+            })
+            .collect();
+        let selected = buffer.selection_bounds();
+        let selected = selected.map(|(a, b)| buffer.text(&a, &b, true).to_string());
+        let shut: Vec<String> = (0..buffer.line_count())
+            .filter(|at| crate::fold::is_folded(buffer.upcast_ref(), *at))
+            .map(line)
+            .collect();
+        // Of what was shut away, whatever came to it.
+        let shown = |at: &i32| {
+            let start = buffer.iter_at_line(*at);
+            start.is_some_and(|at| crate::fold::hiding(buffer.upcast_ref(), &at).is_empty())
+        };
+        let seen = (0..buffer.line_count()).filter(shown).map(line);
+        let seen = seen.filter(|line| line.starts_with("hidden")).count();
+        println!(
+            "bench reload stays {case} whole={whole} carets={carets:?} selected={:?} shut={shut:?} seen={seen} top={:?}",
+            selected.unwrap_or_default(),
+            line(top.line()),
+        );
+    }
 }
 
 /// `ACCENT_BENCH_ANSWER=doc:<rel_ipynb>,<rel_drawio>` writes a notebook and a diagram at those

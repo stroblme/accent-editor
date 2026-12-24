@@ -3,3 +3,11 @@ bench reload same reads=0 shown=true half=false modified=false alert=None
 bench reload in_place reads=1 shown=true half=false modified=false alert=None
 bench reload renamed reads=1 shown=true half=false modified=false alert=None
 bench reload paused reads=1 shown=true half=false modified=false alert=None
+bench reload stays above whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload stays on_caret whole=false carets=["a beta, longer|", "gamm|a"] selected="ta, longer" shut=["## Shut"] seen=0 top="line 50"
+bench reload stays removed whole=false carets=["|gamma"] selected="" shut=["## Shut"] seen=0 top="line 50"
+bench reload stays in_fold whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload stays fold_last whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload stays fold_header whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut now"] seen=0 top="line 50"
+bench reload stays fold_gone whole=false carets=["beta|", "gamm|a"] selected="ta" shut=[] seen=0 top="line 50"
+bench reload stays all whole=true carets=["beta |", "gamm|a"] selected="ta " shut=["## Shut"] seen=0 top="a line 50"

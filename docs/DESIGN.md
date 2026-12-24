@@ -2889,7 +2889,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   A closed file's places stay: Back to one opens the file again in the active pane, at the place (user decision 2026-10-25, as VS Code does).
   A shell's and a comparison's go with their tab, there being nothing to open again.
 - **A caret's place is a mark in its buffer**, so Back lands on the character the reader left however the text around it was edited since; a mark dies with its place, and with its tab, which leaves the line and column it had reached.
-  Where the whole text was replaced since, a reload from disk, it lands on the line and column the place was taken at.
+  Where a reload from disk had to put the whole text in anew, more than 256 stretches of it having changed, it lands on the line and column the place was taken at.
 
 ### Zoom
 
@@ -3237,6 +3237,11 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   Overwrite's question shows no text, so it is about the version on disk as it comes up, whose etag a worker reads before it is asked, and a change after that refuses the answer and leaves the edits and the banner as they were.
   The etag gate has the last word, and a failed `stat` is never read as a change, nor is an etag that moved alone: a file still holding the bytes the tab last read or wrote (their blake3) takes its new etag in the tab, and a save writes over it, where Syncthing setting an mtime or writing the same bytes again raised the banner over a note just opened.
   A buffer typed into while a reload reads its file keeps the typing and asks, as a dirty tab does.
+- **A reload leaves the reader where they are**, on the text they were on.
+  Only the lines that differ are put in, and the caret, the selection, the carets of a column, the folded blocks and the line at the top of the view stay with their text as lines come and go above them.
+  On a line that changed, a caret stays at its character where the new line still has it (`diff::follow`), so a formatter run on save leaves it in its word.
+  A folded block stays folded while its header still opens one, whatever changed inside it.
+  Undo starts over, since its steps are of the text before.
 - **Closing while git works**: a command rewriting the working tree or the index — a pull (every Sync's first half), a merge, a switch, a commit, Stage, Unstage, Discard, Abort Merge — cannot be cut off without leaving the repository half-updated, so closing then asks "Git Is Updating Files", with Cancel and Close When Finished (suggested) and no answer that stops git.
   Waiting says "Closing when git has finished…" and closes once git lands; a failure keeps the window open under it.
   The question comes before any buffer is flushed, so the flush and Unsaved Changes run on what git left.
