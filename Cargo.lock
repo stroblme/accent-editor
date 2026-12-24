@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "accent"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-api",
  "accent-core",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "accent-android"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-api",
  "uniffi",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "accent-api"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-core",
  "accent-dap",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "accent-cli"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-api",
  "accent-core",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "accent-core"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-drawio",
  "accent-pdf",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "accent-dap"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-lsp",
  "serde",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "accent-drawio"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "miniz_oxide",
  "quick-xml",
@@ -151,7 +151,7 @@ dependencies = [
 
 [[package]]
 name = "accent-jupyter"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-lsp",
  "chrono",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "accent-lsp"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "accent-math"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "accent-core",
  "pkg-config",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "accent-pdf"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "aes",
  "cbc",
