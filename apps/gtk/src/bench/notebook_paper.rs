@@ -31,8 +31,8 @@ const SHOWN: [&str; 8] = [
 ];
 
 /// What paper leaves out of it: the execution counts and the raw cell (user decisions 2026-12-07),
-/// and sympy's LaTeX source, drawn as its formula.
-const LEFT_OUT: [&str; 3] = ["[3]", "\\newpage", "\\displaystyle"];
+/// sympy's LaTeX source, drawn as its formula, and a glyph of that with no character to copy.
+const LEFT_OUT: [&str; 4] = ["[3]", "\\newpage", "\\displaystyle", "\u{fffd}"];
 
 /// `rel`'s PDF: whether it has pages and the notebook's file stem as its title, its outline, how
 /// many raster pictures it holds, which of [`SHOWN`] it lacks and which of [`LEFT_OUT`] it has,

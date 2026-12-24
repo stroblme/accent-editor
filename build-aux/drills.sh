@@ -1174,8 +1174,9 @@ drill_paper_sheet() {
 # and title, no rule of the paginator's broken and no tag the typesetter does not read; a link into
 # the vault and a tag in the accent as an external link is, but with no PDF link over them; a
 # heading and a diagram's label as bold as the prose's bold, by the ink of a word they share, and
-# the label's text as it was typed; then Export as PDF… through the window, its line counting the
-# pages, and its toast. On A4, as the locale's paper differs from host to host.
+# the label's text as it was typed; a formula's characters in the note and in the label; then
+# Export as PDF… through the window, its line counting the pages, and its toast. On A4, as the
+# locale's paper differs from host to host.
 drill_paper() {
 	test -e "$pdfium" || { echo "SKIPPED the paper drill: no libpdfium"; return 0; }
 	mkdir -p "$XDG_CONFIG_HOME/accent"
@@ -1186,7 +1187,7 @@ drill_paper() {
 		'bench paper check rel="paper-drill.md" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
 		'bench paper check rel="paper-drill.org" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
 		'bench paper colours "external link"=accent+link "Other note"=accent "#papertag"=accent "Cell note"=accent "#celltag"=accent "footnote"=ink "Cell root"=ink "sqrt"=missing' \
-		'bench paper weights heading=bold label=bold text=true' \
+		'bench paper weights heading=bold label=bold text=true formulas=true' \
 		'bench paper export pages=true seen=["Exporting paper-drill.pdf…", "Exporting paper-drill.pdf… n/m pages", ""] said=Some("Exported paper-drill.pdf")'
 }
 

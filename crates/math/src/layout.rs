@@ -27,9 +27,11 @@ pub struct Layout {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// A glyph of the math font, its origin on the baseline at `(x, y)`, drawn at `size`, which
-    /// is smaller than the layout's in scripts.
+    /// is smaller than the layout's in scripts. `text` is what it shows, for a PDF to copy: empty
+    /// for one that goes on showing the character of the glyph before it.
     Glyph {
         id: u16,
+        text: Box<str>,
         x: f32,
         y: f32,
         size: f32,
@@ -214,10 +216,11 @@ impl<'a> Ctx<'a> {
         self.font.constant(c) * self.scale
     }
 
-    /// A glyph item at `(x, y)` in this context's size and colour.
-    fn glyph_item(&self, id: u16, x: f32, y: f32) -> Item {
+    /// A glyph item at `(x, y)` in this context's size and colour, which shows `text`.
+    fn glyph_item(&self, id: u16, text: &str, x: f32, y: f32) -> Item {
         Item::Glyph {
             id,
+            text: text.into(),
             x,
             y,
             size: self.size,
@@ -562,9 +565,9 @@ fn layout_radical(ctx: &Ctx, content: MathBox, degree: Option<MathBox>) -> MathB
         .font
         .glyph_index(RADICAL_CHAR)
         .map(|base| ctx.font.stretch_vertical(base, target / ctx.scale));
-    let glyph_height = stretched
-        .as_ref()
-        .map_or(0.0, |s| emit_stretched(ctx, s, 0.0, 0.0, &mut Vec::new()).0);
+    let glyph_height = stretched.as_ref().map_or(0.0, |s| {
+        emit_stretched(ctx, s, RADICAL_CHAR, 0.0, 0.0, &mut Vec::new()).0
+    });
 
     // A glyph taller than needed shares the excess: half widens the gap, half hangs below
     // the radicand (TeX's rule 11).
@@ -595,7 +598,7 @@ fn layout_radical(ctx: &Ctx, content: MathBox, degree: Option<MathBox>) -> MathB
         x = x.max(0.0); // a large negative kern must not push the glyph out
     }
     if let Some(s) = &stretched {
-        x += emit_stretched(ctx, s, x, bar_top, &mut out.items).1;
+        x += emit_stretched(ctx, s, RADICAL_CHAR, x, bar_top, &mut out.items).1;
     }
     out.items.push(Item::Rule {
         x,
@@ -669,9 +672,10 @@ fn layout_underover(
         let flags = dictionary_entry(text, Form::Infix).2;
         let stretchy = attrs.stretchy.unwrap_or(flags & opdict::STRETCHY != 0)
             && (flags & opdict::HORIZONTAL != 0 || accent);
-        match single_char(text).and_then(|c| ctx.font.glyph_index(c)) {
-            Some(g) if stretchy => {
-                layout_stretched_horizontal(ctx, &ctx.font.stretch_horizontal(g, width / ctx.scale))
+        match single_char(text).and_then(|c| Some((c, ctx.font.glyph_index(c)?))) {
+            Some((c, g)) if stretchy => {
+                let stretched = ctx.font.stretch_horizontal(g, width / ctx.scale);
+                layout_stretched_horizontal(ctx, &stretched, c)
             }
             _ => natural,
         }
@@ -1120,8 +1124,8 @@ fn layout_embellished_stretchy(
     }
 }
 
-/// A box of one glyph at its natural size, with a one-character run's metrics.
-fn natural_glyph_box(ctx: &Ctx, glyph: u16) -> MathBox {
+/// A box of one glyph of `c` at its natural size, with a one-character run's metrics.
+fn natural_glyph_box(ctx: &Ctx, glyph: u16, c: char) -> MathBox {
     let ink = ctx.font.ink_box(glyph);
     MathBox {
         width: ctx.font.advance(glyph) * ctx.scale,
@@ -1129,7 +1133,7 @@ fn natural_glyph_box(ctx: &Ctx, glyph: u16) -> MathBox {
         descent: ink.map_or(0.0, |i| -i.y_min * ctx.scale),
         italic_correction: ctx.font.italic_correction(glyph) * ctx.scale,
         lone_glyph: Some(glyph),
-        items: vec![ctx.glyph_item(glyph, 0.0, 0.0)],
+        items: vec![ctx.glyph_item(glyph, &c.to_string(), 0.0, 0.0)],
     }
 }
 
@@ -1141,11 +1145,12 @@ fn single_char(text: &str) -> Option<char> {
     }
 }
 
-/// Emits a [`Stretched`] glyph with its ink top at `top`, and gives back its ink height and
+/// Emits a [`Stretched`] glyph of `c` with its ink top at `top`, and gives back its ink height and
 /// advance, all in output units.
 fn emit_stretched(
     ctx: &Ctx,
     stretched: &Stretched,
+    c: char,
     x: f32,
     top: f32,
     items: &mut Vec<Item>,
@@ -1156,13 +1161,14 @@ fn emit_stretched(
             let Some(ink) = ctx.font.ink_box(*g) else {
                 return (0.0, advance);
             };
-            items.push(ctx.glyph_item(*g, x, top + ink.y_max * ctx.scale));
+            items.push(ctx.glyph_item(*g, &c.to_string(), x, top + ink.y_max * ctx.scale));
             ((ink.y_max - ink.y_min) * ctx.scale, advance)
         }
         Stretched::Assembly { parts, extent } => {
             let height = extent * ctx.scale;
             let bottom = top + height;
             let mut advance = 0.0_f32;
+            let mut text = c.to_string();
             for &(g, offset) in parts {
                 advance = advance.max(ctx.font.advance(g) * ctx.scale);
                 let Some(ink) = ctx.font.ink_box(g) else {
@@ -1170,28 +1176,31 @@ fn emit_stretched(
                 };
                 // The part's ink bottom sits `offset` above the assembly's bottom.
                 let y = bottom - offset * ctx.scale + ink.y_min * ctx.scale;
-                items.push(ctx.glyph_item(g, x, y));
+                items.push(ctx.glyph_item(g, &std::mem::take(&mut text), x, y));
             }
             (height, advance)
         }
     }
 }
 
-/// A horizontally stretched glyph on the baseline from x = 0: its width along the stretch,
+/// A horizontally stretched glyph of `c` on the baseline from x = 0: its width along the stretch,
 /// its ascent and descent from the ink.
-fn layout_stretched_horizontal(ctx: &Ctx, stretched: &Stretched) -> MathBox {
+fn layout_stretched_horizontal(ctx: &Ctx, stretched: &Stretched, c: char) -> MathBox {
     match stretched {
         Stretched::Glyph(g) => MathBox {
             italic_correction: 0.0,
-            ..natural_glyph_box(ctx, *g)
+            ..natural_glyph_box(ctx, *g, c)
         },
         Stretched::Assembly { parts, extent } => {
             let mut out = MathBox {
                 width: extent * ctx.scale,
                 ..MathBox::default()
             };
+            let mut text = c.to_string();
             for &(g, offset) in parts {
-                out.items.push(ctx.glyph_item(g, offset * ctx.scale, 0.0));
+                let text = std::mem::take(&mut text);
+                out.items
+                    .push(ctx.glyph_item(g, &text, offset * ctx.scale, 0.0));
                 if let Some(ink) = ctx.font.ink_box(g) {
                     out.ascent = out.ascent.max(ink.y_max * ctx.scale);
                     out.descent = out.descent.max(-ink.y_min * ctx.scale);
@@ -1276,13 +1285,13 @@ fn layout_stretchy_operator(
     }
     if target <= 0.0 {
         // Nothing to cover (a row of stretchy operators only): the natural glyph.
-        return natural_glyph_box(ctx, ctx.script_glyph(glyph));
+        return natural_glyph_box(ctx, ctx.script_glyph(glyph), c);
     }
     let stretched = ctx.font.stretch_vertical(glyph, target / ctx.scale);
-    let (height, _) = emit_stretched(ctx, &stretched, 0.0, 0.0, &mut Vec::new());
+    let (height, _) = emit_stretched(ctx, &stretched, c, 0.0, 0.0, &mut Vec::new());
     let ascent = target_ascent + (height - target).max(0.0) / 2.0;
     let mut out = MathBox::default();
-    let (height, advance) = emit_stretched(ctx, &stretched, 0.0, -ascent, &mut out.items);
+    let (height, advance) = emit_stretched(ctx, &stretched, c, 0.0, -ascent, &mut out.items);
     out.width = advance;
     out.ascent = ascent;
     out.descent = height - ascent;
@@ -1298,10 +1307,10 @@ fn layout_large_operator(ctx: &Ctx, c: char) -> MathBox {
     let min_height = ctx.font.constant(Constant::DisplayOperatorMinHeight);
     let stretched = ctx.font.stretch_vertical(glyph, min_height);
     let axis = ctx.constant(Constant::AxisHeight);
-    let (height, _) = emit_stretched(ctx, &stretched, 0.0, 0.0, &mut Vec::new());
+    let (height, _) = emit_stretched(ctx, &stretched, c, 0.0, 0.0, &mut Vec::new());
     let ascent = axis + height / 2.0;
     let mut out = MathBox::default();
-    let (height, advance) = emit_stretched(ctx, &stretched, 0.0, -ascent, &mut out.items);
+    let (height, advance) = emit_stretched(ctx, &stretched, c, 0.0, -ascent, &mut out.items);
     out.width = advance;
     out.ascent = ascent;
     out.descent = height - ascent;
@@ -1364,6 +1373,7 @@ fn layout_text_run(ctx: &Ctx, text: &str) -> MathBox {
     let mut out = MathBox::default();
     let shaped = ctx.font.shape(text, ctx.script_level);
     let mut glyphs = shaped.iter().peekable();
+    let mut told = 0;
     while let Some(g) = glyphs.next() {
         // Characters the font lacks go to the caller's fallback together, without .notdef's
         // advance, so a CJK `\text{}` is drawn as the system draws it.
@@ -1391,7 +1401,13 @@ fn layout_text_run(ctx: &Ctx, text: &str) -> MathBox {
         } else {
             ctx.font.advance(gid)
         } * ctx.scale;
-        out.items.push(ctx.glyph_item(gid, x, y));
+        // What HarfBuzz made one cluster of, a ligature's letters or a letter's marks, is with the
+        // cluster's first glyph.
+        let next = glyphs.clone().map(|n| n.cluster).find(|n| *n > g.cluster);
+        let end = next.unwrap_or(text.len());
+        let said = text.get(told.max(g.cluster)..end).unwrap_or_default();
+        told = end;
+        out.items.push(ctx.glyph_item(gid, said, x, y));
         out.italic_correction = ctx.font.italic_correction(gid) * ctx.scale;
         if let Some(ink) = ctx.font.ink_box(gid) {
             out.ascent = out.ascent.max(ink.y_max * ctx.scale - y);

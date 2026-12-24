@@ -56,6 +56,33 @@ fn glyphs(l: &Layout) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// What the glyphs of `l` show, as a PDF copies them.
+fn shown(l: &Layout) -> String {
+    let text = l.items.iter().filter_map(|i| match i {
+        Item::Glyph { text, .. } => Some(&**text),
+        _ => None,
+    });
+    text.collect()
+}
+
+#[test]
+fn glyphs_show_their_characters_in_reading_order() {
+    for (tex, text) in [
+        ("x^2 + \\alpha_{ij}", "𝑥2+𝛼𝑖𝑗"),
+        ("\\sum_{i=1}^n \\frac{a}{b}", "∑𝑛𝑖=1𝑎𝑏"),
+        // A glyph put together of parts, and one of a letter and its accent.
+        ("\\sqrt{\\substack{a\\\\b\\\\c\\\\d\\\\e\\\\f}}", "√𝑎𝑏𝑐𝑑𝑒𝑓"),
+        (
+            "\\left(\\substack{a\\\\b\\\\c\\\\d\\\\e\\\\f}\\right.",
+            "(𝑎𝑏𝑐𝑑𝑒𝑓",
+        ),
+        ("\\overbrace{abcdefghijkl}", "𝑎𝑏𝑐𝑑𝑒𝑓𝑔ℎ𝑖𝑗𝑘𝑙⏞"),
+        ("\\text{two cafe\u{301}s}", "two cafe\u{301}s"),
+    ] {
+        assert_eq!(shown(&laid(tex, true)), text, "{tex}");
+    }
+}
+
 fn rules(l: &Layout) -> usize {
     l.items
         .iter()

@@ -106,6 +106,7 @@ fn dump(l: &Layout) -> String {
                 y,
                 size,
                 color,
+                ..
             } => format!("g {id} {} {} {} {}\n", n(x), n(y), n(size), c(color)),
             Item::Rule { x, y, w, h, color } => {
                 format!("r {} {} {} {} {}\n", n(x), n(y), n(w), n(h), c(color))

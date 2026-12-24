@@ -8,7 +8,7 @@
 use super::paginate::Placed;
 use super::table::{self, RULE};
 use super::{Ink, Refer, Sheet, Typeset};
-use crate::diagram::render::Drawn;
+use crate::diagram::render::{Drawn, on_paper};
 use crate::preview::{Boxed, Draw, Drawing, Kind, Line, Target, boxes, places};
 use accent_drawio::Rect;
 use gtk::prelude::*;
@@ -453,7 +453,9 @@ fn embedded(cr: &cairo::Context, draw: &Draw, (x, y, w, h): (f64, f64, f64, f64)
                 cr.new_path();
                 cr.translate(x, y);
                 cr.scale(w / own.0, h / own.1);
-                node.draw(cr);
+                if let Err(e) = on_paper(&node, cr, &[]) {
+                    tracing::warn!("paper: a formula not drawn: {e}");
+                }
             }
         }
         Draw::Table(_) => {}

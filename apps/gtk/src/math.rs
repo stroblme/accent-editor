@@ -18,7 +18,7 @@ use accent_math::{Color, Item, Layout, MathFont, PathOp};
 use gtk::glib::translate::{ToGlibPtr, ToGlibPtrMut};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib, graphene, gsk, pango};
+use gtk::{cairo, gdk, glib, graphene, gsk, pango};
 
 /// The system math fonts, in the order an exported page names them: Latin Modern's look is
 /// closest to draw.io's MathJax.
@@ -27,6 +27,9 @@ const FAMILIES: [&str; 3] = ["Latin Modern Math", "STIX Two Math", "DejaVu Math 
 /// The family characters the math font lacks are set in: MathJax's `unknownFamily`, as draw.io
 /// and Jupyter set them.
 const FALLBACK: &str = "serif";
+
+/// What stands between the texts of a run's glyphs in its debug node's message ([`show`]).
+const BETWEEN: &str = "\u{1f}";
 
 /// The math font formulas are laid out in, and how its glyphs are drawn.
 struct Fonts {
@@ -96,6 +99,7 @@ fn weight(key: &Key, laid: Option<&Layout>) -> usize {
     let items = laid.map_or(0, |laid| {
         let text = |item: &Item| match item {
             Item::Text { text, .. } => text.len(),
+            Item::Glyph { text, .. } => text.len(),
             _ => 0,
         };
         let items = laid.items.iter();
@@ -364,9 +368,18 @@ fn draw(
                 let layout = fallback(&fonts.context, text, size * scale);
                 let baseline = layout.baseline() as f32 / pango::SCALE as f32;
                 let (x, y) = (origin.0 + x * scale, origin.1 + y * scale - baseline);
+                let set = gtk::Snapshot::new();
+                set.append_layout(&layout, &rgba(color));
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(x, y));
-                snapshot.append_layout(&layout, &rgba(color));
+                if let Some(node) = set.to_node() {
+                    let chars: Vec<String> = text.chars().map(String::from).collect();
+                    // Right to left the glyphs stand in the other order.
+                    match pango::find_base_dir(text) {
+                        pango::Direction::Rtl => snapshot.append_node(&node),
+                        _ => snapshot.append_node(saying(&node, chars.join(BETWEEN))),
+                    }
+                }
                 snapshot.restore();
                 1
             }
@@ -399,8 +412,67 @@ fn rule_snapped(snapshot: &gtk::Snapshot, colour: &gdk::RGBA, rect: &graphene::R
     let _ = cr.fill();
 }
 
+/// Whether a formula's glyphs are text and not outlines, once one was laid out.
+#[cfg(feature = "bench")]
+pub fn is_text() -> bool {
+    let fonts = FONTS.with(|fonts| fonts.get().cloned());
+    fonts.is_some_and(|fonts| matches!(fonts.draw, Draw::Text { .. }))
+}
+
+/// `node`, a run of a formula's glyphs, in a debug node that says what each of them shows, for
+/// [`show`].
+fn saying(node: impl AsRef<gsk::RenderNode>, said: String) -> gsk::DebugNode {
+    let said = glib::GString::from_string_checked(said).unwrap_or_default();
+    gsk::DebugNode::new(node, said)
+}
+
+/// `node`, a run of a formula's glyphs, onto the PDF of `cr` with what each of them shows, which
+/// the debug node round it says. GTK draws a text node's glyphs without, and cairo then has nothing
+/// to copy for one no character of the font leads to, as a script's. It still draws a run that has
+/// more or fewer glyphs than the node says, one of Pango's own (a blank or a box), or one in
+/// colours, which cairo embeds as a small bitmap once it is told the character.
+pub fn show(cr: &cairo::Context, node: &gsk::TextNode, said: &str) -> Result<(), cairo::Error> {
+    use pangocairo::prelude::PangoCairoFontExt;
+    let font = node.font().downcast::<pangocairo::Font>().ok();
+    let infos = node.glyphs();
+    let whole = said.split(BETWEEN).count() == infos.len()
+        && !node.has_color_glyphs()
+        && infos.iter().all(|i| u16::try_from(i.glyph()).is_ok());
+    let Some(font) = font.filter(|_| whole).and_then(|font| font.scaled_font()) else {
+        node.draw(cr);
+        return Ok(());
+    };
+    let at = node.offset();
+    let px = |origin: f32, v: i32| f64::from(origin) + f64::from(v) / f64::from(pango::SCALE);
+    // A glyph that goes on showing what the one before it does is in its cluster.
+    let mut clusters: Vec<(i32, i32)> = Vec::new();
+    let mut glyphs = Vec::with_capacity(infos.len());
+    let mut pen = 0;
+    for (info, text) in infos.iter().zip(said.split(BETWEEN)) {
+        let place = info.geometry();
+        let (x, y) = (
+            px(at.x(), pen + place.x_offset()),
+            px(at.y(), place.y_offset()),
+        );
+        pen += place.width();
+        glyphs.push(cairo::Glyph::new(info.glyph().into(), x, y));
+        match clusters.last_mut() {
+            Some((_, glyphs)) if text.is_empty() => *glyphs += 1,
+            _ => clusters.push((text.len() as i32, 1)),
+        }
+    }
+    let clusters: Vec<_> = (clusters.into_iter())
+        .map(|(bytes, glyphs)| cairo::TextCluster::new(bytes, glyphs))
+        .collect();
+    cr.set_source_color(&node.color());
+    cr.set_scaled_font(&font);
+    let text = said.replace(BETWEEN, "");
+    cr.show_text_glyphs(&text, &glyphs, &clusters, cairo::TextClusterFlags::None)
+}
+
 impl Fonts {
-    /// `run`, glyphs of one size and colour, as one text node or one fill.
+    /// `run`, glyphs of one size and colour, as one text node, in a debug node that says what
+    /// each shows, or one fill.
     fn glyphs(
         &self,
         snapshot: &gtk::Snapshot,
@@ -458,7 +530,12 @@ impl Fonts {
                 }
                 let at = graphene::Point::new(origin.0, origin.1);
                 if let Some(node) = gsk::TextNode::new(&font, &string, colour, &at) {
-                    snapshot.append_node(&node);
+                    let texts = run.iter().filter_map(|i| match i {
+                        Item::Glyph { text, .. } => Some(&**text),
+                        _ => None,
+                    });
+                    let said = texts.collect::<Vec<_>>().join(BETWEEN);
+                    snapshot.append_node(saying(&node, said));
                 }
             }
             Draw::Outlines(outlines) => {

@@ -69,37 +69,13 @@ impl Drawn {
         cr.restore()
     }
 
-    /// `node` onto `cr` as GSK draws it, but for a label's text on paper, which draws itself.
+    /// `node` onto `cr` as GSK draws it, but for a label's text on paper.
     fn draw(&self, node: &gsk::RenderNode, cr: &cairo::Context) -> Result<(), cairo::Error> {
         if self.texts.is_empty() {
             node.draw(cr);
-        } else if let Some(n) = node.downcast_ref::<gsk::ContainerNode>() {
-            for i in 0..n.n_children() {
-                self.draw(&n.child(i), cr)?;
-            }
-        } else if let Some(n) = node.downcast_ref::<gsk::TransformNode>()
-            && let [xx, yx, xy, yy, dx, dy] = <[f32; 6]>::from(n.transform().to_2d()).map(f64::from)
-            && let turn = cairo::Matrix::new(xx, yx, xy, yy, dx, dy)
-            && turn.try_invert().is_ok()
-        {
-            cr.save()?;
-            cr.transform(turn);
-            self.draw(&n.child(), cr)?;
-            cr.restore()?;
-        } else if let Some(n) = node.downcast_ref::<gsk::OpacityNode>() {
-            cr.push_group();
-            self.draw(&n.child(), cr)?;
-            cr.pop_group_to_source()?;
-            cr.paint_with_alpha(f64::from(n.opacity()))?;
-        } else if let Some(n) = node.downcast_ref::<gsk::DebugNode>()
-            && let Ok(i) = n.message().parse::<usize>()
-            && let Some(text) = self.texts.get(i)
-        {
-            text.draw(cr);
-        } else {
-            node.draw(cr);
+            return Ok(());
         }
-        Ok(())
+        on_paper(node, cr, &self.texts)
     }
 
     /// [`paint`](Self::paint) in `slices`: a container's children one after another, as it draws
@@ -142,6 +118,46 @@ impl Drawn {
         cr.scale(1.0 / DETAIL, 1.0 / DETAIL);
         Ok(())
     }
+}
+
+/// `node` onto the PDF of `cr` as GSK draws it, but for a label's text, one of `texts`, and a
+/// formula's glyphs, which go with their characters.
+pub(crate) fn on_paper(
+    node: &gsk::RenderNode,
+    cr: &cairo::Context,
+    texts: &[paint::PaperText],
+) -> Result<(), cairo::Error> {
+    if let Some(n) = node.downcast_ref::<gsk::ContainerNode>() {
+        for i in 0..n.n_children() {
+            on_paper(&n.child(i), cr, texts)?;
+        }
+    } else if let Some(n) = node.downcast_ref::<gsk::TransformNode>()
+        && let [xx, yx, xy, yy, dx, dy] = <[f32; 6]>::from(n.transform().to_2d()).map(f64::from)
+        && let turn = cairo::Matrix::new(xx, yx, xy, yy, dx, dy)
+        && turn.try_invert().is_ok()
+    {
+        cr.save()?;
+        cr.transform(turn);
+        on_paper(&n.child(), cr, texts)?;
+        cr.restore()?;
+    } else if let Some(n) = node.downcast_ref::<gsk::OpacityNode>() {
+        cr.push_group();
+        on_paper(&n.child(), cr, texts)?;
+        cr.pop_group_to_source()?;
+        cr.paint_with_alpha(f64::from(n.opacity()))?;
+    } else if let Some(n) = node.downcast_ref::<gsk::DebugNode>()
+        && let Some(glyphs) = n.child().downcast_ref::<gsk::TextNode>()
+    {
+        crate::math::show(cr, glyphs, &n.message())?;
+    } else if let Some(n) = node.downcast_ref::<gsk::DebugNode>()
+        && let Ok(i) = n.message().parse::<usize>()
+        && let Some(text) = texts.get(i)
+    {
+        text.draw(cr);
+    } else {
+        node.draw(cr);
+    }
+    Ok(())
 }
 
 /// The pictures an output draws that are not written into the diagram: those on the web, as
