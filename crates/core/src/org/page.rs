@@ -113,7 +113,12 @@ fn read(text: &str) -> Page<'_> {
 
 /// The preview's HTML of an org file ([`crate::markdown::to_html`]'s rules).
 pub fn to_html(text: &str, macros: &Macros) -> String {
-    write(&page(text, macros), Mode::Preview)
+    write(&page(text, macros), Mode::Preview { note: None })
+}
+
+/// [`to_html`] of the org file at `rel`, a vault path ([`crate::markdown::to_html_of`]).
+pub fn to_html_of(text: &str, rel: &str, macros: &Macros) -> String {
+    write(&page(text, macros), Mode::Preview { note: Some(rel) })
 }
 
 /// The org file at `rel`, a vault path, as an exported file holds it

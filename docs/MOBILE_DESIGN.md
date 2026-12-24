@@ -93,6 +93,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - Reading: the rendered note in a WebView, 16 dp side gutters, one thin bar over the top of it and, while a find is open, the find bar below.
   The page is loaded when the note, the palette or an image inverted in it changes, and at no other time: a WebView told to load again sends the reader back to the top, so a load of the note already in front puts them back where they were once it has been drawn, and so does Done, which builds the view again.
 - A tapped link goes where the desktop preview sends it (`markdown::click`): a wikilink or a link to a vault file opens it, an anchor into the note scrolls there, a tag opens Browse on its notes, and an address the desktop hands to the system goes to whichever app opens it, on a tap only.
+  A link out of the vault, by `../`, `~/` or an absolute path, says that what it names is outside the vault, since the app reads nothing there.
   A PDF's own links keep their shorter list (http, https, mailto, tel).
 - A tapped task's box flips as on the desktop (`markdown::click_box`), an edit of the note's text that the autosave writes, and the box is a link to its line on the page because the WebView runs no script to hear a checkbox.
 - An ebook reads as a note without Edit, its conversion read from the app's cache and written as a page off the main thread, its pictures served from the cache folder beside it (DESIGN.md, Ebook).

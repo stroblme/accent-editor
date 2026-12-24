@@ -145,7 +145,7 @@ mod tests {
 
     /// The page the vault's `to_html` writes, outside a vault.
     fn to_html(text: String, rel: String) -> String {
-        Syntax::of(&rel).to_html(&text, &markdown::Macros::default())
+        Syntax::of(&rel).to_html(&text, &rel, &markdown::Macros::default())
     }
 
     /// Verify UTF-16 styling spans land on the same headings as core byte spans.

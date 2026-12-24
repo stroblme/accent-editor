@@ -6,6 +6,7 @@ use super::atoms::{Macros, atoms, roomed};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
 use super::page::{Asked, Block, Footnote, Node, Side, footnotes, html_page, is_plate};
+use super::uri::outside_href;
 use crate::path::{parent_dir, resolve};
 use accent_drawio::html::{Tag, attributes};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
@@ -178,7 +179,15 @@ pub(crate) fn math_error(tex: &str, macros: &Macros) -> Option<String> {
 /// Render conflict sides in labelled `conflict-current`, `-base` and `-incoming` boxes without
 /// git markers, which markdown would otherwise misinterpret ([`html_page`]).
 pub fn to_html(text: &str, macros: &Macros) -> String {
-    write(&html_page(text, macros), Mode::Preview)
+    write(&html_page(text, macros), Mode::Preview { note: None })
+}
+
+/// [`to_html`] of the note at `note`, a vault path, its markdown links out of the vault going to
+/// `accent://open/` as they are written ([`outside_href`]): a web view resolves any other against
+/// the note's folder, which folds these back into the vault.
+pub fn to_html_of(text: &str, note: &str, macros: &Macros) -> String {
+    let mode = Mode::Preview { note: Some(note) };
+    write(&html_page(text, macros), mode)
 }
 
 /// The note at `note`, a vault path, as an exported file holds it, read outside the app: no line
@@ -220,8 +229,8 @@ fn without_scripts(html: &str) -> String {
 /// Who a page is written for.
 #[derive(Clone, Copy)]
 pub(crate) enum Mode<'a> {
-    /// The preview pane, in the app.
-    Preview,
+    /// The preview pane, in the app, of the vault's `note`, or of a text that is none.
+    Preview { note: Option<&'a str> },
     /// An exported file of a note in the vault directory `dir`, read outside the app.
     File { dir: &'a str },
 }
@@ -253,7 +262,7 @@ pub(crate) fn write(blocks: &[Block], mode: Mode) -> String {
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
     match mode {
-        Mode::Preview => html,
+        Mode::Preview { .. } => html,
         Mode::File { dir } => fetched(&without_scripts(&html), dir),
     }
 }
@@ -333,7 +342,7 @@ fn node_events<'a>(
     out: &mut Vec<Event<'a>>,
 ) {
     let html = |s: String| Event::Html(s.into());
-    let preview = matches!(mode, Mode::Preview);
+    let preview = matches!(mode, Mode::Preview { .. });
     // A link the app follows: in an exported file an anchor with no address, which keeps the
     // link's look but goes nowhere, as on paper.
     let ours = |class: &str, href: String| match preview {
@@ -374,6 +383,28 @@ fn node_events<'a>(
                 Some(false) => html("</a>".into()),
                 _ => ev.clone(),
             }),
+            (
+                Event::Start(Cm::Link {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                }),
+                Mode::Preview { note: Some(note) },
+            ) if let Some(outside) = outside_href(note, dest_url) => {
+                // The slashes encoded too, or the view would resolve the `..` between them.
+                let part = |s| percent_encode(s).replace('/', "%2F");
+                let href = match outside.split_once('#') {
+                    Some((path, at)) => format!("accent://open/{}#{}", part(path), part(at)),
+                    None => format!("accent://open/{}", part(&outside)),
+                };
+                out.push(Event::Start(Cm::Link {
+                    link_type: *link_type,
+                    dest_url: href.into(),
+                    title: title.clone(),
+                    id: id.clone(),
+                }));
+            }
             (
                 Event::Start(Cm::Image {
                     link_type,
@@ -434,7 +465,7 @@ fn node_events<'a>(
         } => {
             let src = match mode {
                 Mode::File { dir } => vault_src(dir, dest),
-                Mode::Preview => None,
+                Mode::Preview { .. } => None,
             };
             let mut attrs = format!(" alt=\"{}\"", esc_attr(alt));
             if !title.is_empty() {

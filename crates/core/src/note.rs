@@ -37,11 +37,11 @@ impl Syntax {
         }
     }
 
-    /// The preview's HTML of `text` ([`markdown::to_html`]).
-    pub fn to_html(self, text: &str, macros: &Macros) -> String {
+    /// The preview's HTML of `text`, the note at `rel` ([`markdown::to_html_of`]).
+    pub fn to_html(self, text: &str, rel: &str, macros: &Macros) -> String {
         match self {
-            Syntax::Markdown => markdown::to_html(text, macros),
-            Syntax::Org => org::to_html(text, macros),
+            Syntax::Markdown => markdown::to_html_of(text, rel, macros),
+            Syntax::Org => org::to_html_of(text, rel, macros),
         }
     }
 

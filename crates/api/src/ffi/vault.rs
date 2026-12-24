@@ -56,7 +56,7 @@ impl Vault {
     /// syntax, an `.org` file's org.
     pub fn to_html(&self, text: String, rel: String) -> String {
         let preamble = self.preamble.macros(&self.inner.root());
-        accent_core::note::Syntax::of(&rel).to_html(&text, &preamble)
+        accent_core::note::Syntax::of(&rel).to_html(&text, &rel, &preamble)
     }
 
     /// The vault root, as the walk canonicalised it.
@@ -305,9 +305,21 @@ impl Vault {
 
     /// Resolve `target`, falling back from [`Vault::resolve_link`] to its
     /// creation path on disk in unindexed trees, such as ignored `build/` or
-    /// `node_modules`. `None` means the file is absent.
+    /// `node_modules`. `None` means the file is absent. A path climbing out of the vault, one
+    /// from home and an absolute one that is no file from the vault's root are refused as outside
+    /// it, the phone reading nothing there.
     pub fn follow(&self, target: String) -> Answer<Option<String>> {
-        Ok(self.inner.follow(&target)?)
+        let absolute = target.starts_with('/');
+        // Never the vault's file its `..` would fold to.
+        let climbs = !absolute && !path::stays_inside("", &target);
+        let found = match climbs {
+            true => None,
+            false => self.inner.follow(&target)?,
+        };
+        if found.is_none() && (climbs || absolute || target.starts_with("~/")) {
+            return Err(crate::paths::outside(&target).into());
+        }
+        Ok(found)
     }
 
     // --------------------------------------------------------------------------- sync conflicts
@@ -531,6 +543,21 @@ mod tests {
                 "{file}"
             );
         }
+    }
+
+    /// A link out of the vault is refused as one, and an absolute path is the vault's own first.
+    #[test]
+    fn a_link_out_of_the_vault_is_said_to_be_one() {
+        let root = tempfile::tempdir().unwrap();
+        let index = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("x.md"), "").unwrap();
+        let v = opened(root.path(), index.path());
+        for out in ["notes/../../x.md", "~/x.md", "/etc/hosts"] {
+            let refused = v.follow(out.to_string()).unwrap_err().to_string();
+            assert_eq!(refused, format!("{out} is outside the vault"));
+        }
+        assert_eq!(v.follow("/x.md".into()).unwrap().as_deref(), Some("x.md"));
+        assert_eq!(v.follow("gone.md".into()).unwrap(), None);
     }
 
     #[test]

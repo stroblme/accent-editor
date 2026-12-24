@@ -309,4 +309,28 @@ mod tests {
         // A `#` in a folder's name is part of the path, not where the page's fragment begins.
         assert_eq!(base_uri("C#/Note.md"), "accent://file/C%23/");
     }
+
+    /// A rendered link out of the vault opens as it is written, the web view resolving nothing of
+    /// it, and one that stays inside is left to the view.
+    #[test]
+    fn a_rendered_link_out_of_the_vault_opens_as_written() {
+        let href = |src: &str| -> String {
+            let html = crate::markdown::to_html_of(src, "notes/a.md", &Default::default());
+            let href = html.split("href=\"").nth(1).unwrap();
+            href.split('"').next().unwrap().to_string()
+        };
+        for (dest, out) in [
+            ("../../my%20p.pdf#page=2", "notes/../../my p.pdf#page=2"),
+            ("~/x.md#A%20b", "~/x.md#A b"),
+            ("/x/y.md", "/x/y.md"),
+        ] {
+            let uri = href(&format!("[x]({dest})"));
+            assert!(!uri["accent://open/".len()..].contains('/'), "{uri}");
+            assert_eq!(
+                click(&uri, "accent://file/notes/"),
+                Click::Open(out.to_string())
+            );
+        }
+        assert_eq!(href("[x](../b.md)"), "../b.md");
+    }
 }

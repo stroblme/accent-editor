@@ -33,7 +33,7 @@ pub use from_html::{formatted, from_html, link_destination};
 pub use frontmatter::is_tag_char;
 /// What an org page is built and written with (`crate::org`).
 pub(crate) use html::{Mode, formulas_in, math_error, write};
-pub use html::{math_errors, mathml, to_html, to_html_file};
+pub use html::{math_errors, mathml, to_html, to_html_file, to_html_of};
 /// What org's file links share with a markdown link's path (`crate::org`).
 pub(crate) use links::{Moved, path_key};
 pub use links::{
