@@ -88,3 +88,26 @@ fn a_half_written_opened_file_waits_for_its_writer() {
     assert!(f.wait(changed).is_some());
     assert_eq!(f.vault.search("census", 10, false).unwrap().len(), 1);
 }
+
+/// An opened file's folder removed and made again is watched again. Depends on real inotify
+/// events.
+#[test]
+fn a_folder_made_again_has_its_opened_file_told_of() {
+    let f = Fixture::open(VaultConfig::default());
+    f.write("sub/Note.md", "one\n");
+    f.vault.keep_opened("sub/Note.md").unwrap();
+    let written = |e: &Event| matches!(e, Event::FileWritten { rel, .. } if rel == "sub/Note.md");
+    f.write("sub/Note.md", "two\n");
+    assert!(f.wait(written).is_some());
+
+    std::fs::remove_dir_all(f.vault.root().join("sub")).unwrap();
+    let gone = |e: &Event| matches!(e, Event::FileRemoved(rel) if rel == "sub");
+    assert!(f.wait(gone).is_some());
+    let mut n = 0;
+    let told = || {
+        n += 1;
+        f.write("sub/Note.md", &format!("again {n}\n"));
+        wait_for(&f.events, written, Duration::from_millis(500)).is_some()
+    };
+    assert!(poll_until(told, BUDGET), "never told of again");
+}

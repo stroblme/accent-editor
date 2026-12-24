@@ -875,6 +875,7 @@ impl Worker {
         ) {
             self.fail("watching the vault", e);
         }
+        self.opened.watch_again();
         // Said once, as a failure is: a polled vault hears of a change up to 2 s late, and the
         // budget is the reader's to raise.
         if let Some(notice) = self.watcher.as_ref().and_then(Watcher::polling)

@@ -11,7 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind, RenameMode};
@@ -32,23 +32,27 @@ pub enum News {
 
 /// The watch on the opened files' folders. Dropping it ends its thread, and with it the last
 /// use of `tell`.
-///
-/// ponytail: the folder of a closed tab stays watched, and one removed and made again is watched
-/// again with the next file opened there; both matter once somebody opens thousands of folders.
 pub struct Opened {
     files: Files,
-    /// Made with the first file, so a vault nobody opens a tab in takes no inotify instance.
-    watcher: Mutex<Option<RecommendedWatcher>>,
+    watcher: Arc<Folders>,
     tell: Arc<dyn Fn(News) + Send + Sync>,
     patience: Duration,
 }
 
+/// The watch itself, made with the first file, so a vault nobody opens a tab in takes no inotify
+/// instance.
+type Folders = Mutex<Option<RecommendedWatcher>>;
+
 impl Opened {
     /// `tell` runs on a thread of the watch's own and must return promptly.
     pub fn new(tell: impl Fn(News) + Send + Sync + 'static) -> Opened {
+        let watcher = Arc::default();
         Opened {
-            files: Files::default(),
-            watcher: Mutex::default(),
+            files: Files {
+                watcher: Arc::downgrade(&watcher),
+                ..Files::default()
+            },
+            watcher,
             tell: Arc::new(tell),
             patience: PATIENCE,
         }
@@ -88,6 +92,30 @@ impl Opened {
         }
     }
 
+    /// Tell of the file opened as `rel` no more, and let go of a folder with no other opened file
+    /// in it.
+    pub fn remove(&self, rel: &str) {
+        let mut watcher = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut files = self.files.lock();
+        let closed: Vec<_> = files
+            .extract_if(|_, file| file.rels.remove(rel) && file.rels.is_empty())
+            .collect();
+        for dir in closed.iter().filter_map(|(at, _)| at.parent()) {
+            if let Some(watcher) = &mut *watcher
+                && !files.keys().any(|at| at.parent() == Some(dir))
+            {
+                // One removed meanwhile took its watch with it.
+                let _ = watcher.unwatch(dir);
+            }
+        }
+        drop((files, watcher));
+        for (_, file) in closed {
+            if let Write::Going { owed, .. } = file.write {
+                owed.into_iter().map(News::Due).for_each(&*self.tell);
+            }
+        }
+    }
+
     fn start(&self) -> notify::Result<RecommendedWatcher> {
         let (tx, rx) = channel();
         let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
@@ -110,7 +138,11 @@ impl Opened {
 /// The opened files, by the path the kernel's events name them with: their folder's one real path
 /// and their name.
 #[derive(Clone, Default)]
-pub struct Files(Arc<Mutex<HashMap<PathBuf, File>>>);
+pub struct Files {
+    files: Arc<Mutex<HashMap<PathBuf, File>>>,
+    /// The watch on their folders, which goes with its [`Opened`].
+    watcher: Weak<Folders>,
+}
 
 #[derive(Default)]
 struct File {
@@ -157,7 +189,25 @@ fn step(kind: EventKind) -> Option<Step> {
 
 impl Files {
     fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, File>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Watch the files' folders again, for one that was removed, which took its watch with it, and
+    /// is back.
+    pub fn watch_again(&self) {
+        let Some(watcher) = self.watcher.upgrade() else {
+            return;
+        };
+        let mut watcher = watcher.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(watcher) = &mut *watcher else {
+            return;
+        };
+        let folder = |at: &PathBuf| at.parent().map(Path::to_path_buf);
+        let folders: BTreeSet<PathBuf> = self.lock().keys().filter_map(folder).collect();
+        for dir in folders {
+            // One still gone is watched as it comes back.
+            let _ = watcher.watch(&dir, RecursiveMode::NonRecursive);
+        }
     }
 
     /// Whether news of a change at `path` is to be dropped, the file being written still:
@@ -347,6 +397,35 @@ mod tests {
 
         drop(log);
         assert_eq!(told(&dir, &rx), [News::Written("a.md".into())]);
+    }
+
+    /// A folder is let go of with the last file opened in it, once the news kept back is out, and
+    /// watched again with the next.
+    #[test]
+    fn a_folder_is_watched_until_its_last_file_is_closed() {
+        let (dir, opened, rx) = opened(BUDGET);
+        let (a, b) = (dir.path().join("a.md"), dir.path().join("b.md"));
+        // Letting go of a folder fails where nothing watches it.
+        let watched = || {
+            let folder = dir.path().canonicalize().unwrap();
+            let mut watcher = opened.watcher.lock().unwrap();
+            watcher.as_mut().unwrap().unwatch(&folder).is_ok()
+        };
+        opened.remove("a.md");
+        std::fs::write(&a, "closed").unwrap();
+        assert_eq!(told(&dir, &rx), []);
+
+        let mut writer = std::fs::File::create(&b).unwrap();
+        writer.write_all(b"half").unwrap();
+        until(|| opened.files().holds(&b));
+        opened.remove("b.md");
+        assert_eq!(rx.recv_timeout(BUDGET), Ok(News::Due(b.clone())));
+        assert!(!watched());
+
+        drop(writer);
+        opened.add("b.md", &b);
+        assert_eq!(told(&dir, &rx), []);
+        assert!(watched());
     }
 
     /// A write through a symlink lands in the target's folder, and one to the target is news of

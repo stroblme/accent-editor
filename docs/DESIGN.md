@@ -137,6 +137,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The news names the etag the write left, so a tab knows its own save by it without a look at the disk and any other write is read once, however many events a rename makes of it.
   A write took about 400 ms to show and takes 2 to 5 ms now, during a walk too, which it used to wait out, and 0.16 s in a note of 900 KB (measured 2026-12-24).
   News of a file written to but not closed yet waits for the close, on its way to the index too, so nothing is shown half of one.
+  A folder's watch goes with the last tab open on a file in it, and a folder removed and made again is watched again.
   A file kept open for longer than two seconds, as a log is, is told of by the vault's watcher with each write from then on, until it is closed.
   macOS does not tell of a close, so there a write shows after the debounce as before, and so it does where inotify refuses this watch, in a polled vault after the next poll.
   An image is read again on the index's news, and a PDF once it has been left alone, since the tools that build one write it several times.

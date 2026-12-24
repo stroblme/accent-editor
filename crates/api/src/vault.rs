@@ -495,6 +495,8 @@ methods! {
     /// restarts (`Index::keep_opened`). Tells of it as it is written, too
     /// ([`Event::FileWritten`]).
     keep_opened(rel: ref str) -> ();
+    /// Tell of `rel` as it is written no more, no tab having it open now. The index keeps it.
+    forget_opened(rel: ref str) -> ();
     /// Rescan one folder for missed watcher events (Reload);
     /// [`rescan`](Vault::rescan) scans the whole vault.
     rescan_dir(dir: ref str) -> ();

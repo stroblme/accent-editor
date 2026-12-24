@@ -48,6 +48,7 @@ impl App {
                 self.rekind(tab);
             }
             self.watch_folder_of(&moved);
+            self.closed_file(&key);
             // A file still on its way is read again under its new name: the read in flight
             // finds no tab under the old one when it lands.
             if let Doc::Loading(held) = &doc
@@ -147,6 +148,31 @@ impl App {
                 && let Err(e) = vault.watch_unindexed(&[dir])
             {
                 tracing::debug!("watching a document's folder: {e:#}");
+            }
+        });
+    }
+
+    /// Let go of the watch that told of file `key` as it was written, once no tab has it open.
+    pub(crate) fn closed_file(self: &Rc<Self>, key: &str) {
+        let open = |app: &App, key: &str| {
+            (app.docs().iter().filter_map(Doc::file)).any(|file| file == key)
+        };
+        let Some(vault) = self.vault().cloned() else {
+            return;
+        };
+        if doc::is_loose_key(key) || open(self, key) {
+            return;
+        }
+        let (weak, key) = (Rc::downgrade(self), key.to_string());
+        glib::spawn_future_local(async move {
+            let asked = key.clone();
+            let forget = move || vault.forget_opened(&asked);
+            if let Some(Err(e)) = crate::work::off_thread("letting go", forget).await {
+                tracing::debug!("letting go of a closed file: {e:#}");
+            }
+            // Opened again meanwhile, its new watch may be the one let go of.
+            if let Some(app) = weak.upgrade().filter(|app| open(app, &key)) {
+                app.watch_folder_of(&key);
             }
         });
     }

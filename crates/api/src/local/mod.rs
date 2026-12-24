@@ -282,6 +282,14 @@ impl Local {
         Ok(())
     }
 
+    /// See [`Vault::forget_opened`](crate::Vault::forget_opened).
+    pub fn forget_opened(&self, rel: &str) -> Result<()> {
+        if let Some(opened) = &self.opened {
+            opened.remove(rel);
+        }
+        Ok(())
+    }
+
     pub fn unwatch_unindexed(&self, dirs: &[String]) -> Result<()> {
         self.post(Msg::WatchUnindexed(dirs.to_vec(), false));
         Ok(())

@@ -717,8 +717,12 @@ impl App {
             Some(doc) => self.nav.borrow_mut().release(&doc.key(), |_| None),
             None => {}
         }
+        let file = self.doc_for_page(page).and_then(|doc| doc.file());
         self.docs.borrow_mut().retain(|d| d.page() != page);
         self.pinned.borrow_mut().retain(|p| p != page);
+        if let Some(file) = file {
+            self.closed_file(&file);
+        }
         self.sync_active();
         self.save_session_soon();
     }
