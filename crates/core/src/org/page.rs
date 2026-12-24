@@ -20,7 +20,8 @@ use super::{
 };
 use crate::markdown::{
     Align, Asked, Block, Cell, LinkKind, Macros, Mode, Node, Part, Style, cut, declare,
-    definitions, formulas, is_image, math_error, parts, percent_encode, pixels, split, write,
+    definitions, followed_anchor, formulas, is_image, math_error, parts, percent_encode, pixels,
+    split, write,
 };
 use crate::path::parent_dir;
 use pulldown_cmark::{
@@ -894,7 +895,14 @@ impl<'a> Page<'a> {
                 return self.close(TagEnd::Image, r);
             }
             LinkKind::Markdown => match anchor {
-                Some(a) => format!("{}#{}", percent_encode(&read.target), percent_encode(a)),
+                Some(a) => {
+                    let anchor = followed_anchor(a, read.alias.as_deref());
+                    format!(
+                        "{}#{}",
+                        percent_encode(&read.target),
+                        percent_encode(&anchor)
+                    )
+                }
                 None => percent_encode(&read.target),
             },
             _ => match anchor.map(Search::of) {
@@ -1401,6 +1409,13 @@ Left out.
         let task = "<input disabled=\"\" type=\"checkbox\"/>\ntask";
         assert!(h.contains(task), "{h}");
         assert!(h.contains(",* star\n* head\n,,,* three\n,#+key\n"), "{h}");
+    }
+
+    #[test]
+    fn a_file_link_to_a_pdf_selection_carries_its_text() {
+        let h = bare("[[file:a.pdf::page=1&selection=0,0,0,2][50% b]] [[file:a.org::*B c][b]]\n");
+        let quoted = "a.pdf#page%3D1%26selection%3D0%2C0%2C0%2C2%7C50%25%20b";
+        assert!(h.contains(quoted) && h.contains("a.org#B%20c\""), "{h}");
     }
 
     #[test]

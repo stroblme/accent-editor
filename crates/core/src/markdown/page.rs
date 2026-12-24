@@ -12,7 +12,8 @@ use super::blocks::block_ids;
 use super::frontmatter::scan_tags;
 use super::html::mathml;
 use super::links::{
-    followed_anchor, heading_named, is_image, pdf_anchor, percent_decode, slugs, wiki_target,
+    followed_anchor, heading_named, is_external, is_image, pdf_anchor, percent_decode,
+    percent_encode, slugs, wiki_target,
 };
 use super::options;
 use super::spans::list_marker;
@@ -736,22 +737,26 @@ impl<'a> Builder<'a> {
         self.nodes.push((node, bytes));
     }
 
-    /// The wikilink or embed `quoting` names, its anchor given the text its alias quotes, as
-    /// following it carries it ([`followed_anchor`]).
+    /// The link or embed `quoting` names, its anchor given the text its alias quotes, as
+    /// following it carries it ([`followed_anchor`]), encoded in a markdown link's address.
     fn quote(&mut self, quoting: Option<(usize, String)>) {
         let Some((at, alias)) = quoting else {
             return;
         };
-        if let Node::WikiLink {
-            anchor: Some(anchor),
-            ..
-        }
-        | Node::Embed {
-            anchor: Some(anchor),
-            ..
-        } = &mut self.nodes[at].0
-        {
-            *anchor = followed_anchor(anchor, Some(&alias));
+        match &mut self.nodes[at].0 {
+            Node::WikiLink {
+                anchor: Some(anchor),
+                ..
+            }
+            | Node::Embed {
+                anchor: Some(anchor),
+                ..
+            } => *anchor = followed_anchor(anchor, Some(&alias)),
+            Node::Event(Event::Start(Cm::Link { dest_url, .. })) if !alias.is_empty() => {
+                let quoted = percent_encode(&format!("|{alias}"));
+                *dest_url = format!("{dest_url}{quoted}").into();
+            }
+            _ => {}
         }
     }
 
@@ -875,8 +880,8 @@ impl<'a> Builder<'a> {
         // What the wikilink just opened shows in place of the parser's one text, its target as
         // written: none for one with an alias, whose text is the alias.
         let mut wiki_text: Option<String> = None;
-        // The wikilink or embed of a PDF selection just opened, by its node, and the text its
-        // alias quotes so far, which following it carries ([`Builder::quote`]).
+        // The link or embed of a PDF selection just opened, by its node, and the text its alias
+        // quotes so far, which following it carries ([`Builder::quote`]).
         let mut quoting: Option<(usize, String)> = None;
         let selection = |anchor: Option<&str>| {
             (anchor.and_then(pdf_anchor)).is_some_and(|at| at.selection.is_some())
@@ -982,17 +987,23 @@ impl<'a> Builder<'a> {
                 Event::Start(Cm::Link { ref dest_url, .. }) => {
                     if dest_url.starts_with('#') {
                         self.anchors.push(self.nodes.len());
+                    } else if !is_external(dest_url)
+                        && let Some((_, anchor)) = dest_url.split_once('#')
+                        && selection(Some(&percent_decode(anchor)))
+                    {
+                        quoting = Some((self.nodes.len(), String::new()));
                     }
                     link_ours.push(false);
                     self.push(Node::Event(ev), bytes);
                 }
-                Event::End(TagEnd::Link) => match link_ours.pop() {
-                    Some(true) => {
-                        self.quote(quoting.take());
-                        self.push(Node::LinkEnd, bytes)
-                    }
-                    _ => self.push(Node::Event(ev), bytes),
-                },
+                Event::End(TagEnd::Link) => {
+                    self.quote(quoting.take());
+                    let end = match link_ours.pop() {
+                        Some(true) => Node::LinkEnd,
+                        _ => Node::Event(ev),
+                    };
+                    self.push(end, bytes)
+                }
                 Event::Start(Cm::Image {
                     link_type: LinkType::WikiLink { has_pothole },
                     ref dest_url,

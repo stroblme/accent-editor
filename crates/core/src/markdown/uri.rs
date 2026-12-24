@@ -211,6 +211,50 @@ mod tests {
         );
     }
 
+    /// So does a markdown link's, however its text is styled and its address written, while one on
+    /// the web, to a page alone or without text keeps its address.
+    #[test]
+    fn a_rendered_markdown_link_to_a_selection_opens_with_its_text() {
+        let href = |src: &str| -> String {
+            let html = crate::markdown::to_html(src, &Default::default());
+            let href = html.split("href=\"").nth(1).unwrap();
+            href.split('"').next().unwrap().replace("&amp;", "&")
+        };
+        let at = "page=1&selection=0,0,0,5";
+        for (src, text) in [
+            (
+                format!("[50% of \"C#\" *&* `a|b` café](<../my paper.pdf#{at}>)"),
+                "50% of \"C#\" & a|b café",
+            ),
+            (
+                format!("[Hello][p]\n\n[p]: ../my%20paper.pdf#{at}"),
+                "Hello",
+            ),
+        ] {
+            let link = &crate::markdown::analyze(&src).links[0];
+            assert_eq!(
+                link.alias.as_deref(),
+                Some(text),
+                "as Ctrl+click carries it"
+            );
+            assert_eq!(
+                click(
+                    &format!("accent://file/{}", &href(&src)[3..]),
+                    "accent://file/d/"
+                ),
+                Click::Open(format!("my paper.pdf#{at}|{text}"))
+            );
+        }
+        for dest in [
+            format!("https://x.org/p.pdf#{at}"),
+            "p.pdf#page=1".into(),
+            "n.md#Head".into(),
+        ] {
+            assert_eq!(href(&format!("[Hello]({dest})")), dest);
+        }
+        assert_eq!(href(&format!("[](p.pdf#{at})")), format!("p.pdf#{at}"));
+    }
+
     #[test]
     fn an_anchor_into_the_page_on_screen_stays_on_it() {
         let page = "accent://file/Notes/";
