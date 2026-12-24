@@ -336,7 +336,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A name nothing declares, a field, an environment variable or a method a macro writes out, is answered with the lines it is written on, a field with its type, and only one the vault holds nowhere is said not to be declared.
   A file's name or the tail of its path finds the file as its whole path does, and of several files so named those holding the most of the question's other words are shown and the rest named.
   Of a name's declarations the three nearest the question's other names, files and words are followed and the rest named with their lines, and a keyword before a name keeps those of its kind (`fn form`).
-  A question in plain words is answered by the places that hold the most of it together, its rarer words weighing more, be that a few lines in a row or a declaration's name, its file's name and the doc comment above it.
+  A question in plain words is answered by the places that hold the most of it together, its rarer words weighing more, be that a few lines in a row or a declaration with the doc comment above it, its name counting twice and a long body less.
+  Where it asks how, when or who, a function goes before a type that holds as much.
+  The outline of a long file names the declarations nearest the question instead of its first ones.
   So one common word never leads the answer, and a capitalised word of a sentence (`Open`), which may be a name as well, counts as the word it is.
   The best declarations that hold half of such a question are followed one step, to what calls them and what they call, but for one whose name is a plain word (`end`), which is written everywhere.
   A test or a drill counts half of what the code it tests does, unless the question asks for a test, a drill or a bench.

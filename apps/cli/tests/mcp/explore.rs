@@ -675,3 +675,24 @@ fn explore_asks_the_language_server_when_precise() {
     }
     c.close();
 }
+
+/// What a declaration's body says counts for it: the function that answers stands on the card of a
+/// long file, not its first types, and the outline names it.
+#[test]
+fn explore_shows_the_declaration_whose_body_answers() {
+    let scratch = Scratch::new("bodies");
+    let mut code = "/// A swarm.\nstruct Swarm;\n\nenum Queen {\n    Old,\n}\n\n".to_string();
+    for n in 0..12 {
+        code += &format!("fn step_{n}() -> u8 {{\n    {n}\n}}\n\n");
+    }
+    code += "fn settle(hive: &Hive) {\n    let empty = hive.frames();\n    // The old queen \
+             leaves.\n    empty.close();\n    // Before the winter.\n    empty.seal();\n}\n";
+    std::fs::write(scratch.dir.join("vault/hive.rs"), code).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let query = "what happens to an empty swarm when the queen leaves before winter";
+    let answer = c.call("explore", json!({ "query": query })).0.remove(0);
+    assert!(answer.contains("56\tfn settle(hive: &Hive) {"), "{answer}");
+    assert!(answer.contains("  56  fn settle\n  +"), "{answer}");
+    c.close();
+}

@@ -31,8 +31,9 @@ const CANDIDATES: usize = 40;
 /// Passage length and maximum passages per card.
 const PASSAGE: usize = 3;
 const PASSAGES: usize = 6;
-/// Characters past which a passage weighs less.
+/// Characters past which a passage and a declaration's body weigh less.
 const WORDY: f64 = 400.0;
+const BODY: f64 = 1_500.0;
 /// Limits for files named by a card or line and for likely cards.
 const SHOWN: usize = 20;
 const CARDED: usize = 6;
@@ -42,6 +43,9 @@ const SEEDS: usize = 8;
 const WORD_SEEDS: usize = 3;
 /// The share of the question a declaration holds to be followed as if the question named it.
 const DESCRIBED: f64 = 0.5;
+/// Declarations a card shows for what they hold, and what of the best one's share each holds.
+const BEST: usize = 4;
+const CLOSE: f64 = 0.85;
 /// What of the best file's share a file holds at least to get a card.
 const THIN: f64 = 0.6;
 /// What a file named, by its path, a declaration, a phrase or its title, scores at least.
@@ -95,6 +99,9 @@ const USES: &[&str] = &[
     "used",
     "uses",
 ];
+
+/// Words that ask what code does, which a function answers sooner than a type.
+const ASKING: &[&str] = &["how", "what", "when", "where", "which", "who", "why"];
 
 /// The start of a word asking for tests, or for the drills that `bench` folders hold.
 const TESTS: &[&str] = &["test", "drill", "bench"];
@@ -167,6 +174,8 @@ struct Found {
     title: Option<String>,
     /// The declarations in it to show: named in the question, or calling or called by one.
     symbols: Vec<CodeSymbol>,
+    /// The lines of the declarations that hold the most of the question, which its outline names.
+    nearest: Vec<u32>,
 }
 
 pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
@@ -788,7 +797,7 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
         }
         // Those the question describes are followed as ones it names, where it names nothing, but
         // for one whose name is a plain word, `end`, which is written everywhere.
-        let held = passages(s, &q.words, &candidates, &mut found)?;
+        let held = passages(s, q, &candidates, &mut found)?;
         if seeds.is_empty() && q.quoted.is_empty() && q.pins.is_empty() {
             let best = held.into_iter().take(WORD_SEEDS).map(|(_, sym)| sym);
             let telling = best.filter(|c| codey(&c.name));
@@ -843,16 +852,19 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
 }
 
 /// Score candidates by the share of the question they hold in one place, the rarer of its words
-/// weighing more: in [`PASSAGE`] lines, or in a declaration's name and the doc comment above it,
-/// each with the file's path. Retain the lines and the declarations of the best places, and return
-/// the declarations holding [`DESCRIBED`] of the question, the best first. A test or a drill weighs
-/// half what the code it tests does, unless the question asks for one.
+/// weighing more: in [`PASSAGE`] lines, or in a declaration, its name counting twice and a long
+/// body less, each with the file's path. Retain the lines and the declarations of the best places,
+/// and return the declarations whose name and doc comment hold [`DESCRIBED`] of the question, the
+/// best first. A test or a drill weighs half what the code it tests does, unless the question asks
+/// for one, and what does nothing, a type or a const, less where it asks how or who.
 fn passages(
     s: &Shared,
-    words: &[String],
+    q: &Query,
     candidates: &[String],
     found: &mut HashMap<String, Found>,
 ) -> Result<Vec<(f64, CodeSymbol)>, String> {
+    let words = &q.words;
+    let asking = q.whole.split(' ').any(|w| ASKING.contains(&w));
     let weight = s.vault.word_weights(words).map_err(fail)?;
     // By the root of it, so that several words together say more than a rare one alone, and one
     // that every file holds still something.
@@ -921,31 +933,50 @@ fn passages(
             })
             .collect();
         // A declaration that says one word of several says nothing of the question.
-        let mut heads: Vec<(f64, &CodeSymbol)> = (declared.iter())
-            .filter(|c| (c.line as usize) <= lines.len())
-            .map(|c| {
-                (
-                    held(&lines[doc_start(&all, c.line as usize) - 1..c.line as usize]),
-                    c,
-                )
-            })
-            .filter(|(m, _)| m.count_ones() as usize >= words.len().min(2))
-            .map(|(m, c)| {
-                let named = share(mask(&c.name, words) | path);
-                (less(drill || c.test) * (share(m | path) + named), c)
-            })
-            .collect();
+        let telling = |m: u32| m.count_ones() as usize >= words.len().min(2);
+        let mut heads: Vec<(f64, &CodeSymbol)> = Vec::new();
+        for (i, c) in declared.iter().enumerate() {
+            let (line, end) = (c.line as usize, (c.end_line as usize).min(lines.len()));
+            if line > end {
+                continue;
+            }
+            let less = less(drill || c.test)
+                * if asking && !c.kind.callable() {
+                    0.75
+                } else {
+                    1.0
+                };
+            let named = share(mask(&c.name, words) | path);
+            let head = held(&lines[doc_start(&all, line) - 1..line]);
+            let said = share(head | path);
+            if telling(head) && less * (said + named) >= DESCRIBED {
+                described.push((less * (said + named), c.clone()));
+            }
+            // What is in a type or a module is said by its own declarations.
+            let outer = (declared.get(i + 1)).is_some_and(|n| n.byte_start < c.byte_end);
+            let body = if outer {
+                head
+            } else {
+                head | held(&lines[line - 1..end])
+            };
+            let long = (BODY / (c.byte_end - c.byte_start).max(1) as f64).min(1.0);
+            let holds = said.max(share(body | path) * long.powf(0.25));
+            if telling(body) {
+                heads.push((less * (holds + named), c));
+            }
+        }
         heads.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let best = windows.iter().copied().fold(0.0, f64::max);
-        let best = heads.first().map_or(best, |(head, _)| best.max(*head));
+        let line = windows.iter().copied().fold(0.0, f64::max);
+        let best = heads.first().map_or(line, |(head, _)| line.max(*head));
         let Some(e) = found.get_mut(rel).filter(|_| best > 0.0) else {
             continue;
         };
         e.score += 2.0 * best;
         e.best = best;
         e.hits = lines.iter().filter(|&&m| m != 0).count();
+        e.nearest = heads.iter().take(LIST).map(|(_, c)| c.line).collect();
         let mut top: Vec<usize> = (0..lines.len())
-            .filter(|&i| lines[i] != 0 && windows[i] >= 0.75 * best)
+            .filter(|&i| lines[i] != 0 && windows[i] >= 0.75 * line)
             .collect();
         top.sort_by(|a, b| windows[*b].total_cmp(&windows[*a]));
         for i in top.into_iter().take(PASSAGES) {
@@ -953,11 +984,9 @@ fn passages(
             e.lines
                 .extend((i..end).filter(|&j| lines[j] != 0).map(|j| j + 1));
         }
-        heads.retain(|(head, _)| *head >= 0.75 * best);
+        heads.retain(|(head, _)| *head >= CLOSE * best);
         e.symbols
-            .extend(heads.iter().take(PASSAGES).map(|(_, c)| (*c).clone()));
-        let heads = heads.into_iter().filter(|(head, _)| *head >= DESCRIBED);
-        described.extend(heads.map(|(head, c)| (head, c.clone())));
+            .extend(heads.iter().take(BEST).map(|(_, c)| (*c).clone()));
     }
     described.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(described)
@@ -1083,10 +1112,14 @@ fn card(s: &Shared, rel: &str, f: &Found, cap: usize, whole: bool) -> Result<Str
         Some(_) => s.vault.file_symbols(rel).map_err(fail)?,
         None => Vec::new(),
     };
-    let outline = symbols
-        .iter()
-        .map(|c| format!("{}  {} {}", c.line, c.kind.label(), graph::label(c)));
-    list(&mut out, "Outline", outline.collect(), max);
+    // Those nearest the question, else the first.
+    let near = |c: &&CodeSymbol| whole || f.nearest.is_empty() || f.nearest.contains(&c.line);
+    let mut outline: Vec<String> = (symbols.iter().filter(near).take(max))
+        .map(|c| format!("{}  {} {}", c.line, c.kind.label(), graph::label(c)))
+        .collect();
+    let more = symbols.len() - outline.len();
+    outline.extend((more > 0).then(|| format!("+{more} more")));
+    list(&mut out, "Outline", outline, usize::MAX);
     let links = s.vault.links_from(rel).map_err(fail)?;
     let links = links
         .into_iter()
@@ -1118,7 +1151,7 @@ fn card(s: &Shared, rel: &str, f: &Found, cap: usize, whole: bool) -> Result<Str
             let long = if f.asked { SYMBOL_ASKED } else { SYMBOL };
             let ranges = match none {
                 true => shown_lines(all.len(), &heads, &ranked),
-                false => code_lines(&all, &symbols, &f.symbols, &lines, long),
+                false => code_lines(&all, &symbols, &f.symbols, &ranked, long),
             };
             fitting(ranges, &all, &lines, room)
         }
@@ -1234,13 +1267,13 @@ fn shown_lines(len: usize, heads: &[usize], found: &[usize]) -> Vec<RangeInclusi
 
 /// Choose 1-based ranges for named declarations and matches, including preceding docs and
 /// attributes, in the order they matter: the declarations `show` names first, in its order, then
-/// those the matches are in, then the matches outside any. Abbreviate declarations of more than
-/// `long` lines and show context for unmatched lines.
+/// those the matches are in, the best match first, then the matches outside any. Abbreviate
+/// declarations of more than `long` lines and show context for unmatched lines.
 fn code_lines(
     all: &[&str],
     symbols: &[CodeSymbol],
     show: &[CodeSymbol],
-    found: &BTreeSet<usize>,
+    found: &[usize],
     long: usize,
 ) -> Vec<RangeInclusive<usize>> {
     let len = all.len();
@@ -1266,10 +1299,9 @@ fn code_lines(
             continue;
         }
         ranges.push(start..=line + HEAD);
-        for &n in found.range(line..=end) {
+        for &n in found.iter().filter(|n| (line..=end).contains(n)) {
             ranges.push(n.saturating_sub(AROUND).max(line)..=(n + AROUND).min(end));
         }
-        ranges.push(end..=end);
     }
     ranges.extend(loose);
     if ranges.is_empty() {
