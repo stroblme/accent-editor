@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use accent_core::markdown;
 use accent_core::note::Syntax;
-use accent_core::path::is_under;
+use accent_core::path::{is_note, is_org, is_under};
 
 use super::{Local, Msg, applied};
 use crate::paths::{conflict_moved, conflict_pairs};
@@ -67,14 +67,14 @@ impl Local {
     /// Apply [`RenamePlan`] in order, stopping moves at the first failure. A file's
     /// sync conflict copies go along under its new name, by which they are found;
     /// one that cannot is reported as failed. With `update`, rewrite links for
-    /// completed moves and apply import edits. Fail the call only before any
-    /// move; report partial results thereafter.
+    /// completed moves, in the conflict copies too, and apply import edits. Fail
+    /// the call only before any move; report partial results thereafter.
     /// [`crate::vault::MOVE_BOUND`] limits caller waiting, not host work: after
     /// files move, interrupted link rewrites cannot be resumed.
     pub fn rename(&self, plan: &RenamePlan, update: bool) -> Result<RenameReport> {
         // Which file each link names is a question only the index can answer, and only while it
         // still describes the vault as it was: ask before the first move.
-        let (mut files, targets) = match update {
+        let (mut files, mut targets) = match update {
             true => (
                 self.moved_files(&plan.moves)?,
                 self.link_targets(&plan.rewrites)?,
@@ -82,6 +82,21 @@ impl Local {
             false => Default::default(),
         };
         let mut copies = conflict_pairs(&self.index())?;
+        // The index holds no links of a conflict copy, so the paths it spells are read out of it.
+        let mut relinked = Vec::new();
+        let linking = |rel: &str| update && (is_note(rel) || is_org(rel));
+        for (_, copy) in copies.iter().filter(|(rel, _)| linking(rel)) {
+            let text = self.read(copy).map(|(text, _)| text);
+            match text.and_then(|text| self.path_targets(copy, &text)) {
+                Ok(named) => {
+                    for (key, file) in named {
+                        targets.entry(key).or_insert(file);
+                    }
+                    relinked.push(copy.clone());
+                }
+                Err(e) => tracing::warn!("reading the links of {copy}: {e:#}"),
+            }
+        }
         copies.retain(|(_, copy)| plan.moves.iter().all(|(from, _)| from != copy));
         let mut report = RenameReport::default();
         for (from, to) in &plan.moves {
@@ -95,7 +110,10 @@ impl Local {
                     continue;
                 };
                 match self.move_one(copy, &now) {
-                    Ok(()) => report.moved.push((copy.clone(), now)),
+                    Ok(()) => {
+                        files.insert(copy.clone(), now.clone());
+                        report.moved.push((copy.clone(), now));
+                    }
                     Err(e) => {
                         tracing::warn!("moving the conflict copy {copy}: {e:#}");
                         report.failed.push((copy.clone(), format!("{e:#}")));
@@ -108,7 +126,7 @@ impl Local {
         }
         // A link to a file that is still where it was is not stale.
         files.retain(|old, _| report.moved.iter().any(|(from, _)| is_under(old, from)));
-        for rel in &plan.rewrites {
+        for rel in plan.rewrites.iter().chain(&relinked) {
             let now = files.get(rel).unwrap_or(rel);
             match self.rewrite_one(rel, now, &targets, &files) {
                 Ok(true) => report.rewritten.push(now.clone()),

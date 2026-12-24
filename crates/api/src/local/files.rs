@@ -1157,6 +1157,48 @@ mod tests {
         }
     }
 
+    /// The paths a conflict copy spells go on naming what they named, as its note's do and only
+    /// when the note's are updated: moved beside its note, in a folder moved with both, and
+    /// staying where it is while a file both link to moves.
+    #[test]
+    fn a_rename_keeps_a_conflict_copys_links_as_its_notes() {
+        let f = vault_of(&[
+            ("Note.md", "[b](b.md)\n"),
+            (CONFLICT, "[b](b.md) [c](c.md) [web](https://e.org/b.md)\n"),
+            ("b.md", "b\n"),
+            ("c.md", "c\n"),
+        ]);
+        let marked = |name: &str| CONFLICT.replacen("Note", name, 1);
+        for dir in ["sub", "deep"] {
+            std::fs::create_dir(f.vault.root().join(dir)).unwrap();
+        }
+        let rename = |from: &str, to: &str, update| {
+            let plan = f.vault.plan_moves(&one(from, to)).unwrap();
+            assert!(!plan.rewrites.iter().any(|rel| rel.contains("conflict")));
+            let report = f.vault.rename(&plan, update).unwrap();
+            assert_eq!((report.not_moved, report.failed), (None, vec![]));
+        };
+
+        rename("Note.md", "sub/Note.md", true);
+        assert_eq!(f.read("sub/Note.md"), "[b](../b.md)\n");
+        assert_eq!(
+            f.read(&marked("sub/Note")),
+            "[b](../b.md) [c](../c.md) [web](https://e.org/b.md)\n"
+        );
+        rename("sub", "deep/sub", true);
+        assert_eq!(f.read("deep/sub/Note.md"), "[b](../../b.md)\n");
+        assert_eq!(
+            f.read(&marked("deep/sub/Note")),
+            "[b](../../b.md) [c](../../c.md) [web](https://e.org/b.md)\n"
+        );
+        rename("b.md", "deep/b.md", true);
+        assert_eq!(f.read("deep/sub/Note.md"), "[b](../b.md)\n");
+        let both = "[b](../b.md) [c](../../c.md) [web](https://e.org/b.md)\n";
+        assert_eq!(f.read(&marked("deep/sub/Note")), both);
+        rename("deep/sub/Note.md", "Note.md", false);
+        assert_eq!(f.read(CONFLICT), both);
+    }
+
     /// `[[Old]]` here belongs to a different note; renaming `Dir/Old.md` must leave it alone.
     #[test]
     fn rename_leaves_a_link_that_resolves_elsewhere_alone() {
