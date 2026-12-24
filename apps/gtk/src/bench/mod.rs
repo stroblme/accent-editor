@@ -42,6 +42,7 @@ mod loading;
 mod loose;
 mod memory;
 mod menus;
+mod merge;
 mod minimap;
 mod motion;
 mod native;
@@ -492,7 +493,8 @@ use user_commands::bench_commands;
 ///   (`paste::bench_paste`).
 /// - `ACCENT_BENCH_ANSWER=<rel_note>`: conflict responses and main-loop timing;
 ///   `same:<rel_note>`: etag-only change during typing; `reload:<rel_note>`: writes from outside
-///   under a tab with no edits (`answer::bench_answer_reload`); `doc:<rel_ipynb>,<rel_drawio>`: a
+///   under a tab with no edits (`answer::bench_answer_reload`); `merge:<rel_note>[,<dir>]`: the
+///   same under one with edits (`merge::bench_answer_merge`); `doc:<rel_ipynb>,<rel_drawio>`: a
 ///   notebook's and a diagram's saves and reloads on a slow host (`answer::bench_answer_doc`).
 /// - `ACCENT_BENCH_EXPORT=pdf:<rel_pdf>`: annotated export and print copy;
 ///   `note:<rel_note>`, `notebook:<rel_notebook>`: HTML export. Outputs use `$TMPDIR`.
@@ -1092,6 +1094,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(rel) = answer.as_deref().and_then(|a| a.strip_prefix("reload:")) {
             return bench_answer_reload(&app, rel);
+        }
+        if let Some(arg) = answer.as_deref().and_then(|a| a.strip_prefix("merge:")) {
+            return merge::bench_answer_merge(&app, arg);
         }
         if let Some(rels) = answer.as_deref().and_then(|a| a.strip_prefix("doc:")) {
             return bench_answer_doc(&app, rels);

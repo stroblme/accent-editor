@@ -209,8 +209,8 @@ fn line_starts(text: &str) -> Vec<i32> {
 }
 
 /// Replace the lines of `buffer`, whose text is `old`, that differ from another text's by
-/// `stretches` ([`diff::replaced`]), as no step Undo takes back: the others keep their tags, their
-/// marks and their layout. `put` hears where each went in.
+/// `stretches` ([`diff::replaced`]): the others keep their tags, their marks and their layout.
+/// `put` hears where each went in, and what Undo makes of it all is the caller's.
 pub(crate) fn put_lines(
     buffer: &sourceview5::Buffer,
     old: &str,
@@ -218,7 +218,6 @@ pub(crate) fn put_lines(
     put: impl Fn(&gtk::TextIter, &gtk::TextIter),
 ) {
     let starts = line_starts(old);
-    buffer.begin_irreversible_action();
     for (lines, mut new) in stretches.into_iter().rev() {
         let (at, mut to) = (
             starts[lines.start],
@@ -234,7 +233,20 @@ pub(crate) fn put_lines(
         buffer.insert(&mut from, &new);
         put(&buffer.iter_at_offset(at), &from);
     }
-    buffer.end_irreversible_action();
+}
+
+/// Where [`put_lines`] puts each of `stretches`, in characters of the text it makes of `old`.
+pub(crate) fn put_at(old: &str, stretches: &[(Range<usize>, String)]) -> Vec<Range<i32>> {
+    let starts = line_starts(old);
+    let mut moved = 0;
+    (stretches.iter())
+        .map(|(lines, new)| {
+            let (from, end) = (starts[lines.start] + moved, starts[lines.end] + moved);
+            let to = from + new.chars().count() as i32;
+            moved += to - end;
+            from..to
+        })
+        .collect()
 }
 
 /// Where each of `places` in `old`, character offsets, is once [`put_lines`] has put `stretches`
@@ -666,12 +678,14 @@ impl Compare {
         // The hidden runs first, which the refresh below lays again anyway: every edit has
         // `fold::whole_lines` walk them all.
         self.clear_marks(side);
+        pane.buffer.begin_irreversible_action();
         put_lines(
             &pane.buffer,
             &old,
             diff::replaced(&old, &text),
             |from, to| pad::unmeasured(&pane.buffer, from, to),
         );
+        pane.buffer.end_irreversible_action();
         debug_assert_eq!(self.text(side), text);
         editor::style_companion(pane.flavour.get(), &pane.buffer, &pane.view);
         self.was_shown.replace(Some(shown));

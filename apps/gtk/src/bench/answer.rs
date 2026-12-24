@@ -336,13 +336,15 @@ pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
                 tab.alert(),
             );
         }
-        reader_stays(&app, &tab).await;
+        reader_stays(&app, &tab, false).await;
         bench_quit(&app);
     });
 }
 
-/// What [`bench_answer_reload`] reads into a tab somebody is reading.
-async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
+/// What [`bench_answer_reload`] reads into a tab somebody is reading, or `merge:` into one with an
+/// edit not saved yet (`mine`), which Undo then takes back out.
+pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, mine: bool) {
+    let drill = if mine { "merge" } else { "reload" };
     let rest: String = (1..700).map(|n| format!("line {n}\n")).collect();
     let base = format!(
         "# Note\n\nalpha\nbeta\ngamma\n\n## Shut\n\nhidden one\nhidden two\n\n## Open\n\n{rest}\
@@ -360,10 +362,24 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
     // another owner's claim and unselect the buffer, as in `bench/style.rs`, so it claims none here.
     let primary = tab.view.primary_clipboard();
     buffer.remove_selection_clipboard(&primary);
+    let with_mine = |text: &str| match mine {
+        true => text.replacen("\nline 1\n", "\nmine\nline 1\n", 1),
+        false => text.to_string(),
+    };
     let put = async |text: &str| {
         std::fs::write(tab.path(), text).expect("the note");
-        until("reload", "the text", 10_000, || tab.text() == text).await;
+        let text = with_mine(text);
+        until(drill, "the text", 10_000, || tab.text() == text).await;
         // Its blocks are read and its lines laid out.
+        glib::timeout_future(Duration::from_millis(700)).await;
+    };
+    let begin = async || {
+        if !mine {
+            return put(&base).await;
+        }
+        tab.discard();
+        tab.set_text(&base);
+        app.write_tab(tab, None).expect("the note");
         glib::timeout_future(Duration::from_millis(700)).await;
     };
     for (case, from, to) in [
@@ -383,7 +399,7 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
     ] {
         tab.unfold_all();
         buffer.place_cursor(&buffer.start_iter());
-        put(&base).await;
+        begin().await;
         // Once the new text's blocks are known, which nothing shuts before.
         let shut = || {
             let header = line_of("## Shut");
@@ -393,7 +409,11 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
             }
             folded()
         };
-        until("reload", "the fold", 10_000, shut).await;
+        until(drill, "the fold", 10_000, shut).await;
+        if mine {
+            let mut at = buffer.iter_at_line(line_of("line 1")).expect("line 1");
+            buffer.insert(&mut at, "mine\n");
+        }
         let top = buffer.iter_at_line(line_of("line 50"));
         let y = tab.view.line_yrange(&top.expect("line 50")).0;
         let scroll = tab.view.vadjustment().expect("a scrolled view");
@@ -430,15 +450,20 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
                 .unwrap_or_default()
                 .to_string()
         };
-        let carets: Vec<String> = (column.caret_positions().into_iter())
-            .map(|(at, column)| {
-                let text: Vec<char> = line(at).chars().collect();
-                let (before, after) = text.split_at(column as usize);
-                format!("{}|{}", String::from_iter(before), String::from_iter(after))
-            })
-            .collect();
-        let selected = buffer.selection_bounds();
-        let selected = selected.map(|(a, b)| buffer.text(&a, &b, true).to_string());
+        let carets = || -> Vec<String> {
+            (column.caret_positions().into_iter())
+                .map(|(at, column)| {
+                    let text: Vec<char> = line(at).chars().collect();
+                    let (before, after) = text.split_at(column as usize);
+                    format!("{}|{}", String::from_iter(before), String::from_iter(after))
+                })
+                .collect()
+        };
+        let selected = || {
+            let bounds = buffer.selection_bounds();
+            let selected = bounds.map(|(a, b)| buffer.text(&a, &b, true).to_string());
+            selected.unwrap_or_default()
+        };
         let shut: Vec<String> = (0..buffer.line_count())
             .filter(|at| crate::fold::is_folded(buffer.upcast_ref(), *at))
             .map(line)
@@ -451,11 +476,28 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
         let seen = (0..buffer.line_count()).filter(shown).map(line);
         let seen = seen.filter(|line| line.starts_with("hidden")).count();
         println!(
-            "bench reload stays {case} whole={whole} carets={carets:?} selected={:?} shut={shut:?} seen={seen} top={:?}",
-            selected.unwrap_or_default(),
+            "bench {drill} stays {case} whole={whole} carets={:?} selected={:?} shut={shut:?} seen={seen} top={:?}",
+            carets(),
+            selected(),
             line(top.line()),
         );
-        print_marks(app, tab, case);
+        print_marks(app, tab, drill, case);
+        if mine {
+            tab.step_history(true);
+            println!(
+                "bench merge back {case} ours={} carets={:?} selected={:?} alert={:?}",
+                tab.text() == with_mine(&base),
+                carets(),
+                selected(),
+                tab.alert(),
+            );
+            app.refill_breakpoints();
+            print_marks(app, tab, drill, &format!("{case}_back"));
+        }
+    }
+    if mine {
+        buffer.add_selection_clipboard(&primary);
+        return;
     }
     put(&base).await;
     let beta = line_of("beta");
@@ -468,8 +510,8 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
         let rows = app.sidebar.get().map(|s| s.breakpoint_rows());
         rows.is_some_and(|rows| rows.iter().any(|row| row.ends_with(&last)))
     };
-    until("reload", "the rows", 3_000, followed).await;
-    print_marks(app, tab, "typed");
+    until(drill, "the rows", 3_000, followed).await;
+    print_marks(app, tab, drill, "typed");
     buffer.add_selection_clipboard(&primary);
 }
 
@@ -491,7 +533,7 @@ fn set_marks(app: &App, tab: &Rc<Tab>, lines: &[i32]) {
 
 /// Each breakpoint's line as it reads, `-covered` under the arrow, the arrow's, and the lines
 /// the Breakpoints rows name.
-fn print_marks(app: &App, tab: &Tab, case: &str) {
+fn print_marks(app: &App, tab: &Tab, drill: &str, case: &str) {
     let text = tab.text();
     let line = |at: u32| text.lines().nth(at as usize).unwrap_or_default();
     let dots: Vec<String> = (breakpoints::shown(tab).iter())
@@ -507,7 +549,7 @@ fn print_marks(app: &App, tab: &Tab, case: &str) {
         Some(line(at - 1).to_string())
     });
     println!(
-        "bench reload marks {case} dots={dots:?} arrow={arrow:?} rows={:?}",
+        "bench {drill} marks {case} dots={dots:?} arrow={arrow:?} rows={:?}",
         rows.collect::<Vec<_>>()
     );
 }

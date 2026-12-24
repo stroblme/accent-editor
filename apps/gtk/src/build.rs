@@ -1252,7 +1252,7 @@ fn build_ops(app: &Rc<App>, vault: &Arc<Vault>) -> Rc<fileops::Ops> {
             };
             rels.iter()
                 .filter_map(|rel| app.tab_for(rel))
-                .filter(|tab| !app.refresh_tab(tab))
+                .filter(|tab| !app.rewritten(tab))
                 .count()
         }),
         draw: Box::new(move |rel| {

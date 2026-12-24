@@ -29,6 +29,7 @@ mod follow;
 mod indent;
 mod keys;
 mod lines;
+mod merge;
 mod open;
 mod page;
 mod paste;
@@ -103,6 +104,9 @@ pub(crate) const AUTOSAVE: Duration = Duration::from_secs(1);
 /// How long a [`Scratch`] tab waits after the last keystroke before its owner takes the text: a
 /// diagram cell's style, applied while the reader watches (DESIGN.md, Diagram).
 const APPLY: Duration = Duration::from_millis(400);
+/// How long a refused autosave waits for the news of the write that refused it, as long as
+/// `watch::opened` waits for a writer to close the file.
+const NEWS: Duration = Duration::from_secs(2);
 /// The cursor callback drives the preview's scroll sync; 100 ms is below what the eye follows.
 const CURSOR: Duration = Duration::from_millis(100);
 type TabHook = crate::widgets::Hook<dyn Fn(&Rc<Tab>)>;
@@ -126,8 +130,8 @@ pub struct Flight {
     pub held: Option<Etag>,
     /// A Ctrl+S, which says "Saved" when it lands.
     pub explicit: bool,
-    /// The etag the write left, and the digest of what it wrote.
-    pub answer: std::sync::mpsc::Receiver<Result<(Etag, Digest), Error>>,
+    /// The etag the write left, the digest of what it wrote, and that text.
+    pub answer: std::sync::mpsc::Receiver<Result<(Etag, Digest, String), Error>>,
 }
 
 /// What a save that has just landed means for its tab.
@@ -249,6 +253,8 @@ pub trait Saves: 'static {
     fn path(&self) -> PathBuf;
     /// What the file should hold now.
     fn for_disk(&self) -> String;
+    /// A write landed: the file holds `text`.
+    fn landed(&self, _text: String) {}
 }
 
 /// Text flavour. Shared save, find and banner mechanisms stay on one tab
@@ -353,6 +359,14 @@ pub struct Tab {
     pub page: adw::TabPage,
     pub banner: adw::Banner,
     pub save: SaveState,
+    /// The text last read or written, over which a write from outside is merged into the unsaved
+    /// edits ([`Tab::merge_outside`]).
+    // ponytail: the text once more for each tab, unsaved or not; take it as the first edit after
+    // a save comes, if a window of long files is ever short of memory.
+    base: RefCell<String>,
+    merges: merge::Merges,
+    /// A save was refused for a write whose news is on its way ([`Tab::await_news`]).
+    awaited: crate::widgets::Debounce,
     /// Pending file questions; show one via `banner::banner_alert` while others wait.
     alerts: RefCell<Vec<Alert>>,
     /// Why the notebook this tab holds did not read as one ([`Alert::Unread`]).
@@ -471,10 +485,11 @@ pub fn language_for(key: &str, text: &str) -> Option<sourceview5::Language> {
     guess_language(Path::new(key), text)
 }
 
-/// Keep a file monitor calling `f` on external writes, or `None` if unavailable.
+/// Keep a file monitor calling `f` on external writes, or `None` if unavailable: with `true` for
+/// a write that has settled, and `false` for a file that has only just come.
 /// Only loose tabs need it: vault watchers already report writes and
 /// distinguish our saves from external edits.
-pub fn watch_file(path: &Path, f: impl Fn() + 'static) -> Option<gio::FileMonitor> {
+pub fn watch_file(path: &Path, f: impl Fn(bool) + 'static) -> Option<gio::FileMonitor> {
     let monitor = gio::File::for_path(path)
         .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
         .ok()?;
@@ -485,7 +500,7 @@ pub fn watch_file(path: &Path, f: impl Fn() + 'static) -> Option<gio::FileMonito
             event,
             gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created
         ) {
-            f();
+            f(event == gio::FileMonitorEvent::ChangesDoneHint);
         }
     });
     Some(monitor)
@@ -576,13 +591,13 @@ impl Tab {
     }
 
     /// Watch the file behind this tab and call `f` when someone else writes it ([`watch_file`]).
-    pub fn watch_file(self: &Rc<Self>, f: impl Fn(&Rc<Tab>) + 'static) {
+    pub fn watch_file(self: &Rc<Self>, f: impl Fn(&Rc<Tab>, bool) + 'static) {
         *self.monitor.borrow_mut() = watch_file(
             &self.path(),
             glib::clone!(
                 #[weak(rename_to = tab)]
                 self,
-                move || f(&tab)
+                move |settled| f(&tab, settled)
             ),
         );
     }
@@ -591,11 +606,12 @@ impl Tab {
     /// original line endings. Preserve note whitespace, including Markdown
     /// hard breaks from two trailing spaces.
     pub fn for_disk(&self) -> String {
-        fs::for_disk(
-            &self.text(),
-            self.crlf.get(),
-            !self.flavour().is_note() && !crate::bibliography::is_bib(&self.rel()),
-        )
+        fs::for_disk(&self.text(), self.crlf.get(), self.strips())
+    }
+
+    /// Whether a save takes the spaces off the end of each line.
+    fn strips(&self) -> bool {
+        !self.flavour().is_note() && !crate::bibliography::is_bib(&self.rel())
     }
 
     /// How the file is encoded and how its lines end, for the readout in the header.
@@ -699,22 +715,28 @@ impl Tab {
             // new.
             fold::unfold_all(self.text_buffer());
             let old = self.text();
-            self.put_stretches(&old, accent_core::diff::replaced(&old, text), text);
+            self.put_stretches(&old, accent_core::diff::replaced(&old, text), text, false);
             // Where GTK's own replacement leaves the caret, with nothing selected.
             self.buffer.place_cursor(&self.buffer.end_iter());
         });
     }
 
-    /// [`set_text`](Self::set_text) for the text the file holds now, the reader staying where they
-    /// are in the old: every caret and selection, what is folded, the breakpoints and the paused
-    /// line on the text they were on. Answers where the character at `top` is now.
-    fn follow_text(self: &Rc<Self>, text: &str, top: i32) -> i32 {
+    /// Put `text` in for `old`, which the buffer holds and `stretches` tell it from, the reader
+    /// staying where they are: every caret and selection, what is folded, the breakpoints and the
+    /// paused line on the text they were on. Undo takes it back where it is a `step`, and starts
+    /// over otherwise. Answers where the character at `top` is now.
+    fn follow_text(
+        self: &Rc<Self>,
+        old: &str,
+        stretches: Vec<(Range<usize>, String)>,
+        text: &str,
+        step: bool,
+        top: i32,
+    ) -> i32 {
         let Some(view) = self.view.downcast_ref::<multicaret::View>() else {
             self.set_text(text);
             return top;
         };
-        let old = self.text();
-        let stretches = accent_core::diff::replaced(&old, text);
         let (folded, carets) = (fold::folded(self.text_buffer()), view.places());
         let folds = folded.len();
         let pairs = [folded, carets].concat();
@@ -723,13 +745,13 @@ impl Tab {
             .chain(marks.iter().copied())
             .chain(pairs.iter().flat_map(|(a, b)| [*a, *b]))
             .collect();
-        let places = crate::diff::follow(&old, &stretches, &places);
+        let places = crate::diff::follow(old, &stretches, &places);
         let (marks, pairs) = places[1..].split_at(marks.len());
         let pairs: Vec<(i32, i32)> = pairs.chunks(2).map(|p| (p[0], p[1])).collect();
         let (folded, carets) = pairs.split_at(folds);
         self.replacing(|| {
-            view.moving_carets(carets, || {
-                self.put_stretches(&old, stretches, text);
+            view.moving_carets(carets, step, || {
+                self.put_stretches(old, stretches, text, step);
                 fold::refold(self.text_buffer(), folded);
             });
             breakpoints::follow(self, marks);
@@ -738,20 +760,34 @@ impl Tab {
     }
 
     /// Replace the lines of `old`, what the buffer holds, that `stretches` tell from `text`'s, or
-    /// all of them where they are too many.
+    /// all of them where they are too many: as one `step` of Undo, or with Undo starting over.
     fn put_stretches(
         &self,
         old: &str,
-        stretches: Vec<(std::ops::Range<usize>, String)>,
+        stretches: Vec<(Range<usize>, String)>,
         text: &str,
+        step: bool,
     ) {
+        match step {
+            true => self.buffer.begin_user_action(),
+            false => {
+                self.merges.clear();
+                self.buffer.begin_irreversible_action();
+            }
+        }
         if stretches.len() <= STRETCHES {
             crate::diff::put_lines(&self.buffer, old, stretches, |_, _| {});
         }
         // Whatever the lines came to: the next save writes what the buffer reads.
         if self.text() != text {
             self.replaced.set(self.replaced.get() + 1);
-            self.buffer.set_text(text);
+            let (mut from, mut to) = self.buffer.bounds();
+            self.buffer.delete(&mut from, &mut to);
+            self.buffer.insert(&mut from, text);
+        }
+        match step {
+            true => self.buffer.end_user_action(),
+            false => self.buffer.end_irreversible_action(),
         }
     }
 
@@ -794,6 +830,17 @@ impl Tab {
             self.show_alert(Alert::Compare);
         }
         modified
+    }
+
+    /// The file moved and what was written to it is not known to be all: the news of that merges
+    /// it ([`Tab::merge_outside`]), or the banner asks once none has come for [`NEWS`].
+    pub(crate) fn await_news(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.awaited.call_once(move || {
+            if let Some(tab) = weak.upgrade() {
+                tab.asks_instead();
+            }
+        });
     }
 
     /// Reload a clean tab on a worker, up to `cap` bytes ([`crate::App::read_cap`]), and call `done`
@@ -846,19 +893,37 @@ impl Tab {
 
     /// Put a reload's text in the buffer and the reader back where they were looking.
     fn adopt_reload(self: &Rc<Self>, text: fs::Text) {
-        // Where the page is, measured before lines above it come and go.
-        let (top, _) = self.view.line_at_y(self.view.visible_rect().y());
-        let top_y = self.view.line_yrange(&top).0;
-        let scrolled = self.view.vadjustment().map_or(0.0, |v| v.value());
-        self.crlf.set(text.crlf);
-        self.lossy.set(text.lossy);
-        let etag = text.etag;
-        self.save.digest.set(Some(text.digest()));
-        let top = self.follow_text(&text.text, top.offset());
+        let old = self.text();
+        let stretches = accent_core::diff::replaced(&old, &text.text);
+        self.keeping_top(|top| self.follow_text(&old, stretches, &text.text, false, top));
         // Read as the file is at open, which a formatter may have indented anew.
         if !self.flavour().is_note() {
             indent::adopt(&self.view, &text.text, self.buffer.language().as_ref());
         }
+        self.lossy.set(text.lossy);
+        let etag = text.etag;
+        self.level_with(text);
+        self.mark_clean(etag);
+        self.clear_disk_alert();
+    }
+
+    /// The file is known as `text`, whatever the buffer has beside it.
+    fn level_with(&self, text: fs::Text) {
+        self.awaited.cancel();
+        self.crlf.set(text.crlf);
+        self.save.etag.set(Some(text.etag));
+        self.save.digest.set(Some(text.digest()));
+        self.base.replace(text.text);
+    }
+
+    /// Run `put`, given the character at the top of the view and answering where it is then, and
+    /// leave the page where the reader was looking.
+    fn keeping_top(&self, put: impl FnOnce(i32) -> i32) {
+        // Where the page is, measured before lines above it come and go.
+        let (top, _) = self.view.line_at_y(self.view.visible_rect().y());
+        let top_y = self.view.line_yrange(&top).0;
+        let scrolled = self.view.vadjustment().map_or(0.0, |v| v.value());
+        let top = put(top.offset());
         // One idle later, because the buffer has only just been replaced: a position measured
         // against lines the view has not laid out yet lands short of the line it was given.
         let (view, buffer) = (self.view.clone(), self.buffer.clone());
@@ -868,8 +933,6 @@ impl Tab {
                 vadjustment.set_value(scrolled + f64::from(moved));
             }
         });
-        self.mark_clean(etag);
-        self.clear_disk_alert();
     }
 
     pub fn restyle(&self) {
@@ -1533,6 +1596,10 @@ impl Saves for Tab {
 
     fn for_disk(&self) -> String {
         Tab::for_disk(self)
+    }
+
+    fn landed(&self, text: String) {
+        self.base.replace(crate::diff::normalise(&text));
     }
 }
 

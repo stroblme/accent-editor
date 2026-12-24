@@ -6,6 +6,7 @@ use accent_api::Error;
 use accent_api::link::Stop;
 use accent_core::Error as Core;
 use accent_core::note::Syntax;
+use std::time::UNIX_EPOCH;
 
 mod image;
 
@@ -1311,7 +1312,7 @@ impl App {
             glib::clone!(
                 #[weak(rename_to = app)]
                 self,
-                move || app.changed_on_disk(&key)
+                move |_| app.changed_on_disk(&key)
             ),
         )
     }
@@ -1554,12 +1555,17 @@ impl App {
         }
         self.offer_show_in_pdf(&tab);
 
-        // Nothing else watches a loose file: the vault's worker only reports on its own tree.
+        // Nothing else watches a loose file: the vault's worker only reports on its own tree. One
+        // that has only just come is not merged into unsaved edits before it has settled.
         if doc::is_loose_key(&tab.rel()) && doc::host_file_path(&tab.rel()).is_none() {
             tab.watch_file(glib::clone!(
                 #[weak(rename_to = app)]
                 self,
-                move |tab| app.file_changed(tab, None)
+                move |tab, settled| {
+                    if settled || !tab.save.modified.get() {
+                        app.file_changed(tab, just_closed(&tab.path()).filter(|_| settled));
+                    }
+                }
             ));
         }
         self.mark_loose(&tab.page, &tab.rel());
@@ -1763,6 +1769,14 @@ pub(crate) fn same_page(from: &str, to: &str) -> bool {
         (None, None) => doc::kind_of(from) == doc::kind_of(to),
         _ => false,
     }
+}
+
+/// What a loose file is known by where its writer has just closed it. Its monitor says as much of
+/// one left alone for two seconds and still open, which may hold half of what is being written.
+fn just_closed(path: &Path) -> Option<Etag> {
+    let etag = Etag::of(path).ok()?;
+    let written = UNIX_EPOCH + Duration::from_nanos(etag.mtime_ns.try_into().ok()?);
+    (written.elapsed().ok()? < Duration::from_secs(1)).then_some(etag)
 }
 
 /// A byte count as a person reads it, in the decimal units GNOME shows in Files.

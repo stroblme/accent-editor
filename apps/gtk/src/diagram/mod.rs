@@ -1532,7 +1532,7 @@ impl DiagramTab {
             glib::clone!(
                 #[weak(rename_to = tab)]
                 self,
-                move || f(&tab)
+                move |_| f(&tab)
             ),
         );
     }

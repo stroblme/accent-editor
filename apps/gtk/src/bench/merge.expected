@@ -1,0 +1,97 @@
+bench merge elsewhere buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge elsewhere tinted=["four theirs"]
+bench merge elsewhere_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge undone buffer=["two mine"] file=["two mine", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=false
+bench merge undone_later buffer=["two mine"] file=["two mine", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=false
+bench merge redone buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=true alert=None toasts=1 base=true
+bench merge redone_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge first buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge first tinted=["four theirs"]
+bench merge again buffer=["two mine", "four theirs", "five theirs"] file=["four theirs", "five theirs"] modified=true alert=None toasts=2 base=true
+bench merge again tinted=["four theirs", "five theirs"]
+bench merge again_saved buffer=["two mine", "four theirs", "five theirs"] file=["two mine", "four theirs", "five theirs"] modified=false alert=None toasts=2 base=true
+bench merge back_one buffer=["two mine", "four theirs"] file=["two mine", "four theirs", "five theirs"] modified=true alert=Some(Compare) toasts=2 base=false
+bench merge back_one tinted=[]
+bench merge back_two buffer=["two mine"] file=["two mine", "four theirs", "five theirs"] modified=true alert=Some(Compare) toasts=2 base=false
+bench merge back_two tinted=[]
+bench merge on_one buffer=["two mine", "four theirs"] file=["two mine", "four theirs", "five theirs"] modified=true alert=Some(Compare) toasts=2 base=false
+bench merge on_one tinted=[]
+bench merge on_two buffer=["two mine", "four theirs", "five theirs"] file=["two mine", "four theirs", "five theirs"] modified=true alert=None toasts=2 base=true
+bench merge on_two tinted=[]
+bench merge back_all buffer=[] file=["two mine", "four theirs", "five theirs"] modified=true alert=Some(Compare) toasts=2 base=false
+bench merge meets buffer=["two mine"] file=["two theirs"] modified=true alert=Some(Compare) toasts=0 base=true
+bench merge meets_later buffer=["two mine"] file=["two theirs", "four theirs"] modified=true alert=Some(Compare) toasts=0 base=true
+bench merge merged buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge merged tinted=["four theirs"]
+bench merge merged_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge stands buffer=["two mine", "four theirs"] file=["two mine", "three theirs", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=true
+bench merge stands buffer=["two mine"] file=["two mine", "three theirs", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=false
+bench merge stands buffer=["two mine", "four theirs"] file=["two mine", "three theirs", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=true
+bench merge same buffer=["two mine"] file=["two mine"] modified=false alert=None toasts=0 base=true
+bench merge out buffer=["two mine", "three mine"] file=["four theirs"] modified=true alert=None toasts=0 base=true
+bench merge out_landed buffer=["two mine", "three mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge out_saved buffer=["two mine", "three mine", "four theirs"] file=["two mine", "three mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge own_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge paused buffer=["two mine"] file=[] modified=true alert=None toasts=0 base=true
+bench merge paused_closed buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge paused_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge stuck buffer=["two mine"] file=[] modified=true alert=None toasts=0 base=true
+bench merge stuck_closed buffer=["two mine"] file=["four theirs"] modified=true alert=Some(Compare) toasts=0 base=true
+bench merge crlf_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge crlf lines=true
+bench merge stays above whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench merge marks above dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge back above ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks above_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays on_caret whole=false carets=["a beta, longer|", "gamm|a"] selected="ta, longer" shut=["## Shut"] seen=0 top="line 50"
+bench merge marks on_caret dots=["a beta, longer", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["a beta, longer", "line 60", "    deep one"]
+bench merge back on_caret ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks on_caret_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays removed whole=false carets=["|gamma"] selected="" shut=["## Shut"] seen=0 top="line 50"
+bench merge marks removed dots=["gamma", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["gamma", "line 60", "    deep one"]
+bench merge back removed ours=true carets=["be|ta"] selected="ta" alert=Some(Compare)
+bench merge marks removed_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays in_fold whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench merge marks in_fold dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge back in_fold ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks in_fold_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays fold_last whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench merge marks fold_last dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge back fold_last ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks fold_last_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays fold_header whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut now"] seen=0 top="line 50"
+bench merge marks fold_header dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge back fold_header ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks fold_header_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays fold_gone whole=false carets=["beta|", "gamm|a"] selected="ta" shut=[] seen=0 top="line 50"
+bench merge marks fold_gone dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge back fold_gone ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks fold_gone_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays indented whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench merge marks indented dots=["beta", "line 60-covered", "    deep one, longer"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one, longer"]
+bench merge back indented ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks indented_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench merge stays all whole=true carets=["beta |", "gamm|a"] selected="ta " shut=["## Shut"] seen=0 top="a line 50"
+bench merge marks all dots=["beta ", "a line 60-covered", "    deep one"] arrow=Some("a line 60") rows=["beta ", "a line 60", "    deep one"]
+bench merge back all ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
+bench merge marks all_back dots=["# Note", "# Note", "# Note-covered"] arrow=Some("# Note") rows=["# Note"]
+bench merge spaces_saved buffer=[] file=[] modified=false alert=None toasts=0 base=true
+bench merge code_saved buffer=["one theirs", "three mine"] file=["one theirs", "three mine"] modified=false alert=None toasts=1 base=true
+bench merge code spaces=Some(4)
+bench merge merge.csv buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge merge.csv tinted=["four theirs"]
+bench merge merge.csv_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge merge.csv_undone buffer=["two mine"] file=["two mine", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=false
+bench merge merge.bib buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge merge.bib tinted=["four theirs"]
+bench merge merge.bib_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge merge.bib_undone buffer=["two mine"] file=["two mine", "four theirs"] modified=true alert=Some(Compare) toasts=1 base=false
+bench merge loose buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge loose tinted=["four theirs"]
+bench merge loose_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge renamed_saved buffer=["two mine", "three mine", "four theirs", "five theirs"] file=["two mine", "three mine", "four theirs", "five theirs"] modified=false alert=None toasts=2 base=true
+bench merge paused buffer=["two mine"] file=[] modified=true alert=None toasts=0 base=true
+bench merge paused_closed buffer=["two mine", "four theirs"] file=["four theirs"] modified=true alert=None toasts=1 base=true
+bench merge paused_saved buffer=["two mine", "four theirs"] file=["two mine", "four theirs"] modified=false alert=None toasts=1 base=true
+bench merge stuck buffer=["two mine"] file=[] modified=true alert=None toasts=0 base=true
+bench merge stuck_closed buffer=["two mine"] file=["four theirs"] modified=true alert=Some(Compare) toasts=0 base=true

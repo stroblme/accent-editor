@@ -285,6 +285,9 @@ fn assemble(
         page,
         banner: banner.clone(),
         save: body.save,
+        base: RefCell::new(body.text.to_string()),
+        merges: merge::Merges::new(&buffer),
+        awaited: crate::widgets::Debounce::new(NEWS),
         alerts: RefCell::new(Vec::new()),
         unread: RefCell::default(),
         drawn_as: Cell::new(None),
@@ -675,6 +678,16 @@ fn connect_buffer(tab: &Rc<Tab>) {
         tab,
         move |_, from, to| tab.shift_diagnostics(from, to, "")
     ));
+    // After the step, whichever key, menu or column of carets took it.
+    for (signal, back) in [("undo", true), ("redo", false)] {
+        let weak = Rc::downgrade(tab);
+        tab.buffer.connect_local(signal, true, move |_| {
+            if let Some(tab) = weak.upgrade() {
+                tab.merge_stepped(back);
+            }
+            None
+        });
+    }
     tab.buffer.connect_cursor_position_notify(glib::clone!(
         #[weak(rename_to = tab)]
         tab,

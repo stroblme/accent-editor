@@ -2942,7 +2942,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   A closed file's places stay: Back to one opens the file again in the active pane, at the place (user decision 2026-10-25, as VS Code does).
   A shell's and a comparison's go with their tab, there being nothing to open again.
 - **A caret's place is a mark in its buffer**, so Back lands on the character the reader left however the text around it was edited since; a mark dies with its place, and with its tab, which leaves the line and column it had reached.
-  Where a reload from disk had to put the whole text in anew, more than 256 stretches of it having changed, it lands on the line and column the place was taken at.
+  Where a reload from disk or a merge had to put the whole text in anew, more than 256 stretches of it having changed, it lands on the line and column the place was taken at.
 
 ### Zoom
 
@@ -3289,7 +3289,21 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   The Save over a deleted note makes its folders again where they went with it, as Android's Keep Mine does, and lands only where nothing is, so a file found there again is a change on disk and kept.
   Overwrite's question shows no text, so it is about the version on disk as it comes up, whose etag a worker reads before it is asked, and a change after that refuses the answer and leaves the edits and the banner as they were.
   The etag gate has the last word, and a failed `stat` is never read as a change, nor is an etag that moved alone: a file still holding the bytes the tab last read or wrote (their blake3) takes its new etag in the tab, and a save writes over it, where Syncthing setting an mtime or writing the same bytes again raised the banner over a note just opened.
-  A buffer typed into while a reload reads its file keeps the typing and asks, as a dirty tab does.
+  A buffer typed into while a reload reads its file keeps the typing, and merges or asks as a dirty tab does.
+- **A write from outside is merged into unsaved edits** where no change of one meets a change of the other (user decision 2026-12-24).
+  What each side changed of the text last read or saved then stands in the buffer at once, under the toast "Merged changes from outside Accent".
+  A merge writes nothing by itself, since the next autosave does as after any edit, over the version it merged alone, and is refused where the file moved again.
+  Two changes meet on one line, on neighbouring lines and where both add lines at the same place, and then nothing is merged and the banner asks.
+  The lines that came in are tinted as a conflict's incoming side is for three seconds, and carets, the selection, folds, breakpoints and the paused line keep their places as over a reload.
+  The merge is one step of Undo, and undoing it brings the banner back, so nothing is saved over the other side's lines unseen, while Redo takes the banner down again.
+  It takes in every file edited as text, which is notes, code, CSV tables, `.bib` files and files outside the vault.
+  A notebook and a diagram ask as before, since lines of JSON or XML from two sides can make a file that no longer opens, and a PDF, a terminal editor and Android are as they were.
+  Merging by lines asks more often than a reader would, as for an edit inside a block the other side moved, inside a table it realigned, or in a paragraph kept on one line where each side changed a word.
+  It also merges what no longer fits together, such as a new use of a name the other side renamed further up, which is why the lines are tinted.
+  Only a write whose writer has closed the file is merged, since half a file reads as one whose rest was taken out, so macOS and a polled vault keep the banner.
+  A file outside the vault counts as closed only within a second of its last write, since its monitor also calls one done that was left open for two (`open.rs::just_closed`).
+  An autosave refused because the file moved waits up to two seconds for that close and then asks, while `Ctrl+S` asks at once.
+  A banner already up stays until it is answered, over Undo and Redo of an earlier merge too.
 - **A reload leaves the reader where they are**, on the text they were on.
   Only the lines that differ are put in, and the caret, the selection, the carets of a column, the folded blocks and the line at the top of the view stay with their text as lines come and go above them.
   On a line that changed, a caret stays at its character where the new line still has it (`diff::follow`), so a formatter run on save leaves it in its word.
@@ -3318,6 +3332,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Focus mode fades as the chrome's CSS transition does, over 250 ms of `ease`, its line fade and a notebook's outputs eased the same (Chrome auto-hide); Reveal in Sidebar's outline holds a second and fades over two.
 - The laser pointer's strokes keep Xournal++'s timing instead, holding half a second and fading over another half at an even pace, and with animations off they go at the end of the hold (Views).
   Its dot's tail is redrawn each frame only while it shows, and with animations off there is none.
+- The tint on the lines a merge put in holds three seconds and fades out as every fade does, and with animations off it goes at the end of the hold (States).
 - `gtk-enable-animations` off stops all of it, read as each motion starts, so a change to it holds at once: libadwaita's and GTK's animations skip to their end, GTK runs no stylesheet transition, and our own ramps check it themselves; the outline then holds the three seconds and goes at once.
   The other timings we own are debounces, which keep the main loop free.
 - A mouse wheel's notch eases over 200 ms, ease-out cubic, as GTK eases a page key or a scrollbar press (`widgets::smooth_wheel`): GTK moves a notch's whole step at once, which reads as a stutter over text.
@@ -3362,6 +3377,8 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 | Show in PDF's mark on the line of text | 1.5 s | `pdf/source.rs::MARK` |
 | Reveal in Sidebar's outline holds, then fades | 1 s, then 2 s | `tree/mod.rs::FLASH_HOLD`, `FLASH_FADE_MS` |
 | The laser pointer's strokes hold, then fade | 500 ms, then 510 ms | `laser.rs::HOLD`, `FADE_MS` |
+| The tint on merged lines holds, then fades | 3 s, then 250 ms | `editor/merge.rs::SHOWN`, `widgets.rs::FADE_MS` |
+| A refused autosave waits for the file's writer | 2 s | `editor/mod.rs::NEWS` |
 | The laser pointer's dot once the pointer rests | 3 s | `laser.rs::IDLE` |
 | The laser pointer's tail reaches back | 150 ms | `laser.rs::TRAIL` |
 

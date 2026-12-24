@@ -105,7 +105,10 @@ impl App {
         // on a worker that had not begun. The answer goes through the channel; the worker's own
         // end is only the news that it is there.
         let over = expected.map_or(Over::Nothing, |etag| Over::File(Some(etag)));
-        let worker = gio::spawn_blocking(move || tx.send(write(&contents(), over)));
+        let worker = gio::spawn_blocking(move || {
+            let text = contents();
+            tx.send(write(&text, over).map(|(etag, digest)| (etag, digest, text)))
+        });
         let (app, saved) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let _ = worker.await;
@@ -169,26 +172,32 @@ impl App {
             .answer
             .recv()
             .unwrap_or_else(|_| Err(Core::Io("the save worker panicked".to_string()).into()));
+        let mut wrote = None;
+        let written = written.map(|(etag, digest, text)| {
+            wrote = Some((digest, text));
+            etag
+        });
         log_write(&tab.key(), flight.expected, &written);
-        let digest = written.as_ref().ok().map(|(_, digest)| *digest);
         let landed = editor::landing(
             flight.started,
             save.edits.get(),
             flight.held,
             save.etag.get(),
-            written.map(|(etag, _)| etag),
+            written,
         );
         if matches!(
             landed,
             editor::Landing::Clean(_) | editor::Landing::Behind(_)
-        ) {
-            save.digest.set(digest);
+        ) && let Some((digest, text)) = wrote
+        {
+            save.digest.set(Some(digest));
+            tab.landed(text);
         }
         let landed_ok = !matches!(landed, editor::Landing::Failed(_));
         apply(self, tab, landed, flight.explicit);
-        let news = save.news.take();
-        if save.recheck.take() || (news.is_some() && news != save.etag.get()) {
-            recheck(self, tab, None);
+        let news = save.news.take().filter(|n| Some(*n) != save.etag.get());
+        if save.recheck.take() || news.is_some() {
+            recheck(self, tab, news);
         }
         Some(landed_ok)
     }
@@ -196,15 +205,15 @@ impl App {
     /// A save that did not land, said the way its kind needs saying.
     fn refused(self: &Rc<Self>, tab: &Rc<Tab>, e: Error, explicit: bool) {
         match e {
-            // The etag gate refused: the tab holds the question from now on, whatever asked. It
-            // used to be recorded only for an autosave, so a Ctrl+S that was cancelled left a
-            // blocked tab with no banner on it.
+            // The etag gate refused. What was written is merged once its writer is done, which
+            // the watcher says a moment after the write.
+            Error::Core(Core::ChangedOnDisk { .. }) if !explicit => tab.await_news(),
+            // Asked for with Ctrl+S, the tab holds the question from now on: a dialog that was
+            // cancelled would leave a blocked tab with no banner on it.
             Error::Core(Core::ChangedOnDisk { .. }) => {
                 tab.save.disk_changed.set(true);
                 tab.show_alert(Alert::Compare);
-                if explicit {
-                    self.ask_overwrite(tab);
-                }
+                self.ask_overwrite(tab);
             }
             // Offline is not a disk error: nothing is wrong with the file, the vault is simply
             // not there to write to. The banner across the window is the one place that says so,
@@ -293,6 +302,7 @@ impl App {
         } else {
             tab.save.etag.set(Some(etag));
         }
+        tab.merges_saved(clean);
         lang::saved(tab);
         // Our own writes go through the vault, which tells the watcher they were ours, so no
         // event comes back to say the working tree moved. The pane is told here instead.
@@ -309,10 +319,14 @@ impl App {
     /// Return errors to callers making the buffer unreachable so they can prevent data loss.
     pub fn write_tab(self: &Rc<Self>, tab: &Rc<Tab>, expected: Option<Etag>) -> Result<(), Error> {
         self.land_save(tab, false);
-        let written = self.writer(tab)(&tab.for_disk(), Over::File(expected));
+        let text = tab.for_disk();
+        let written = self.writer(tab)(&text, Over::File(expected));
+        let digest = written.as_ref().ok().map(|(_, digest)| *digest);
+        let written = written.map(|(etag, _)| etag);
         log_write(&tab.rel(), expected, &written);
-        let (etag, digest) = written?;
-        tab.save.digest.set(Some(digest));
+        let etag = written?;
+        tab.save.digest.set(digest);
+        tab.landed(text);
         self.wrote(tab, etag, true);
         Ok(())
     }
@@ -391,16 +405,63 @@ impl App {
     }
 
     /// A watcher says the file under a note moved, to `news` where it said so
-    /// ([`Self::check_disk`]).
+    /// ([`Self::check_disk`]): read again, or merged into edits nobody has saved.
     ///
     /// Only for a watcher. Every other caller of [`Self::refresh_tab`] is answering a question
     /// the user was asked, and has to reload whatever the etag says.
     pub fn file_changed(self: &Rc<Self>, tab: &Rc<Tab>, news: Option<Etag>) {
-        self.check_disk(tab, news, |app, tab, read| {
-            if !tab.asks_instead() {
-                app.refreshed(tab.adopt_read(read));
+        self.check_disk(tab, news, |app, tab, read, news| {
+            match tab.save.modified.get() {
+                true => app.merge_disk(tab, read, news),
+                false => app.refreshed(tab.adopt_read(read)),
             }
         });
+    }
+
+    /// Merge the file as `read` into `tab`'s unsaved edits ([`Tab::merge_outside`]), once its
+    /// writer is done with it, which only `news` of an etag says: half a file reads as one with
+    /// the rest of it taken out. The banner asks instead where a change of one meets a change of
+    /// the other, and where nobody says the writer is done; one that is up already stays.
+    fn merge_disk(
+        self: &Rc<Self>,
+        tab: &Rc<Tab>,
+        read: accent_api::Result<Read>,
+        news: Option<Etag>,
+    ) {
+        let merged = match read {
+            Ok(Read::Text(text)) if news.is_some() && !tab.save.disk_changed.get() => {
+                // Written to again since, which has news of its own.
+                if news != Some(text.etag) {
+                    return tab.await_news();
+                }
+                tab.merge_outside(text)
+            }
+            _ => None,
+        };
+        let Some(put) = merged else {
+            tab.asks_instead();
+            return;
+        };
+        if put {
+            self.add_toast(Toast::new("Merged changes from outside Accent").key("merged"));
+        }
+        self.refreshed(Ok(()));
+    }
+
+    /// A rewrite of accent's own, Replace All's or a move's, wrote the file under `tab`: read
+    /// again, or where it was typed into meanwhile left to the news of that write, which may have
+    /// merged it by now. Returns whether the banner has nothing to ask.
+    pub(crate) fn rewritten(self: &Rc<Self>, tab: &Rc<Tab>) -> bool {
+        if !tab.save.modified.get() {
+            return self.refresh_tab(tab);
+        }
+        self.check_disk(tab, None, |app, tab, read, _| {
+            match tab.save.modified.get() {
+                true => tab.await_news(),
+                false => app.refreshed(tab.adopt_read(read)),
+            }
+        });
+        !tab.save.disk_changed.get()
     }
 
     /// Check watcher changes off-thread and call `moved` with the file as read, only for
@@ -451,7 +512,7 @@ impl App {
             .await
             .unwrap_or_else(|| Err(Core::Io("the stat worker stopped".to_string()).into()));
             if let (Some(app), Some(tab)) = (app.upgrade(), watched.upgrade()) {
-                app.compare_disk(&tab, ours, looked, moved);
+                app.compare_disk(&tab, ours, looked, news, moved);
             }
         });
     }
@@ -463,18 +524,22 @@ impl App {
         tab: &Rc<T>,
         ours: Option<Etag>,
         looked: accent_api::Result<Look>,
+        news: Option<Etag>,
         moved: Moved<T>,
     ) {
         let save = tab.save_state();
         // A save still on its way has not put its etag in the tab yet, so our own write would
         // read as someone else's. Looked at again once it has landed.
         if save.flight.borrow().is_some() {
-            save.recheck.set(true);
+            match news {
+                Some(_) => save.news.set(news),
+                None => save.recheck.set(true),
+            }
             return;
         }
         // A save or a reload landed meanwhile: the look was against what the tab held before.
         if save.etag.get() != ours {
-            return self.check_disk(tab, None, moved);
+            return self.check_disk(tab, news, moved);
         }
         let look = match looked {
             Ok(looked) => looked,
@@ -495,7 +560,7 @@ impl App {
         match look {
             Look::Ours => {}
             Look::Same(etag) => save.etag.set(Some(etag)),
-            Look::Moved(read) => moved(self, tab, read),
+            Look::Moved(read) => moved(self, tab, read, news),
         }
     }
 
@@ -1181,13 +1246,13 @@ impl App {
     }
 
     /// Adopt Save As at `to`, reopening if its extension changes kind, otherwise retargeting the tab.
-    /// Edits made during writing stay dirty for the next save. `wrote` supplies text etag/digest
+    /// Edits made during writing stay dirty for the next save. `wrote` supplies the etag, the text
     /// and whether rebased note paths require reloading.
     fn follow_save_as(
         self: &Rc<Self>,
         doc: Doc,
         to: &str,
-        wrote: Option<(Etag, Digest, bool)>,
+        wrote: Option<(Etag, String, bool)>,
         edits: u64,
     ) {
         if doc::opens_differently(&doc.key(), to) {
@@ -1201,11 +1266,12 @@ impl App {
         }
         doc.retarget(&self.root(), to);
         match (&doc, wrote) {
-            (Doc::Text(tab), Some((etag, digest, relinked))) => {
+            (Doc::Text(tab), Some((etag, text, relinked))) => {
                 // What the old file's banner said is not about the new one.
                 tab.save.disk_changed.set(false);
                 tab.clear_disk_alert();
-                tab.save.digest.set(Some(digest));
+                tab.save.digest.set(Some(accent_core::fs::digest(&text)));
+                tab.landed(text);
                 self.wrote(tab, etag, tab.save.edits.get() == edits);
                 self.fetch_head(tab);
                 // A buffer typed into meanwhile keeps its edits and gets the banner instead.
@@ -1213,11 +1279,11 @@ impl App {
                     self.refresh_tab(tab);
                 }
             }
-            (Doc::Diagram(diagram), Some((etag, digest, _))) => {
-                wrote_model_as(diagram, etag, digest, edits)
+            (Doc::Diagram(diagram), Some((etag, text, _))) => {
+                wrote_model_as(diagram, etag, &text, edits)
             }
-            (Doc::Notebook(notebook), Some((etag, digest, _))) => {
-                wrote_model_as(notebook, etag, digest, edits)
+            (Doc::Notebook(notebook), Some((etag, text, _))) => {
+                wrote_model_as(notebook, etag, &text, edits)
             }
             // A refused upload of the old file left its copy's name for the next one to reuse.
             (Doc::Pdf(pdf), _) => pdf.clear_conflict(),
@@ -1253,9 +1319,9 @@ impl App {
 
 /// A diagram's or a notebook's Save As landed at `etag`: clean when nothing was typed since its
 /// text was taken at `edits`, and told to its server as any write is.
-fn wrote_model_as<T: SavesModel>(tab: &Rc<T>, etag: Etag, digest: Digest, edits: u64) {
+fn wrote_model_as<T: SavesModel>(tab: &Rc<T>, etag: Etag, text: &str, edits: u64) {
     tab.clear_changed();
-    tab.save_state().digest.set(Some(digest));
+    (tab.save_state().digest).set(Some(accent_core::fs::digest(text)));
     match tab.save_state().edits.get() == edits {
         true => tab.mark_clean(etag),
         false => tab.save_state().etag.set(Some(etag)),
@@ -1271,7 +1337,7 @@ enum Contents {
     Copy,
 }
 
-/// Write text from `from` to `to`, returning its digest and whether note paths were rebased.
+/// Write text from `from` to `to`, returning what was written and whether note paths were rebased.
 /// Claim free destinations first to preserve normal new-file permissions. A remote note's paths
 /// are resolved by the host's index, the text staying here, and a long one is written in parts.
 fn write_text(
@@ -1281,7 +1347,7 @@ fn write_text(
     text: String,
     note: bool,
     free: bool,
-) -> Result<(Etag, Digest, bool), String> {
+) -> Result<(Etag, String, bool), String> {
     let relinked = match note {
         true => vault
             .relink_copy(from, to, &text)
@@ -1291,9 +1357,10 @@ fn write_text(
     if free {
         vault.create_note(to, None).map_err(|e| format!("{e:#}"))?;
     }
-    let written = relinked.as_deref().unwrap_or(&text);
-    let etag = vault.save(to, written, None).map_err(|e| e.to_string())?;
-    Ok((etag, accent_core::fs::digest(written), relinked.is_some()))
+    let rebased = relinked.is_some();
+    let written = relinked.unwrap_or(text);
+    let etag = vault.save(to, &written, None).map_err(|e| e.to_string())?;
+    Ok((etag, written, rebased))
 }
 
 /// Save PDF bytes to `to`, using the local edited cache for remote vaults: copied to a `free`
@@ -1380,8 +1447,8 @@ fn read_disk(
     }
 }
 
-/// What [`App::check_disk`] hands a file that moved to, as it was read.
-type Moved<T> = fn(&Rc<App>, &Rc<T>, accent_api::Result<Read>);
+/// What [`App::check_disk`] hands a file that moved to, as it was read, and the news it had.
+type Moved<T> = fn(&Rc<App>, &Rc<T>, accent_api::Result<Read>, Option<Etag>);
 
 /// The file under a tab, as [`App::check_disk`] finds it.
 enum Look {
@@ -1394,9 +1461,9 @@ enum Look {
 }
 
 /// One write's outcome, on the `SAVES` target the save path has always logged to.
-fn log_write(rel: &str, expected: Option<Etag>, written: &Result<(Etag, Digest), Error>) {
+fn log_write(rel: &str, expected: Option<Etag>, written: &Result<Etag, Error>) {
     match written {
-        Ok((etag, _)) => tracing::debug!(target: SAVES, rel = %rel, ?expected, ?etag, "wrote"),
+        Ok(etag) => tracing::debug!(target: SAVES, rel = %rel, ?expected, ?etag, "wrote"),
         Err(e) => tracing::debug!(target: SAVES, rel = %rel, ?expected, error = %e, "refused"),
     }
 }

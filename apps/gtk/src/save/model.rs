@@ -145,7 +145,7 @@ impl App {
     /// The watcher says the file under a model moved, to `news` where it said so, and not by our
     /// own write ([`App::check_disk`]): a tab with no edits reloads, and one with edits asks.
     pub(crate) fn model_changed<T: SavesModel>(self: &Rc<Self>, tab: &Rc<T>, news: Option<Etag>) {
-        self.check_disk(tab, news, |app, tab, read| {
+        self.check_disk(tab, news, |app, tab, read, _| {
             match tab.save_state().modified.get() {
                 true => tab.show_changed(),
                 false => app.take_model(tab, Some(read)),

@@ -1115,23 +1115,39 @@ impl View {
     }
 
     /// Run `replace`, which puts another text in, and leave every caret and selection at `to`,
-    /// where the [`places`](Self::places) of before are in it. GTK's undo steps go with the text
-    /// before, and so do the column's.
-    pub(crate) fn moving_carets(&self, to: &[(i32, i32)], replace: impl FnOnce()) {
+    /// where the [`places`](Self::places) of before are in it. As a `step` of Undo it is one of
+    /// the column's too; otherwise GTK's go with the text before, and so do the column's.
+    pub(crate) fn moving_carets(&self, to: &[(i32, i32)], step: bool, replace: impl FnOnce()) {
         let buffer = self.buffer();
+        let (before, length) = (self.spans(), buffer.char_count());
         self.keeping_carets(|| {
             replace();
+            // One that the text carried there itself is not set again, which would end an input
+            // method's composition at it.
+            let set = |mark: &gtk::TextMark, to: i32| {
+                if buffer.iter_at_mark(mark).offset() != to {
+                    buffer.move_mark(mark, &buffer.iter_at_offset(to));
+                }
+            };
             for ((mark, anchor), (caret, bound)) in self.pairs().iter().zip(to) {
-                buffer.move_mark(mark, &buffer.iter_at_offset(*caret));
-                buffer.move_mark(anchor, &buffer.iter_at_offset(*bound));
+                set(mark, *caret);
+                set(anchor, *bound);
             }
         });
         // `keeping_carets` sees to this where there is a column.
         if let Some(shown) = crate::fold::shown(&buffer, &caret(&buffer)) {
             buffer.place_cursor(&shown);
         }
-        self.imp().undo.take();
-        self.imp().redo.take();
+        let imp = self.imp();
+        imp.redo.take();
+        match step {
+            true => imp.undo.borrow_mut().push(Some(imp::Step {
+                before,
+                after: self.spans(),
+                lengths: (length, buffer.char_count()),
+            })),
+            false => imp.undo.borrow_mut().clear(),
+        }
     }
 
     /// The caret furthest down (or up), which is the one the next line is measured from.

@@ -88,6 +88,15 @@ drill_reload() {
 	expect reload reload
 }
 
+# The same under a tab with unsaved edits, which the write is merged into where no change of one
+# meets a change of the other, and which asks where one does, or where Undo takes the merge back
+# (DESIGN.md, States).
+drill_merge() {
+	printf '# Note\n\nalpha\n' >"$vault/note.md"
+	launch 180 ACCENT_BENCH_ANSWER=merge:note.md >"$dir/merge"
+	expect merge merge
+}
+
 drill_goto() {
 	echo "# Alpha" >"$vault/alpha.md"
 	echo "# Beta" >"$vault/beta.md"
