@@ -7,6 +7,7 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.bib-undo", "Undo Bibliography Edit", &[]),
     ("win.bib-redo", "Redo Bibliography Edit", &[]),
     ("win.bib-add", "Add Reference…", &[]),
+    ("win.bib-add-pdf", "Add to Bibliography…", &[]),
     ("win.bib-open", "Open Bibliography", &[]),
     ("win.bib-edit", "Edit Reference…", &[]),
     ("win.bib-check", "Check Bibliography…", &[]),

@@ -285,6 +285,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
 
         // A bibliography's commands need one; New Bibliography and Add Reference make one.
         "win.bib-new" | "win.bib-add" => vault,
+        "win.bib-add-pdf" => pdf && cx.file == Some(File::Vault),
         a if a.starts_with("win.bib-") => cx.bibliography,
 
         "win.debug-toggle-breakpoint" | "win.debug-watch" => cx.breakable,

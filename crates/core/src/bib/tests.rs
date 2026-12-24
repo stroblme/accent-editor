@@ -153,6 +153,59 @@ fn an_identifier_is_known_by_its_shape() {
 }
 
 #[test]
+fn a_pdfs_text_gives_the_identifier_it_is_known_by() {
+    for (text, found) in [
+        // The stamp before the DOI of a paper on the same page, and its version with it.
+        (
+            "doi:10.1234/cited\narXiv:1706.03762v7 [cs.CL] 2 Aug 2023",
+            Some(("1706.03762v7", 1)),
+        ),
+        // A cover first, and the sentence's own punctuation.
+        (
+            "Downloaded from here\x0cPhys. (https://doi.org/10.1016/0006-2944(75)90147-7).",
+            Some(("10.1016/0006-2944(75)90147-7", 2)),
+        ),
+        // A figure's DOI goes on from its paper's.
+        (
+            "10.1371/journal.pone.0000308.g001 and 10.1371/journal.pone.0000308",
+            Some(("10.1371/journal.pone.0000308", 1)),
+        ),
+        (
+            "Title\x0cISBN-13: 978-0-306-40615-7 1 2 3\nISBN 0-306-40615-2 pbk",
+            Some(("9780306406157", 2)),
+        ),
+        // A chapter's DOI says more than its book's number.
+        (
+            "ISBN 978-0-306-40615-7\x0c10.1234/chapter",
+            Some(("10.1234/chapter", 2)),
+        ),
+        ("See arXiv:1706.03762 and ISBN 978-0-306-40615-8", None),
+        ("a\x0cb\x0cc\x0cd\x0c10.1234/reference", None),
+    ] {
+        let known = Identifier::find(text).map(|(id, page)| (id.to_string(), page));
+        assert_eq!(known, found.map(|(id, n)| (id.to_string(), n)), "{text}");
+    }
+}
+
+#[test]
+fn a_draft_holds_what_a_pdf_says_of_itself() {
+    for (author, names) in [
+        (
+            "Ada Doe, Sam Jones, and Kim Lee",
+            "Ada Doe and Sam Jones and Kim Lee",
+        ),
+        ("Doe, Ada; Jones, Sam", "Doe, Ada and Jones, Sam"),
+        ("Doe, Ada", "Doe, Ada"),
+        ("Ada Doe & Sam Jones", "Ada Doe and Sam Jones"),
+        ("", ""),
+    ] {
+        let bib = Library::parse(&draft("50% of }{ it", author)).unwrap();
+        assert_eq!(bib.value(&bib.entries[0], "title"), r"50\% of  it");
+        assert_eq!(bib.value(&bib.entries[0], "author"), names);
+    }
+}
+
+#[test]
 fn a_pubmed_record_gives_its_doi_or_an_entry() {
     let doi =
         r#"{"title":"A","DOI":"10.1002/(SICI)1097-0258(19960229)15:4<361::AID-SIM168>3.0.CO;2-4"}"#;

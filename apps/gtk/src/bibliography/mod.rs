@@ -792,6 +792,12 @@ impl App {
         if name == "new" {
             return self.new_bibliography();
         }
+        if name == "add-pdf" {
+            if let Some(doc) = self.menu_doc().filter(|doc| doc.pdf().is_some()) {
+                self.reference_pdf(&doc.key());
+            }
+            return;
+        }
         let Some((path, selected)) = self.bibliography_target() else {
             return self.new_bibliography();
         };
@@ -806,6 +812,13 @@ impl App {
         });
         self.run_bibliography(&path, name, selected, shown);
     }
+    /// Add to Bibliography…: Add Reference with the vault's PDF `rel` read and attached.
+    pub(crate) fn reference_pdf(self: &Rc<Self>, rel: &str) {
+        match self.bibliography_target() {
+            Some((path, _)) => self.add_reference(&path, "", "", Some(rel)),
+            None => self.new_bibliography(),
+        }
+    }
     /// Run `name` on the entries `selected` of `path`, refused when the source no longer reads
     /// as `shown`, the text those indices were taken from.
     fn run_bibliography(
@@ -817,7 +830,7 @@ impl App {
     ) {
         match name {
             "open" => self.open_bibliography(path, None),
-            "add" => self.add_reference(path, "", ""),
+            "add" => self.add_reference(path, "", "", None),
             "copy-keys" | "cite" => self.cite_references(path, selected, name == "cite"),
             _ => {
                 let name = name.to_string();

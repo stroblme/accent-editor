@@ -80,6 +80,7 @@ const LABELS: &[(&str, &str)] = &[
     ("print", "win.print"),
     ("export-pdf", "win.export-pdf"),
     ("compact", "win.pdf-compact"),
+    ("bib-add-pdf", "win.bib-add-pdf"),
     ("export-html", "win.export-html"),
     ("export-png", "win.export-png"),
     ("export-svg", "win.export-svg"),
@@ -103,7 +104,7 @@ fn verb(verb: &'static str, target: &str) -> gio::MenuItem {
 
 /// The verbs of a file's menu from Rename on, a section each, in DESIGN.md's order (Context
 /// menus): its name, the clipboard, the names it can be copied as and the ways out of the app,
-/// what it is printed as, and the trash. A Git row changes a file only through git, so it has
+/// what it is printed as and a PDF's reference, and the trash. A Git row changes a file only through git, so it has
 /// neither the first two nor the last.
 fn file_verbs(f: &Facts) -> Vec<Vec<&'static str>> {
     if f.dependency {
@@ -133,6 +134,9 @@ fn file_verbs(f: &Facts) -> Vec<Vec<&'static str>> {
     // Compact PDF writes the file a tab has open, which only that tab can.
     if f.at == At::Tab && f.prints == Some(Kind::Pdf) {
         prints.push("compact");
+    }
+    if changes && f.prints == Some(Kind::Pdf) {
+        prints.push("bib-add-pdf");
     }
     if !f.dir && !f.gone && !prints.is_empty() {
         sections.push(prints);
@@ -537,6 +541,7 @@ fn run(verb: &str) -> Option<Run> {
         "export-png" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Png))),
         "export-svg" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Svg))),
         "convert-note" => Box::new(|ops, rel| (ops.convert)(rel)),
+        "bib-add-pdf" => Box::new(|ops, rel| (ops.reference)(rel)),
         "trash" | "delete" => Box::new(trash),
         "open-vault" => Box::new(|ops, dir| (ops.open_vault)(dir)),
         "unlist" => Box::new(|ops, dir| (ops.unlist)(dir)),
@@ -776,6 +781,7 @@ mod tests {
                     "Print…",
                     "Export as PDF…",
                     "Compact PDF",
+                    "Add to Bibliography…",
                     "Delete…"
                 ]
             ]
@@ -790,6 +796,7 @@ mod tests {
             },
         );
         assert!(!row.iter().any(|item| item == "Compact PDF"), "{row:?}");
+        assert!(row.iter().any(|item| item == "Add to Bibliography…"));
         let folder = Facts {
             dir: true,
             paste: true,

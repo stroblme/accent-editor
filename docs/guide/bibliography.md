@@ -10,6 +10,12 @@ Opening a `.bib` tab shows its source and selects it in the pane.
 Choose **Add Reference** to enter a DOI, an arXiv number, an ISBN or a PubMed ID, paste BibTeX, or fill in an entry manually.
 The address of a paper's page on doi.org, arXiv or PubMed works too, and the line under the field tells you which service will be asked.
 Review the metadata before adding it.
+
+A PDF you already have works as well.
+Choose **From PDF…** in the dialog, or **Add to Bibliography…** in the menu of a PDF's tab or its row in the Files pane.
+Accent looks for an identifier on the first pages and attaches the PDF to the new reference.
+If it finds none, the entry starts with the title and author the PDF names.
+
 The **Download PDF** checkbox optionally tries to attach a PDF as the reference is added.
 A failed download keeps the reference, and **Attach PDF** can import a file downloaded elsewhere.
 When you save a paper's web page with **Clip Link…** and a bibliography is selected, a message offers **Add Reference…** with the DOI filled in.

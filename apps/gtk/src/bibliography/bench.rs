@@ -10,6 +10,11 @@ pub static SETUPS: AtomicUsize = AtomicUsize::new(0);
 pub static BINDS: AtomicUsize = AtomicUsize::new(0);
 pub static READS: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+    /// What the next file chooser for a PDF answers, since none opens without a portal.
+    pub static CHOSEN: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+}
+
 pub fn run(app: &Rc<App>) {
     assert!(
         app.root().starts_with("/tmp"),
@@ -315,7 +320,7 @@ pub fn run(app: &Rc<App>) {
         // itself, the switch on by default, and a toast offers to open it.
         assert!(app.config.borrow().bibliography_download_pdf);
         let url = serve("%PDF-1.4\n% downloaded on add\n", false);
-        app.add_reference(&tab.rel(), "", "");
+        app.add_reference(&tab.rel(), "", "", None);
         glib::timeout_future(Duration::from_millis(200)).await;
         let dialog = app.window.visible_dialog().expect("add reference");
         let pages = dialog
@@ -355,6 +360,10 @@ pub fn run(app: &Rc<App>) {
         ] {
             input.set_text(typed);
             assert!(said(hint), "{typed}");
+            if hint.starts_with("ISBN") {
+                glib::timeout_future(Duration::from_millis(300)).await;
+                shot(dialog.upcast_ref(), "/tmp/accent-bibliography-add.png");
+            }
         }
         confirm(&page());
         assert_eq!(
@@ -390,6 +399,7 @@ pub fn run(app: &Rc<App>) {
         let name = accent_core::path::basename(&pdf);
         until("downloaded", || toasted(&format!("Downloaded {name}"))).await;
         assert!(app.doc_for(&pdf).is_none(), "nothing opens unasked");
+        add_from_pdf(&app, &tab).await;
         // Download PDF… counts its bytes on the status bar, whose Stop ends it with nothing kept.
         let bib = Library::parse(&tab.text()).unwrap();
         let bare = (bib.entries.iter())
@@ -459,10 +469,151 @@ pub fn run(app: &Rc<App>) {
         std::fs::rename(app.root().join("refs"), app.root().with_file_name("refs")).unwrap();
         until("one gone", || !listed("refs/one.bib")).await;
         println!(
-            "bench bibliography row_delete=true source_only=true source_preserved=true undo=true sidebar_unchanged=true copy=true move=true stale_review_refused=true chooser_search=true row_actions=true download_on_add=true own_events=true outside_files=true"
+            "bench bibliography row_delete=true source_only=true source_preserved=true undo=true sidebar_unchanged=true copy=true move=true stale_review_refused=true chooser_search=true row_actions=true download_on_add=true from_pdf=true own_events=true outside_files=true"
         );
         app.window.application().unwrap().quit();
     });
+}
+
+/// Add to Bibliography… on a PDF's row: the identifier on its first page stands in the field and
+/// the file waits to be attached. One that names none is reviewed from what it says of itself,
+/// and its file is linked where it is.
+async fn add_from_pdf(app: &Rc<App>, tab: &Rc<Tab>) {
+    let vault = app.vault().unwrap().clone();
+    vault.create_dir("library/papers", true).unwrap();
+    let add = async |name: &str, pdf: String| {
+        let rel = format!("library/papers/{name}");
+        vault.write_file(&rel, pdf.as_bytes()).unwrap();
+        let target = rel.to_variant();
+        let window = app.window.upcast_ref::<gtk::Widget>();
+        window
+            .activate_action("fileops.bib-add-pdf", Some(&target))
+            .unwrap();
+        let row = format!("papers/{name} will be attached");
+        until("PDF read", || shown(app, &row)).await;
+    };
+    let id = || {
+        let page = add_page(app).unwrap();
+        descendant::<gtk::Entry>(&page, |_| true).unwrap()
+    };
+    let press = |what: &dyn Fn(&gtk::Button) -> bool| {
+        let page = add_page(app).unwrap();
+        descendant::<gtk::Button>(&page, what)
+            .unwrap()
+            .emit_clicked()
+    };
+    add(
+        "attention.pdf",
+        paper("arXiv:1706.03762v7 [cs.CL] 2 Aug 2023", "", ""),
+    )
+    .await;
+    assert_eq!(id().text(), "1706.03762v7");
+    let asks = "Review Reference asks doi.org.";
+    assert!(shown(
+        app,
+        &format!("arXiv number, version 7, found on page 1. {asks}")
+    ));
+    assert!(!shown(app, "PDF URL (optional)"));
+    let dialog = app.window.visible_dialog().unwrap();
+    shot(dialog.upcast_ref(), "/tmp/accent-bibliography-add-pdf.png");
+    id().set_text("1706.03762");
+    assert!(shown(app, &format!("arXiv number. {asks}")));
+    press(&|b| b.tooltip_text().as_deref() == Some("Do Not Attach"));
+    assert!(shown(app, "PDF URL (optional)"));
+    assert!(!shown(app, "papers/attention.pdf will be attached"));
+    dialog.close();
+    until("dialog closed", || app.window.visible_dialog().is_none()).await;
+
+    add(
+        "scan.pdf",
+        paper("Nothing", "A Scanned Paper", "Ada Doe, Sam Jones"),
+    )
+    .await;
+    assert_eq!(id().text(), "");
+    assert!(shown(app, "No DOI, arXiv number or ISBN found in scan.pdf"));
+    let suggested = |b: &gtk::Button| b.has_css_class("suggested-action");
+    press(&suggested);
+    until("review page", || shown(app, "Citation Key")).await;
+    press(&suggested);
+    let linked = |author: &str, file: &str| {
+        let bib = Library::parse(&tab.text()).unwrap();
+        (bib.entries.iter())
+            .any(|e| bib.value(e, "author") == author && bib.value(e, "file") == file)
+    };
+    until("PDF linked", || {
+        linked("Ada Doe and Sam Jones", ":papers/scan.pdf:PDF")
+    })
+    .await;
+    until("dialog closed", || app.window.visible_dialog().is_none()).await;
+
+    // From PDF… takes a file from outside the vault, which is copied in once it is added.
+    let outside = std::env::temp_dir().join("outside.pdf");
+    let from_pdf = |pdf: &str| {
+        std::fs::write(&outside, pdf).unwrap();
+        CHOSEN.set(Some(outside.clone()));
+        let page = add_page(app).unwrap();
+        let label = descendant::<gtk::Label>(&page, |l| l.label() == "From PDF…").unwrap();
+        let button = label.ancestor(gtk::Button::static_type()).unwrap();
+        button.downcast::<gtk::Button>().unwrap().emit_clicked();
+    };
+    app.add_reference(&tab.rel(), "", "", None);
+    until("add page", || shown(app, "PDF URL (optional)")).await;
+    from_pdf("<html>Login required</html>");
+    let refused = "Cannot read outside.pdf: The selected file is not a PDF";
+    until("web page refused", || shown(app, refused)).await;
+    from_pdf(&paper("Nothing", "From Outside", "Kim Lee"));
+    let row = "papers/outside.pdf will be attached";
+    until("outside PDF read", || shown(app, row)).await;
+    press(&suggested);
+    until("review page", || shown(app, "Citation Key")).await;
+    assert!(!vault.exists("library/papers/outside.pdf"));
+    press(&suggested);
+    until("PDF copied", || {
+        linked("Kim Lee", ":papers/outside.pdf:PDF")
+    })
+    .await;
+    assert!(vault.exists("library/papers/outside.pdf"));
+    until("dialog closed", || app.window.visible_dialog().is_none()).await;
+}
+
+/// The page Add Reference shows.
+fn add_page(app: &App) -> Option<gtk::Widget> {
+    let pages = app.window.visible_dialog()?.child()?;
+    Some(
+        pages
+            .downcast::<adw::NavigationView>()
+            .ok()?
+            .visible_page()?
+            .upcast(),
+    )
+}
+
+/// Whether Add Reference shows a label that reads `text`.
+fn shown(app: &App, text: &str) -> bool {
+    let label = |page| descendant::<gtk::Label>(&page, |l| l.is_mapped() && l.label() == text);
+    add_page(app).and_then(label).is_some()
+}
+
+/// A PDF of one page that reads `text` and says who wrote what.
+fn paper(text: &str, title: &str, author: &str) -> String {
+    let line = format!("BT /F1 12 Tf 72 700 Td ({text}) Tj ET");
+    let mut out = String::from("%PDF-1.4\n");
+    for (n, object) in [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]\
+         /Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        &format!("<</Length {}>>stream\n{line}\nendstream", line.len()),
+        &format!("<</Title({title})/Author({author})>>"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", n + 1));
+    }
+    out.push_str("trailer\n<</Size 7/Root 1 0 R/Info 6 0 R>>\n%%EOF\n");
+    out
 }
 
 /// A one-request PDF server on localhost: `body` under a 200, or under a header promising a

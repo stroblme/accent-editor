@@ -173,7 +173,7 @@ impl App {
             if let (Some(doi), Some(path)) = (doi, bibliography) {
                 app.toast_with("The page has a DOI", "Add Reference…", move || {
                     if let Some(app) = weak.upgrade() {
-                        app.add_reference(&path, &doi, &pdf);
+                        app.add_reference(&path, &doi, &pdf, None);
                     }
                 });
             }

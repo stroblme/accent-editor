@@ -153,6 +153,22 @@ fn junior_apart(name: &str) -> String {
     }
 }
 
+/// An entry to fill in, begun with what a PDF says of itself.
+pub fn draft(title: &str, author: &str) -> String {
+    let author = plain(author)
+        .replace(" \\& ", " and ")
+        .replace("; ", " and ");
+    // A comma parts whole names; the one of `Doe, Ada` parts a name.
+    let author = match author.split(", ").all(|name| name.contains(' ')) {
+        true => author.replace(", and ", " and ").replace(", ", " and "),
+        false => author,
+    };
+    format!(
+        "@article{{new_reference,\n  title = {{{}}},\n  author = {{{author}}},\n  year = {{}},\n}}\n",
+        plain(title)
+    )
+}
+
 /// The BibTeX of one entry with those of `fields` that are not empty, each value already
 /// [`plain`]. Its key is made as it is reviewed.
 fn entry(kind: &str, fields: &[(&str, String)]) -> Result<String> {

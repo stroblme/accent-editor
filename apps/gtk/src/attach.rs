@@ -234,7 +234,7 @@ fn write(vault: &Vault, dir: &str, name: &str, bytes: &[u8]) -> Result<String, S
 }
 
 /// Where `file` is in the vault, when the vault is on this machine and holds it.
-fn in_vault(vault: &Vault, file: &Path) -> Option<String> {
+pub(crate) fn in_vault(vault: &Vault, file: &Path) -> Option<String> {
     if vault.is_remote() {
         return None;
     }

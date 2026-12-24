@@ -1,5 +1,8 @@
 //! What names a reference: an identifier as it is typed or pasted, told apart by its shape.
 use super::doi;
+use regex::Regex;
+use std::fmt;
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identifier {
@@ -17,7 +20,27 @@ pub enum Identifier {
     Isbn(String),
 }
 
+/// The identifier alone, which [`Identifier::parse`] reads back.
+impl fmt::Display for Identifier {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Arxiv { id, version } => {
+                f.write_str(id)?;
+                version
+                    .iter()
+                    .try_for_each(|version| write!(f, "v{version}"))
+            }
+            Self::Pmc(id) => write!(f, "PMC{id}"),
+            Self::Doi(id) | Self::Pubmed(id) | Self::Isbn(id) => f.write_str(id),
+        }
+    }
+}
+
 impl Identifier {
+    /// How many of a PDF's pages [`find`](Self::find) looks through: a paper is named on its first
+    /// or the one after a cover, a book on the back of its title page.
+    pub const PAGES: usize = 4;
+
     /// The identifier `input` is, bare, after its name or as the address of its page.
     pub fn parse(input: &str) -> Option<Self> {
         if let Some((id, version)) = arxiv(input) {
@@ -27,6 +50,78 @@ impl Identifier {
             .or_else(|| ncbi(input))
             .or_else(|| isbn(input).map(Self::Isbn))
     }
+
+    /// The identifier a PDF's text, its pages parted by form feeds, gives itself, and the page it
+    /// is on, from 1: the first page's that names a paper, else the first ISBN, since a chapter's
+    /// DOI says more than its book's number.
+    pub fn find(text: &str) -> Option<(Self, usize)> {
+        let named = |by: fn(&str) -> Option<Self>| {
+            let mut pages = text.split('\x0c').take(Self::PAGES).zip(1..);
+            pages.find_map(|(page, n)| Some((by(page)?, n)))
+        };
+        named(paper).or_else(|| named(book))
+    }
+}
+
+/// The paper `page` says it is, by arXiv's stamp, which alone gives a version, or else by its
+/// first DOI. Where that one goes on from another (a figure's, `10.1371/x.g001`), by the other.
+fn paper(page: &str) -> Option<Identifier> {
+    static STAMP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)arXiv:\s?([a-z.\d/-]+v\d+)").expect("a valid pattern"));
+    static DOI: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\b10\.\d{4,9}/[^\s"{}]+"#).expect("a valid pattern"));
+    let stamped = STAMP.captures_iter(page).find_map(|stamp| {
+        let (id, version) = arxiv(&stamp[1])?;
+        Some(Identifier::Arxiv { id, version })
+    });
+    let dois: Vec<String> = (DOI.find_iter(page))
+        .filter_map(|found| doi(sentence_apart(found.as_str())))
+        .collect();
+    let whole = |first: &String| {
+        let from = |d: &&String| {
+            let rest = first.strip_prefix(d.as_str());
+            rest.is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        };
+        let shortest = dois.iter().filter(from).min_by_key(|d| d.len());
+        Identifier::parse(shortest?)
+    };
+    stamped.or_else(|| whole(dois.first()?))
+}
+
+/// `doi` without the punctuation of the sentence it stands in, and without a bracket that closes
+/// one opened before it.
+fn sentence_apart(mut doi: &str) -> &str {
+    while let Some(last) = doi.chars().next_back() {
+        let opened = |open: char| doi.matches(open).count() < doi.matches(last).count();
+        let apart = match last {
+            ')' => opened('('),
+            ']' => opened('['),
+            '>' => opened('<'),
+            _ => ".,;:'’”*†‡§".contains(last),
+        };
+        if !apart {
+            break;
+        }
+        doi = &doi[..doi.len() - last.len_utf8()];
+    }
+    doi
+}
+
+/// The first ISBN `page` names as one.
+fn book(page: &str) -> Option<Identifier> {
+    static ISBN: LazyLock<Regex> = LazyLock::new(|| {
+        let number = r"ISBN(?:-1[03])?[^0-9]{0,20}([0-9][0-9Xx \u{2010}-\u{2015}-]{9,20})";
+        Regex::new(number).expect("a valid pattern")
+    });
+    ISBN.captures_iter(page).find_map(|found| {
+        let digits: String = found[1]
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        // The number after an ISBN may run into it.
+        let number = [13, 10].iter().find_map(|&n| isbn(digits.get(..n)?));
+        number.map(Identifier::Isbn)
+    })
 }
 
 /// An arXiv number and its version, new (`2611.11858v2`) or old (`hep-th/9901001`): as is, after

@@ -10,7 +10,7 @@ In such a vault, you can use Accent to
 - **Connect notes and sources.** Follow [wikilinks, tags and backlinks](notes.md), embed drawings, and [link a selected PDF passage to a note](pdf.md#link-a-passage-to-a-note). The link takes you back to the passage.
 - **Work directly on documents.** [Annotate and rearrange PDF pages](pdf.md), edit [draw.io diagrams](diagrams.md) on a native canvas, and move between LaTeX source and its PDF with [SyncTeX](code.md#latex-and-synctex).
 - **Keep development in the same window.** Edit [code](code.md), run [Jupyter cells](notebooks.md), review and resolve [Git changes](git.md), and return to [terminal sessions](terminals.md) after closing the window.
-- **Manage references.** Edit [BibTeX bibliographies](bibliography.md), import references by DOI and attach their PDFs.
+- **Manage references.** Edit [BibTeX bibliographies](bibliography.md), import references by DOI, arXiv number, ISBN, PubMed ID or from a PDF, and attach their PDFs.
 - **Work where the files live.** Open a vault over [SSH](remote.md) with search, Git and tools running on its host, or let an agent use the vault through the [command line and MCP server](cli.md).
 
 

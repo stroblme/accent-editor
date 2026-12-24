@@ -150,12 +150,22 @@ pub fn pdftotext_on(path: &OsStr) -> Option<Extractor> {
 /// The text of the PDF at `path`. [`Error::Cancelled`] once `stop` says so, checked between
 /// pages; any other error is a PDF that does not open (encrypted, damaged, not a PDF).
 pub fn read(with: &Extractor, path: &Path, stop: &(dyn Fn() -> bool + Sync)) -> Result<Text> {
+    first_pages(with, path, MAX_PAGES, stop)
+}
+
+/// [`read`], of the first `most` pages alone.
+pub fn first_pages(
+    with: &Extractor,
+    path: &Path,
+    most: usize,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Text> {
     let mut text = Text::default();
     match with {
         #[cfg(feature = "pdf")]
         Extractor::Pdfium => {
             let doc = crate::pdf::PdfDoc::open(path)?;
-            for page in 0..doc.page_count() {
+            for page in 0..doc.page_count().min(most) {
                 if stop() {
                     return Err(Error::Cancelled);
                 }
@@ -169,28 +179,29 @@ pub fn read(with: &Extractor, path: &Path, stop: &(dyn Fn() -> bool + Sync)) -> 
         Extractor::Child(exe) => {
             let mut cmd = Command::new(exe);
             cmd.env(CHILD, path);
-            piped(cmd, path, stop, &mut text)?
+            piped(cmd, path, most, stop, &mut text)?
         }
         Extractor::Pdftotext(exe) => {
             let mut cmd = Command::new(exe);
-            cmd.args(["-q", "-enc", "UTF-8", "-l", &MAX_PAGES.to_string()])
+            cmd.args(["-q", "-enc", "UTF-8", "-l", &most.to_string()])
                 .arg(path)
                 .arg("-");
             // SAFETY: `capped` makes only `setrlimit` calls, which are async-signal-safe. It
             // makes std fork this process for each PDF, which `accent-cli serve` can afford.
             unsafe { cmd.pre_exec(capped) };
-            piped(cmd, path, stop, &mut text)?
+            piped(cmd, path, most, stop, &mut text)?
         }
     }
     Ok(text)
 }
 
 /// The pages a reading program writes for `path`, taken as each one ends in its form feed, the
-/// program killed on a stop, past its [`DEADLINE`] or once `text` wants no more, and ended by the
-/// system past [`MEMORY`]. A page it had not finished is left out.
+/// program killed on a stop, past its [`DEADLINE`] or once `text` wants no more or has `most`, and
+/// ended by the system past [`MEMORY`]. A page it had not finished is left out.
 fn piped(
     mut cmd: Command,
     path: &Path,
+    most: usize,
     stop: &(dyn Fn() -> bool + Sync),
     text: &mut Text,
 ) -> Result<()> {
@@ -227,7 +238,7 @@ fn piped(
             while let Some(end) = pending.iter().position(|&b| b == b'\x0c') {
                 let page = String::from_utf8_lossy(&pending[..end]).into_owned();
                 pending.drain(..=end);
-                if !text.push(&page) {
+                if !text.push(&page) || text.pages >= most {
                     break 'read;
                 }
             }
@@ -361,6 +372,12 @@ mod tests {
             let text = read(&with, &path, &|| false).unwrap();
             assert_eq!(text.pages, 3, "{with:?}");
             assert_eq!(text.body, "first page\x0c\x0cthird zebrafish", "{with:?}");
+            let text = first_pages(&with, &path, 1, &|| false).unwrap();
+            assert_eq!(
+                (text.body.as_str(), text.pages),
+                ("first page", 1),
+                "{with:?}"
+            );
         }
     }
 
