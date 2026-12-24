@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::cos::{Objects, number};
 use super::refused;
@@ -32,7 +33,10 @@ pub struct PdfDoc {
     doc: Option<PdfDocument<'static>>,
     /// The last page rendered, retaining its parsed paths and decoded images across tiles.
     /// Closed under CALLS before the document is replaced or dropped.
-    rendered: Mutex<Option<(usize, PdfPage<'static>)>>,
+    pub(super) rendered: Mutex<Option<Rendered>>,
+    /// The page last rendered before an edit, where it decoded a large picture each time: it is
+    /// looked through for one as it is rendered next, and not after a tile that took as long.
+    decoded: Option<usize>,
     /// What each node of the page tree gives the pages under it of what a [`Space`] is read from
     /// ([`PdfDoc::given`]), by its object, read once: nothing in a session changes a page's boxes
     /// or turn.
@@ -51,6 +55,78 @@ pub struct PdfDoc {
     pub(super) cos: Objects,
     /// The update as pdfium was last opened over it, which a save writes after the base.
     pub(super) section: Arc<Vec<u8>>,
+}
+
+/// How long a render takes at least before its page is looked through for a picture pdfium does
+/// not keep decoded, which costs a page drawn faster nothing.
+const SLOW: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 100 });
+
+/// The most bytes of a decoded picture pdfium keeps from one render to the next: a colour JPEG of
+/// 19.5 megapixels was, and one of 20.9 was not (2026-12-24).
+const KEPT_DECODED: u64 = 60_000_000;
+
+/// About how many pixels of a page with such a picture are drawn at a time, 32 MB.
+const BLOCK: i32 = 8 << 20;
+
+/// A page as it was last rendered.
+pub(super) struct Rendered {
+    at: usize,
+    page: PdfPage<'static>,
+    /// Whether every render of it decodes a picture again, `None` until one was [`SLOW`].
+    decodes: Option<bool>,
+    /// What was last drawn of a page that does, so one decoding serves many tiles.
+    pub(super) block: Option<Block>,
+}
+
+/// The pixels `(x, y, w, h)` of a page scaled to `scale` px/pt, RGBA8.
+pub(super) struct Block {
+    scale: f32,
+    pub(super) area: (i32, i32, i32, i32),
+    data: Vec<u8>,
+}
+
+impl Block {
+    /// The pixels of `(x, y, w, h)` at `scale`, where all of it lies within.
+    fn cut(&self, scale: f32, (x, y, w, h): (i32, i32, i32, i32)) -> Option<Vec<u8>> {
+        let (bx, by, bw, bh) = self.area;
+        let within = x >= bx && y >= by && x + w <= bx + bw && y + h <= by + bh;
+        (self.scale == scale && within).then(|| {
+            let from = |row: i32| ((row - by) as usize * bw as usize + (x - bx) as usize) * 4;
+            let rows = (y..y + h).map(|row| &self.data[from(row)..][..w as usize * 4]);
+            rows.collect::<Vec<_>>().concat()
+        })
+    }
+}
+
+/// The block a tile `(x, y, w, h)` of a page `page_w` by `page_h` px is drawn with: from its top
+/// down, as wide as the page, or from its left where a row of tiles alone is past [`BLOCK`].
+fn block((x, y, w, h): (i32, i32, i32, i32), page_w: i32, page_h: i32) -> (i32, i32, i32, i32) {
+    let widest = (BLOCK / h).max(w);
+    let (x, w) = match page_w <= widest {
+        true => (0, page_w),
+        false => (x, widest.min(page_w - x)),
+    };
+    (x, y, w, (BLOCK / w).max(h).min(page_h - y))
+}
+
+/// Whether `page` or an annotation on it draws a picture past [`KEPT_DECODED`].
+fn decodes(page: &PdfPage<'_>) -> bool {
+    let mut annotations = page.annotations().iter();
+    holds_large(page.objects().iter()) || annotations.any(|a| holds_large(a.objects().iter()))
+}
+
+/// Whether any of `objects`, or of a form among them, is one.
+fn holds_large<'a>(mut objects: impl Iterator<Item = PdfPageObject<'a>>) -> bool {
+    objects.any(|o| match &o {
+        PdfPageObject::Image(i) => {
+            let size = || Some((i.width().ok()?, i.height().ok()?, i.bits_per_pixel().ok()?));
+            size().is_some_and(|(w, h, bits)| {
+                w as u64 * h as u64 * u64::from(bits) / 8 > KEPT_DECODED
+            })
+        }
+        PdfPageObject::XObjectForm(f) => holds_large(f.iter()),
+        _ => false,
+    })
 }
 
 impl Drop for PdfDoc {
@@ -199,6 +275,7 @@ impl PdfDoc {
         let mut made = PdfDoc {
             doc: Some(doc),
             rendered: Mutex::new(None),
+            decoded: None,
             nodes: Mutex::default(),
             form: OnceLock::new(),
             file: (file, etag),
@@ -233,10 +310,10 @@ impl PdfDoc {
             .load_pdf_from_reader(tail, None)
             .map_err(refused("read the edited pdf"))?;
         // The document it replaces is closed here, under the lock.
-        self.rendered
-            .get_mut()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let rendered = self.rendered.get_mut().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = rendered.take() {
+            self.decoded = (last.decodes == Some(true)).then_some(last.at);
+        }
         self.doc = Some(doc);
         self.section = section;
         Ok(())
@@ -258,12 +335,17 @@ impl PdfDoc {
             .map_err(|e| Error::Pdf(format!("page {page}: {e:?}")))
     }
 
-    /// Keep one parsed page across renders, under the same lock as every pdfium operation.
+    /// Keep one parsed page across renders, with a [`Block`] of one that decodes a large picture
+    /// each time, under the same lock as every pdfium operation.
     /// Other readers load their own pages without evicting the one being drawn.
-    fn rendering<T>(&self, page: usize, draw: impl FnOnce(&PdfPage<'_>) -> Result<T>) -> Result<T> {
+    fn rendering<T>(
+        &self,
+        page: usize,
+        draw: impl FnOnce(&mut Rendered) -> Result<T>,
+    ) -> Result<T> {
         let _guard = lock();
         let mut rendered = self.rendered.lock().unwrap_or_else(|e| e.into_inner());
-        if rendered.as_ref().is_none_or(|(at, _)| *at != page) {
+        if rendered.as_ref().is_none_or(|r| r.at != page) {
             // Release a large page before loading another one.
             rendered.take();
             let loaded = self
@@ -271,9 +353,20 @@ impl PdfDoc {
                 .pages()
                 .get(page as PdfPageIndex)
                 .map_err(|e| Error::Pdf(format!("page {page}: {e:?}")))?;
-            *rendered = Some((page, loaded));
+            *rendered = Some(Rendered {
+                at: page,
+                decodes: (self.decoded == Some(page)).then(|| decodes(&loaded)),
+                page: loaded,
+                block: None,
+            });
         }
-        draw(&rendered.as_ref().expect("page loaded above").1)
+        let rendered = rendered.as_mut().expect("page loaded above");
+        let began = Instant::now();
+        let drawn = draw(rendered);
+        if rendered.decodes.is_none() && began.elapsed() >= SLOW {
+            rendered.decodes = Some(decodes(&rendered.page));
+        }
+        drawn
     }
 
     /// Page width and height in points without loading its content. `FPDF_GetPageSizeByIndexF`
@@ -370,12 +463,12 @@ impl PdfDoc {
 
     /// Render one page at `scale` pixels per point.
     pub fn render_page(&self, page: usize, scale: f32, theme: Theme) -> Result<RgbaImage> {
-        let (width, height, mut data) = self.rendering(page, |p| {
+        let (width, height, mut data) = self.rendering(page, |r| {
             let config = PdfRenderConfig::new()
                 .scale_page_by_factor(scale)
                 .limit_render_image_cache_size(true)
                 .render_annotations(true);
-            let bitmap = p
+            let bitmap = (r.page)
                 .render_with_config(&config)
                 .map_err(|e| Error::Pdf(format!("render page {page}: {e:?}")))?;
             Ok((
@@ -415,7 +508,8 @@ impl PdfDoc {
         h: i32,
         theme: Theme,
     ) -> Result<RgbaImage> {
-        let (width, height, mut data) = self.rendering(page, |p| {
+        let (width, height, mut data) = self.rendering(page, |r| {
+            let p = &r.page;
             let page_w = (p.width().value * scale).round() as i32;
             let page_h = (p.height().value * scale).round() as i32;
             let (w, h) = (w.min(page_w - x), h.min(page_h - y));
@@ -424,17 +518,34 @@ impl PdfDoc {
                     "tile ({x},{y}) {w}x{h} is outside page {page} at {page_w}x{page_h} px"
                 )));
             }
-            // A negative origin shifts the page up and left; the render is clipped to the bitmap.
-            let config = PdfRenderConfig::new()
-                .scale_page_by_factor(scale)
-                .set_origin(-x, -y)
-                .limit_render_image_cache_size(true)
-                .render_annotations(true);
-            let mut bitmap = PdfBitmap::empty(w, h, PdfBitmapFormat::BGRA)
-                .map_err(|e| Error::Pdf(format!("tile bitmap {w}x{h}: {e:?}")))?;
-            p.render_into_bitmap_with_config(&mut bitmap, &config)
-                .map_err(|e| Error::Pdf(format!("render tile of page {page}: {e:?}")))?;
-            Ok((w as u32, h as u32, bitmap.as_rgba_bytes()))
+            let tile = (x, y, w, h);
+            let of = |data| (w as u32, h as u32, data);
+            if let Some(data) = r.block.as_ref().and_then(|b| b.cut(scale, tile)) {
+                return Ok(of(data));
+            }
+            let draw = |(x, y, w, h): (i32, i32, i32, i32)| {
+                // A negative origin shifts the page up and left; the render is clipped to the
+                // bitmap.
+                let config = PdfRenderConfig::new()
+                    .scale_page_by_factor(scale)
+                    .set_origin(-x, -y)
+                    .limit_render_image_cache_size(true)
+                    .render_annotations(true);
+                let mut bitmap = PdfBitmap::empty(w, h, PdfBitmapFormat::BGRA)
+                    .map_err(|e| Error::Pdf(format!("tile bitmap {w}x{h}: {e:?}")))?;
+                p.render_into_bitmap_with_config(&mut bitmap, &config)
+                    .map_err(|e| Error::Pdf(format!("render tile of page {page}: {e:?}")))?;
+                Ok::<_, Error>(bitmap.as_rgba_bytes())
+            };
+            if r.decodes != Some(true) {
+                return Ok(of(draw(tile)?));
+            }
+            // The one before goes first, so two are never held.
+            r.block = None;
+            let area = block(tile, page_w, page_h);
+            let data = draw(area)?;
+            let block = r.block.insert(Block { scale, area, data });
+            Ok(of(block.cut(scale, tile).expect("a block holds its tile")))
         })?;
         if let Theme::Recolour { paper, ink } = theme {
             recolour(&mut data, paper, ink);

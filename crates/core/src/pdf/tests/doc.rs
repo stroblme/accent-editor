@@ -139,6 +139,65 @@ fn render_tile_matches_the_full_render() {
     );
 }
 
+/// A picture past what pdfium keeps decoded is decoded for a block of the page and not for every
+/// tile, the tiles cut from it the ones drawn alone, and an edit is in the next.
+#[test]
+fn tiles_of_a_page_with_a_large_picture_are_cut_from_one_block() {
+    // 8000 grey pixels to a row, in runs of 128 as `RunLengthDecode` has them, black and white in
+    // turn, and 8000 rows.
+    let row: String = (0..125)
+        .flat_map(|i| ["8100", "81ff"][(i / 9) % 2..][..1].iter().copied())
+        .collect();
+    let data = row.repeat(8000) + "80>";
+    let content = "q 160 0 0 80 20 10 cm /Im Do Q";
+    let bytes = pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R>>".into(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R\
+         /Resources<</XObject<</Im 5 0 R>>>>>>"
+            .into(),
+        format!(
+            "<</Length {}>>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        format!(
+            "<</Type/XObject/Subtype/Image/Width 8000/Height 8000/ColorSpace/DeviceGray\
+             /BitsPerComponent 8/Filter[/ASCIIHexDecode/RunLengthDecode]/Length {}>>\n\
+             stream\n{data}\nendstream",
+            data.len()
+        ),
+    ]);
+    let Some((_dir, mut doc)) = open_pdf(&bytes) else {
+        return;
+    };
+    let tile = |doc: &PdfDoc, x, y| {
+        doc.render_tile(0, 2.0, x, y, 100, 100, Theme::Plain)
+            .unwrap()
+            .data
+    };
+    let block = |doc: &PdfDoc| {
+        let rendered = doc.rendered.lock().unwrap();
+        (rendered.as_ref()).and_then(|r| r.block.as_ref().map(|b| b.area))
+    };
+    let alone = tile(&doc, 100, 100);
+    assert!(alone.chunks(4).any(|p| p[0] == 0) && alone.chunks(4).any(|p| p[0] == 255));
+    assert_eq!(block(&doc), None);
+    // The whole page, being less than a block, from the first tile's top down.
+    let _ = tile(&doc, 0, 0);
+    assert_eq!(block(&doc), Some((0, 0, 400, 200)));
+    assert!(tile(&doc, 100, 100) == alone);
+    let style = InkStyle {
+        width: 5.0,
+        rgba: [255, 0, 0, 255],
+        multiply: false,
+    };
+    doc.add_ink(0, &[(60.0, 60.0), (90.0, 90.0)], style, 1.0)
+        .unwrap();
+    assert_eq!(block(&doc), None);
+    assert!(tile(&doc, 100, 100) != alone);
+    assert!(block(&doc).is_some());
+}
+
 /// A retained render page must follow edits, and switching pages must not reuse another page's
 /// content. Compare with a fresh reader of the saved bytes after each change.
 #[test]

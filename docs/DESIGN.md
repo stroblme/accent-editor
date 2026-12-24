@@ -1552,6 +1552,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   PDFium's limited image cache is enabled, and recolouring runs outside the lock as before.
   On the i7-1260P's P-cores on AC, six warm 512 px tiles of a generated 30,000-point plot fell from about 149 ms to 7 ms, and a 12-megapixel JPEG page or stamp from about 550 ms to 22 ms (2026-11-04).
   Dense overlapping paths still cost their rasterization time, so zoom fallbacks preserve detail while those tiles finish.
+  PDFium does not keep a picture past 60 MB of decoded pixels, which a colour JPEG reaches at 20 megapixels, and decodes it again for every tile that touches it.
+  A page whose render took over 100 ms is therefore looked through once for such a picture, on the page, in a form or on an annotation, and where it has one a tile is cut from a block of about 8 megapixels of the page, drawn at one go and kept with the page (at most 32 MB).
+  On the i7-1260P's P-cores a page with an 8200 x 8000 progressive JPEG took the render thread 7.0 s to draw again in another theme and now takes 1.0 s, and a baseline one 2.1 s and now 0.7 s (2026-12-24).
 - Each page is painted from a corner on the device's pixel grid (`geometry::on_grid`): a tile edge between two pixels is antialiased by the tiles on both sides, cairo and GL alike, and the paper under them shows through as a thin line on a coloured page, which a centred page's half-pixel offset drew down every tile column.
 - The reading view asks for the tiles on screen first, then those a viewport above and below and a tile either side (`cache::reach`), and no others: every tile of the pages near the screen outgrew the 256 MB cache at 800 % (an A4 page is 228 MB of tiles there), which then dropped what it had just rendered to make room for the rest and never went idle.
   That reach at 3840 x 2160 device pixels fits in the three quarters of the budget that eviction leaves.
