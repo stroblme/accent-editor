@@ -355,6 +355,11 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
     };
     let column = tab.view.downcast_ref::<crate::multicaret::View>();
     let column = column.expect("an editor's view");
+    // Text that goes from under the selection gives up the primary selection, which its new place
+    // claims again in the same turn. On X11 GDK can take the server's answer to the first for
+    // another owner's claim and unselect the buffer, as in `bench/style.rs`, so it claims none here.
+    let primary = tab.view.primary_clipboard();
+    buffer.remove_selection_clipboard(&primary);
     let put = async |text: &str| {
         std::fs::write(tab.path(), text).expect("the note");
         until("reload", "the text", 10_000, || tab.text() == text).await;
@@ -459,6 +464,7 @@ async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>) {
     buffer.delete(&mut from, &mut to);
     app.refill_breakpoints();
     print_marks(app, tab, "typed");
+    buffer.add_selection_clipboard(&primary);
 }
 
 /// A breakpoint on each of `lines` alone, and the paused line's arrow on the second.
