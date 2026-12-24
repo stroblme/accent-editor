@@ -258,7 +258,10 @@ fn theme_css(fg: gdk::RGBA, bg: &str, accent: gdk::RGBA, font: &str, share: Opti
          span.done {{ color: {quote}; }}\n\
          /* A footnote's number leads its first line. */\n\
          .footnote-definition-label {{ float: left; margin-right: 0.4em; }}\n\
-         img {{ max-width: 100%; height: auto; }}\n\
+         /* A height a picture's tag gives alone is its own; beside a width, which the page may\n\
+            hold to its own, the picture keeps its shape. */\n\
+         img {{ max-width: 100%; }}\n\
+         img:not([height]), img[width] {{ height: auto; }}\n\
          /* A display formula's box is its ink: unlike a line of prose it carries none of the\n\
             half-leading `line-height: 1.6` gives, so two of them would sit closer together than\n\
             two paragraphs, and two in one paragraph would touch. 1.2em of the prose is what a\n\
@@ -484,6 +487,18 @@ mod tests {
 
     /// On paper the page is the paper's width, a long code line wraps rather than running off it,
     /// and no heading is left at the foot of a page away from what it heads.
+    /// `height: auto` over a height alone would show the picture at its full size.
+    #[test]
+    fn theme_css_leaves_a_picture_the_height_it_gives_alone() {
+        let css = theme_css(FG, theme::view_bg(false), ACCENT, "Cantarell 11", None);
+        for rule in [
+            "img { max-width: 100%; }",
+            "img:not([height]), img[width] { height: auto; }",
+        ] {
+            assert!(css.contains(rule), "{rule} in {css}");
+        }
+    }
+
     #[test]
     fn theme_css_lays_the_note_out_for_print() {
         let css = theme_css(

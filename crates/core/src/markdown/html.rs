@@ -7,6 +7,7 @@ use super::links::{is_external, is_url, percent_decode, percent_encode};
 use super::options;
 use super::page::{Asked, Block, Footnote, Node, Side, footnotes, html_page, is_plate};
 use crate::path::{parent_dir, resolve};
+use accent_drawio::html::{Tag, attributes};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as Cm, TagEnd};
 use pulldown_latex::{Event as LatexEvent, ParserError, Storage};
 use std::error::Error;
@@ -253,8 +254,39 @@ pub(crate) fn write(blocks: &[Block], mode: Mode) -> String {
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
     match mode {
         Mode::Preview => html,
-        Mode::File { .. } => without_scripts(&html),
+        Mode::File { dir } => fetched(&without_scripts(&html), dir),
     }
+}
+
+/// `html` with each picture of the note's own HTML at the address an exported file fetches it by,
+/// as [`vault_src`] gives a Markdown one's, which is there already.
+fn fetched(html: &str, dir: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let img = (rest.get(1..4)).is_some_and(|name| name.eq_ignore_ascii_case("img"));
+        let tag = Tag::read(rest).filter(|(tag, _)| img && tag.name == "img");
+        let picture = tag.and_then(|(tag, after)| {
+            let attrs = attributes(tag.attrs);
+            let src = attrs.iter().find(|(name, _)| name == "src")?;
+            Some((vault_src(dir, &src.1)?, attrs, after))
+        });
+        let Some((src, attrs, after)) = picture else {
+            out.push('<');
+            rest = &rest[1..];
+            continue;
+        };
+        out.push_str(&format!("<img src=\"{src}\""));
+        for (name, value) in attrs.iter().filter(|(name, _)| name != "src") {
+            out.push_str(&format!(" {name}=\"{}\"", esc_attr(value)));
+        }
+        out.push('>');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A footnote's reference, or the start of its definition, as a link to the other: the next of
@@ -686,6 +718,30 @@ mod tests {
             ),
             "{file}"
         );
+    }
+
+    /// The note's own HTML shows a picture of the vault in an exported file as a Markdown one's
+    /// does, however its tag is written, and one on the web from there.
+    #[test]
+    fn an_exported_html_picture_is_fetched_by_its_vault_path() {
+        for (src, want) in [
+            (
+                "<p>\n<IMG alt='a \"b\"'\nsrc = 'my p.png' height=24 />\n</p>",
+                "<p>\n<img src=\"accent://file/d/my%20p.png\" alt=\"a &quot;b&quot;\" height=\"24\">",
+            ),
+            (
+                "A <img src=../q.png> b",
+                "A <img src=\"accent://file/q.png\"> b",
+            ),
+            (
+                "<img src=\"https://x.org/b.png\"> <img alt=\"none\">",
+                "<img src=\"https://x.org/b.png\"> <img alt=\"none\">",
+            ),
+            ("`<img src=\"p.png\">`", "&lt;img src=\"p.png\"&gt;"),
+        ] {
+            let h = to_html_file(src, "d/n.md", &Macros::default());
+            assert!(h.contains(want), "{src}: {h}");
+        }
     }
 
     #[test]
