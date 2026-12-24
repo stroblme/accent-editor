@@ -99,10 +99,12 @@ pub fn mathml(src: &str, display: bool, macros: &Macros) -> Option<String> {
 }
 
 /// pulldown-latex 0.8's MathML repaired for an XML parser (ISSUES.md): a space before `minsize`,
-/// `&#160;` for the HTML-only `&nbsp;`, and a `<` or `&` symbol escaped.
+/// `&#160;` for the HTML-only `&nbsp;`, which it escapes where `~` or `\ ` stands for it, and a
+/// `<` or `&` symbol escaped.
 fn well_formed(mathml: &str) -> String {
     let mathml = mathml
         .replace("\"minsize=", "\" minsize=")
+        .replace("&amp;nbsp;", "&#160;")
         .replace("&nbsp;", "&#160;");
     let mut out = String::with_capacity(mathml.len());
     for (i, c) in mathml.char_indices() {
@@ -1031,6 +1033,10 @@ mod tests {
         assert!(m.contains("stretchy=\"true\" minsize=\"1.2em\""), "{m}");
         let m = mathml(r"\text{ a }", false, &Macros::default()).unwrap();
         assert!(m.contains("<mtext>&#160;a&#160;</mtext>"), "{m}");
+        for space in ["a~b", r"a\ b"] {
+            let m = mathml(space, false, &Macros::default()).unwrap();
+            assert!(m.contains("<mtext>&#160;</mtext>"), "{m}");
+        }
         let m = mathml(r"a < b \not< c \& d", false, &Macros::default()).unwrap();
         assert!(m.contains("<mo>&lt;</mo>"), "{m}");
         assert!(m.contains("<mo>&lt;\u{338}</mo>"), "{m}");
