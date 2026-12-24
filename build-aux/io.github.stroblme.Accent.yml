@@ -10,6 +10,9 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc
+  # For what the reader asks for: a diagram's web images and draw.io shapes, a reference and its
+  # PDF, a web page clipped into a note, Git, and SSH to a remote vault.
+  - --share=network
   - --device=dri
   # Vaults are Syncthing folders holding directory symlinks into arbitrary host trees, and inotify
   # only fires on the real paths behind those symlinks. Neither the file chooser portal nor a
