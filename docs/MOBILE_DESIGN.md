@@ -130,7 +130,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - Find — the bar's or the palette's — searches the whole document a page at a time, from the page under the middle of the screen round to the one before it, lands on the first match at or after that page and steps round the ends; the matches are at the desktop's 30 %, the current one at 60 %.
   Its bar sits at the foot of the pages, as a note's does.
 - Compact PDF is a palette command, listed while a PDF of the vault is in front, and writes the file again without what it no longer shows (DESIGN.md, PDF).
-  Its row says under the name what goes for good, as the desktop's does, and the `Snackbar` says what it came to.
+  Its row is the name alone, as every command's is (user decision 2026-12-24), and the `Snackbar` says what it came to.
 - The annotation toolbar is off (`PdfScreen.ANNOTATIONS`) until its design settles: until then no tool can be picked and a finger only ever moves the page.
 
 ### Image
