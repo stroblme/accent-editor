@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use accent_api::{CodeSymbol, Read, SymbolKind};
 use accent_core::code;
-use accent_core::markdown::LinkKind;
+use accent_core::markdown::{LinkKind, is_tag_char};
 use accent_core::note::Syntax;
 use accent_core::notebook;
 use accent_core::path::{self, FileType};
@@ -516,7 +516,11 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         if asked && (USES.contains(&token) || !said(token)) {
             continue;
         }
-        if let Some(tag) = token.strip_prefix('#').filter(|t| !t.is_empty()) {
+        // An org keyword, `#+caption`, is a word.
+        if let Some(tag) = token
+            .strip_prefix('#')
+            .filter(|t| t.starts_with(is_tag_char))
+        {
             q.tags.push(tag.to_string());
             continue;
         }

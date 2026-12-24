@@ -58,8 +58,9 @@ pub(super) fn find(s: &Shared, name: &str, code: bool) -> Result<Named, String> 
     };
     let mut found = exact(name)?;
     if found.is_empty() && !before.is_empty() {
+        // A path is written in the case of what it names: `core::attachment` is no `Attachment`.
         found = exact(bare)?;
-        found.retain(|c| under(before, &c.rel_path));
+        found.retain(|c| c.name == **bare && under(before, &c.rel_path));
     }
     if found.is_empty() && (code || !before.is_empty()) {
         found = constants(s, before, bare)?;

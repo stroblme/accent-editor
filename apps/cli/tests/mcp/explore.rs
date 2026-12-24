@@ -251,7 +251,7 @@ fn explore_finds_constants_modules_and_files_by_name() {
     write(
         "core/src/lib.rs",
         "pub enum Event {\n    /// A file is new.\n    #[allow(unused)]\n    Changed(String),\n    \
-         Gone { rel: String },\n}\n",
+         Gone { rel: String },\n}\n\npub struct Web;\n",
     );
     write("core/src/org/page.rs", "pub fn render() {}\n");
     write("core/src/web.rs", "pub fn draw() {}\n");
@@ -270,6 +270,11 @@ fn explore_finds_constants_modules_and_files_by_name() {
     }
     assert!(said("org::page").contains("### `core/src/org/page.rs`"));
     assert!(said("refs/web.rs").contains("### `app/src/refs/web.rs`"));
+    // A path is in the case of what it names, and an org keyword is no tag.
+    let answer = said("core::web");
+    assert!(answer.contains("### `core/src/web.rs`"), "{answer}");
+    assert!(!answer.contains("`Web`"), "{answer}");
+    assert!(said("how is #+lookup_doi read").contains("### `app/src/refs/web.rs`"));
     // The one nearest the other words, the rest named.
     let answer = said("web.rs lookup_doi");
     assert!(
