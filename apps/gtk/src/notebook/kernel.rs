@@ -227,6 +227,8 @@ pub(super) struct Kernel {
     /// Runs begun whose cell still shows the last run's outputs, dimmed, until their first
     /// output takes their place or they end with none, and the count each began as.
     stale: RefCell<HashMap<u64, Option<u32>>>,
+    /// Runs the kernel said began, or sent an output of.
+    heard: RefCell<HashSet<u64>>,
     last_run: Cell<u64>,
     /// The code each cell last ran as: the file the kernel names the cell's calls by.
     sent: RefCell<HashMap<CellId, String>>,
@@ -1085,6 +1087,7 @@ impl App {
         // The run's first output takes the place of the last run's, or of what it cleared.
         let first_output = |run: u64, output: Arrived| {
             if let Some(id) = cell(run) {
+                kernel.heard.borrow_mut().insert(run);
                 let stale = kernel.stale.borrow_mut().remove(&run);
                 let wait = kernel.clear_next.borrow_mut().remove(&run);
                 match (stale, wait) {
@@ -1101,6 +1104,7 @@ impl App {
             News::Started { run, count } => {
                 tab.unmute();
                 if let Some(id) = cell(run) {
+                    kernel.heard.borrow_mut().insert(run);
                     kernel.stale.borrow_mut().insert(run, count);
                     if let Some(view) = tab.view_of(Some(id)) {
                         view.outputs.set_stale(true);
@@ -1159,6 +1163,7 @@ impl App {
             } => {
                 kernel.clear_next.borrow_mut().remove(&run);
                 let stale = kernel.stale.borrow_mut().remove(&run);
+                let heard = kernel.heard.borrow_mut().remove(&run);
                 let Some(RunJob { cell: id, source }) = kernel.runs.borrow_mut().remove(&run)
                 else {
                     return;
@@ -1167,8 +1172,12 @@ impl App {
                 if let Some(started) = stale {
                     tab.empty_run(id, started);
                 }
-                // An aborted run never started, and keeps what its cell had.
+                // An aborted run never started, and keeps what its cell had. Any other ran, so one
+                // whose kernel sends no output has the count of its reply and none of its own.
                 if status != Status::Aborted {
+                    if muted && !heard {
+                        tab.empty_run(id, count);
+                    }
                     tab.finish_run(id, count);
                 }
                 tab.sync_model();
