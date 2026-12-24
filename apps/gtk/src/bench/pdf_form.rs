@@ -334,17 +334,7 @@ async fn turned(app: &Rc<App>) {
     let Some(fields) = until("form", "turned fields", 10_000, || pdf.fields_heard(0)).await else {
         return println!("bench form turned no_fields");
     };
-    let (sx, sy) = app.window.surface_transform();
-    let click = async |f: &FormField| {
-        let Some(r) = reader.widget_rect(0, &f.rect) else {
-            return;
-        };
-        let (x, y) = (r.x() + r.width() / 2, r.y() + r.height() / 2);
-        let p = graphene::Point::new(x as f32, y as f32);
-        let p = view.compute_point(&app.window, &p).unwrap_or(p);
-        let (x, y) = (f64::from(p.x()) + sx, f64::from(p.y()) + sy);
-        super::git::xtest(&format!("move {x:.0} {y:.0}; down; up; sleep 0.3")).await;
-    };
+    let click = async |f: &FormField| click_field(app, &reader, 0, f).await;
     let save = async || {
         pdf.flush();
         written(app).await;
@@ -384,6 +374,24 @@ async fn turned(app: &Rc<App>) {
     println!("bench form turned ticked {}", filed(&path));
     shot(&view, "form-turned.png");
     let _ = std::fs::remove_file(&path);
+}
+
+/// A real click in the middle of a field of `page`.
+pub(super) async fn click_field(
+    app: &Rc<App>,
+    reader: &pdfview::PdfView,
+    page: usize,
+    f: &FormField,
+) {
+    let Some(r) = reader.widget_rect(page, &f.rect) else {
+        return;
+    };
+    let (x, y) = (r.x() + r.width() / 2, r.y() + r.height() / 2);
+    let p = graphene::Point::new(x as f32, y as f32);
+    let p = reader.compute_point(&app.window, &p).unwrap_or(p);
+    let (sx, sy) = app.window.surface_transform();
+    let (x, y) = (f64::from(p.x()) + sx, f64::from(p.y()) + sy);
+    super::git::xtest(&format!("move {x:.0} {y:.0}; down; up; sleep 0.3")).await;
 }
 
 /// The check boxes, radio buttons and text fields of the first page of `path` as its file says

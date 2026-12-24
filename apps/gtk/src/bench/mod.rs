@@ -58,6 +58,7 @@ mod paste;
 mod pdf;
 mod pdf_compact;
 mod pdf_draw;
+mod pdf_fields;
 mod pdf_form;
 mod pdf_hover;
 mod pdf_loupe;
@@ -358,6 +359,9 @@ use user_commands::bench_commands;
 ///   combo box's and a list box's options picked, Tab through every field, Space, Reset Form and
 ///   its push button, each against the file and undone, through XTEST, the page pictured under
 ///   `ACCENT_BENCH_SHOTS=<dir>`; writes and removes `form-drill.pdf`),
+///   `found` (a field on a second page filled in through XTEST and found, by the find bar before
+///   it is saved, pictured, by the Search pane after, whose row opens the page, and by neither
+///   once it is undone; writes and removes `form-found.pdf`),
 ///   `compact` (two strokes drawn and one undone and a page deleted, then Compact PDF from the
 ///   tab's menu: the file shrinks to what is left, Undo empties, and a second Compact PDF has
 ///   nothing to drop; writes and removes `compact-drill.pdf`),
@@ -958,6 +962,14 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "form" {
                 return pdf_form::bench_pdf_form(&app);
+            }
+            if rel == "found" {
+                let app = app.clone();
+                glib::spawn_future_local(async move {
+                    pdf_fields::found(&app).await;
+                    bench_quit(&app);
+                });
+                return;
             }
             if rel == "reread" {
                 return pdf_reread::bench_pdf_reread(&app);

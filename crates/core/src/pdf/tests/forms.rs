@@ -6,6 +6,7 @@ use pdfium_render::prelude::*;
 
 use super::super::*;
 use super::{open_pdf, pdf_of};
+use crate::search::Options;
 
 /// The fixture form, `edit` rewriting its objects' text first.
 pub(super) fn form_pdf(edit: impl Fn(String) -> String) -> Vec<u8> {
@@ -877,4 +878,85 @@ fn a_field_on_a_turned_page_is_where_its_appearance_is_drawn() {
     };
     assert_eq!(turn(90, 90), 0, "turned back by its own /MK /R");
     assert_eq!(turn(0, 90), 270, "a quarter the other way");
+}
+
+/// A password field holding a value, which the fixture's leaves out.
+fn with_password(o: String) -> String {
+    o.replace("/T(secret)", "/T(secret)/V(hunter2)")
+}
+
+/// What the fields of a page show is found by the find, which marks the field, whatever is saved:
+/// a text's value, the word of a picked option and not its export value, a fill as soon as it is
+/// made and no more once undone. A password field and a hidden one say nothing.
+#[test]
+fn the_find_marks_a_field_by_what_it_shows() {
+    let edit = |o: String| {
+        with_password(o).replace(
+            "/F 4/P 4 0 R/FT/Tx/T(amount)",
+            "/F 2/P 4 0 R/FT/Tx/T(amount)",
+        )
+    };
+    let Some((_dir, mut doc)) = open_pdf(&form_pdf(edit)) else {
+        return;
+    };
+    let fields = doc.fields(0).unwrap();
+    let rect = |name: &str| field(&fields, name).rect;
+    let find = |doc: &PdfDoc, query: &str, options| {
+        let marks = doc.search_marks(0, query, options).unwrap();
+        assert_eq!(marks, doc.search(0, query, options).unwrap(), "{query}");
+        marks
+    };
+    let any = Options::default();
+    assert_eq!(find(&doc, "ada", any), [vec![rect("name")]]);
+    assert_eq!(find(&doc, "France", any), [vec![rect("country")]]);
+    assert_eq!(find(&doc, "cherry", any), [vec![rect("fruit")]]);
+    for none in ["fr\nx", "Banana", "Germany", "hunter2", "12.50"] {
+        assert!(find(&doc, none, any).is_empty(), "{none}");
+    }
+    let case = Options { case: true, ..any };
+    let word = Options { word: true, ..any };
+    assert!(find(&doc, "ada", case).is_empty());
+    assert!(find(&doc, "Ad", word).is_empty());
+    assert_eq!(find(&doc, "ada", word).len(), 1);
+    // A value over several lines is one text, as pdfium reads a page's lines; a query with a dot
+    // is literal.
+    let mut ink = Ink::default();
+    let address = field(&fields, "address").field;
+    let value = FieldValue::Text("1 Ada Lane\nLondon".to_string());
+    ink.fill(&mut doc, address, &value).unwrap();
+    assert!(ink.new_text, "a fill changes the text");
+    assert_eq!(find(&doc, "lane london", any), [vec![rect("address")]]);
+    assert!(find(&doc, "l.ne", any).is_empty());
+    assert_eq!(
+        find(&doc, "ada", any),
+        [vec![rect("name")], vec![rect("address")]],
+        "down the page"
+    );
+    ink.new_text = false;
+    ink.walk(&mut doc, false);
+    assert!(ink.new_text, "and so does its Undo");
+    assert_eq!(find(&doc, "ada", any), [vec![rect("name")]]);
+}
+
+/// A page's own matches and its fields' come down the page, a field before the text under it.
+#[test]
+fn a_fields_match_comes_between_the_pages_own() {
+    let edit = |o: String| match o.contains("(A form) Tj") {
+        true => stream(
+            "",
+            "BT /F1 10 Tf 20 280 Td (Ada above) Tj 0 -260 Td (Ada below) Tj ET",
+        ),
+        false => o,
+    };
+    let Some((_dir, doc)) = open_pdf(&form_pdf(edit)) else {
+        return;
+    };
+    let tops: Vec<f32> = (doc
+        .search_marks(0, "ada", Options::default())
+        .unwrap()
+        .iter())
+    .map(|marks| marks[0].top)
+    .collect();
+    assert_eq!(tops.len(), 3, "{tops:?}");
+    assert!(tops.is_sorted(), "{tops:?}");
 }

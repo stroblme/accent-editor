@@ -105,9 +105,9 @@ pub struct Ink {
     done: Vec<Vec<Step>>,
     undone: Vec<Vec<Step>>,
     pub dirty: bool,
-    /// Whether a page went in, came out or moved since the file was last written: what changes
-    /// its text, which ink never does. Set by every page edit; the writer clears it.
-    pub paged: bool,
+    /// Whether a page went in, came out or moved, or a form field was filled in, since the file
+    /// was last written: what changes its text, which ink never does. The writer clears it.
+    pub new_text: bool,
 }
 
 impl Ink {
@@ -416,6 +416,7 @@ impl Ink {
     ) -> Result<Vec<(usize, pdf::Rect)>> {
         let pdf::Filled { kept, areas } = doc.fill(field, value)?;
         let changed = areas.clone();
+        self.new_text = true;
         self.record(Step::Filled { kept, areas }, false);
         Ok(changed)
     }
@@ -430,6 +431,7 @@ impl Ink {
         let pdf::Filled { kept, areas } = doc.reset(reset)?;
         let changed = areas.clone();
         if !kept.is_empty() {
+            self.new_text = true;
             self.record(Step::Filled { kept, areas }, false);
         }
         Ok(changed)
@@ -462,7 +464,7 @@ impl Ink {
         let at = at.unwrap_or_else(|| doc.page_count());
         let count = doc.import_pages(source, pages, at)?;
         let edit = PageEdit::Insert { at, count };
-        self.paged = true;
+        self.new_text = true;
         let id = fresh_id();
         let kept = Some(Vec::new());
         self.record(Step::Paged { edit, kept, id }, false);
@@ -486,7 +488,7 @@ impl Ink {
             (PageEdit::Delete { at, count }, None) => doc.take_pages(at, count).map(drop)?,
             (PageEdit::Move { from, to }, _) => doc.move_page(from, to)?,
         }
-        self.paged = true;
+        self.new_text = true;
         Ok(())
     }
 
@@ -596,6 +598,7 @@ impl Ink {
             // Either way, the objects it wrote swap with the ones kept.
             (Step::Filled { kept, areas }, _) => {
                 doc.swap(kept)?;
+                self.new_text = true;
                 return Ok(areas
                     .iter()
                     .map(|&(page, area)| Walked::Ink(page, area))
@@ -848,7 +851,10 @@ mod tests {
         ink.drew(0, at);
         assert_eq!(lines(&doc), [20, 50, 60]);
         assert_eq!(ink.history(), (true, false));
-        assert!(!ink.paged, "ink, erases and moves leave the text as it was");
+        assert!(
+            !ink.new_text,
+            "ink, erases and moves leave the text as it was"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -863,8 +869,8 @@ mod tests {
         let insert = ink
             .edit_pages(&mut doc, PageEdit::insert(1), false)
             .unwrap();
-        assert!(ink.paged, "a page edit changes the text");
-        ink.paged = false;
+        assert!(ink.new_text, "a page edit changes the text");
+        ink.new_text = false;
         let moved = ink
             .edit_pages(&mut doc, PageEdit::Move { from: 2, to: 0 }, false)
             .unwrap();
@@ -872,7 +878,7 @@ mod tests {
 
         let undo = PageEdit::Move { from: 0, to: 2 };
         assert_eq!(ink.walk(&mut doc, false), [Walked::Pages(undo, moved)]);
-        assert!(ink.paged, "and so does its Undo");
+        assert!(ink.new_text, "and so does its Undo");
         assert_eq!(page_texts(&doc), ["Hello accent", "", "Second page"]);
         let undo = PageEdit::delete(1);
         assert_eq!(ink.walk(&mut doc, false), [Walked::Pages(undo, insert)]);

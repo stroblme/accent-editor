@@ -200,8 +200,12 @@ pub struct PdfTab {
     /// The etag of the last write *this tab* made, so a watcher report of our own save is
     /// recognised and not answered with a reload. See [`PdfTab::refresh`].
     pub(super) saved: Cell<Option<accent_core::fs::Etag>>,
-    /// Whether that write carried a page edit, which changes the file's text where ink does not.
-    pub(super) saved_paged: Cell<bool>,
+    /// Whether that write carried a page edit or a fill, which change the file's text where ink
+    /// does not.
+    pub(super) saved_new_text: Cell<bool>,
+    /// Whether what a remote vault's host has yet to get may change the file's text, so its index
+    /// reads it again: so for all an earlier session left unsent, until the first upload.
+    pub(super) unsent_text: Cell<bool>,
     /// How many of that write's first bytes are the file it read, which a remote vault's upload
     /// need not send again (`Remote::push`).
     pub(super) saved_base_len: Cell<Option<u64>>,
@@ -386,7 +390,8 @@ pub fn open(
         failure_told: Cell::new(false),
         unsent: Cell::new(false),
         saved: Cell::new(None),
-        saved_paged: Cell::new(false),
+        saved_new_text: Cell::new(false),
+        unsent_text: Cell::new(true),
         saved_base_len: Cell::new(None),
         history: Cell::new((false, false)),
         outline: RefCell::new(Vec::new()),
@@ -1119,6 +1124,15 @@ impl PdfTab {
             self.view.show_marks(true);
         }
         self.find_from(text, options, jump, from);
+    }
+
+    /// Search again for what was searched for last, the document having changed under its matches:
+    /// none is the current one, and the view stays where it is.
+    pub(super) fn find_again(self: &Rc<Self>) {
+        let (searched, options) = self.searched.borrow().clone();
+        if !searched.is_empty() {
+            self.find(&searched, options, false);
+        }
     }
 
     /// Put the marks away, the bar going: the matches stay, and the walk finding them goes on,

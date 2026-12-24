@@ -151,6 +151,28 @@ impl FormField {
         size.min(one_place(line / 1.35))
     }
 
+    /// What it shows filled in, which the index and the find look through: a text field's value,
+    /// or the text of the options a choice field has picked, one a line. `None` for one that is
+    /// empty or hidden, every other kind, and a password's, whose value goes nowhere.
+    pub fn shown(&self) -> Option<String> {
+        let shown = match &self.kind {
+            FieldKind::Text {
+                value, password, ..
+            } if !password => value.clone(),
+            FieldKind::Choice {
+                options, picked, ..
+            } => {
+                let texts = picked.iter().map(|p| {
+                    let option = options.iter().find(|(export, _)| export == p);
+                    option.map_or(p.as_str(), |(_, shown)| shown.as_str())
+                });
+                texts.collect::<Vec<_>>().join("\n")
+            }
+            _ => return None,
+        };
+        (!self.hidden && !shown.trim().is_empty()).then_some(shown)
+    }
+
     /// The width and the height of the box its text runs across: its `rect` turned back upright.
     pub fn text_box(&self) -> (f32, f32) {
         match self.turn % 180 {
@@ -223,13 +245,31 @@ impl PdfDoc {
     /// The widgets of `page` with their fields, in `/Annots` order.
     pub fn fields(&self, page: usize) -> Result<Vec<FormField>> {
         let at = self.cos.page(page)?;
-        let widgets = self.reading(|doc| doc.fields(at))?;
+        self.placed(page, self.reading(|doc| doc.fields(at))?)
+    }
+
+    /// `widgets` as the fields of `page` they are.
+    fn placed(&self, page: usize, widgets: Vec<Widget>) -> Result<Vec<FormField>> {
         let space = self.space(page)?;
         let top_of = |page, top| self.top_of(page, top);
         Ok(widgets
             .into_iter()
             .map(|w| field_of(w, space, top_of))
             .collect())
+    }
+
+    /// What the fields of `page` show ([`FormField::shown`]), each with its box, in `/Annots`
+    /// order, which pdfium's text of the page leaves out. A document without a form has none, and
+    /// its annotations are not read for it, nor is one that needs its xref rebuilt read through
+    /// that ([`reading`](Self::reading)), which every page of a walk would do again.
+    pub fn shown_fields(&self, page: usize) -> Result<Vec<(Rect, String)>> {
+        let read = || self.document().form_dict().ok().flatten();
+        let Some(form) = self.form.get_or_init(read) else {
+            return Ok(Vec::new());
+        };
+        let widgets = self.document().fields_in(self.cos.page(page)?, form);
+        let fields = self.placed(page, widgets.unwrap_or_default())?.into_iter();
+        Ok(fields.filter_map(|f| Some((f.rect, f.shown()?))).collect())
     }
 
     /// What the form as a whole says, `None` for a document without one.

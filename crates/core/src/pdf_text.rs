@@ -79,12 +79,27 @@ pub fn child() -> Option<u8> {
     Some(u8::from(written.is_err()))
 }
 
+/// What the index holds of a page: its text as pdfium reads it out, then what each of its form
+/// fields shows, a line each. A page pdfium cannot load reads as blank, as do fields that cannot
+/// be read: the rest of the document is still worth having.
+#[cfg(feature = "pdf")]
+fn page_text(doc: &crate::pdf::PdfDoc, page: usize) -> String {
+    let mut text = doc.page_plain_text(page).unwrap_or_default();
+    for (_, shown) in doc.shown_fields(page).unwrap_or_default() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&shown);
+    }
+    text
+}
+
 /// Each page's text, ended by a form feed; one of the page's own is written as a line break, or the
 /// reader would take it for the page's end.
 #[cfg(feature = "pdf")]
 fn write_pages(doc: &crate::pdf::PdfDoc, out: &mut impl std::io::Write) -> Result<()> {
     for page in 0..doc.page_count().min(MAX_PAGES) {
-        let text = doc.page_plain_text(page).unwrap_or_default();
+        let text = page_text(doc, page);
         write!(out, "{}\x0c", text.replace('\x0c', "\n")).map_err(|e| Error::io("stdout", e))?;
     }
     out.flush().map_err(|e| Error::io("stdout", e))
@@ -169,8 +184,7 @@ pub fn first_pages(
                 if stop() {
                     return Err(Error::Cancelled);
                 }
-                // A page pdfium cannot load reads as blank: its neighbours are still worth having.
-                if !text.push(&doc.page_plain_text(page).unwrap_or_default()) {
+                if !text.push(&page_text(&doc, page)) {
                     break;
                 }
             }
@@ -445,6 +459,34 @@ mod tests {
         let mut out = Vec::new();
         write_pages(&crate::pdf::PdfDoc::open(&path).unwrap(), &mut out).unwrap();
         assert_eq!(out, b"first\x0c\x0cthird\x0c");
+    }
+
+    /// What a form's fields show is each page's text too, a line each after its own, read in this
+    /// process or in the child: a value over several lines, the shown word of a picked option, and
+    /// a form feed in a value ends no page. A password's value is not.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_page_reads_with_what_its_fields_show() {
+        if !crate::pdf::available() {
+            return eprintln!("skipping: no libpdfium");
+        }
+        let objects: Vec<String> = (accent_pdf::fixtures::form_objects().into_iter())
+            .map(|o| {
+                o.replace("/T(secret)", "/T(secret)/V(hunter2)")
+                    .replace("/T(address)", r"/T(address)/V(1 Ada Lane\fLondon)")
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = accent_pdf::fixtures::document_of(&objects);
+        let path = write(&dir, "form.pdf", &bytes);
+        let first = "A form\nAda\n1 Ada Lane\nLondon\n12.50\nFrance\nApple\nCherry";
+        let text = read(&Extractor::Pdfium, &path, &|| false).unwrap();
+        assert_eq!(text.pages, 2);
+        assert_eq!(text.body, format!("{first}\x0c1 Ada Lane\nLondon"));
+        let mut out = Vec::new();
+        write_pages(&crate::pdf::PdfDoc::open(&path).unwrap(), &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out, format!("{first}\x0c1 Ada Lane\nLondon\x0c"));
     }
 
     /// The reading child sets its own limits, so the app can start it without a `pre_exec`: this

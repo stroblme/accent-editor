@@ -20,6 +20,7 @@ A check box ticks, a radio button picks its option, and a list opens its options
 A text field opens a box over itself, which `Return`, `Ctrl+Return` or a click elsewhere fills in, while `Esc` leaves the field unchanged.
 `Tab` moves from field to field, and `Space` presses the one with the focus ring.
 Accent saves the form a second after each change, and `Ctrl+Z` takes a change back.
+Find and the vault's search look through what you filled in too, except in a password field.
 **Reset Form** in the palette puts every field back to its default.
 Accent does not run a form's scripts, so totals and checks they would compute stay as they are.
 

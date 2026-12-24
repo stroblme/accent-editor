@@ -447,10 +447,10 @@ impl App {
 
     /// The render thread wrote `pdf`'s file: the vault hears it as its own write, so the watcher's
     /// news of it reads as no change rather than as a file to read again, and keeps the text it
-    /// read of it unless a page edit went into the write.
+    /// read of it unless a page edit or a fill went into the write.
     fn pdf_saved(&self, pdf: &pdftab::PdfTab) {
         let key = pdf.key();
-        let same_text = !pdf.saved_paged.get();
+        let same_text = !pdf.saved_new_text.get();
         if let (Some(vault), Some(etag)) = (self.vault(), pdf.saved.get())
             && !doc::is_loose_key(&key)
             && let Err(e) = vault.saved(&key, etag, same_text)
@@ -478,16 +478,19 @@ impl App {
         }
         // The page edits in the file now are what this upload carries, so their notes follow once
         // it lands; one made meanwhile waits for the next.
-        let (carried, same_text) = (self.pages_carried(&key), !self.carries_pages(&key));
+        let (carried, new_text) = (self.pages_carried(&key), pdf.unsent_text.take());
         let base_len = pdf.saved_base_len.get();
         let (weak_app, pdf) = (Rc::downgrade(self), pdf.clone());
         glib::spawn_future_local(async move {
             let asked = key.clone();
-            let push = move || remote.push(&asked, same_text, base_len);
+            let push = move || remote.push(&asked, !new_text, base_len);
             let sent = crate::work::off_thread("upload", push).await;
             let Some(app) = weak_app.upgrade() else {
                 return;
             };
+            if new_text && !matches!(sent, Some(Ok(accent_api::remote::Pushed::Sent))) {
+                pdf.unsent_text.set(true);
+            }
             let what = format!("save {}", doc::file_name(&key));
             // Renamed while it was out: the tab has followed, and what did not reach the host goes
             // again under the new name, below.
@@ -585,12 +588,13 @@ impl App {
         let Some(remote) = self.vault().and_then(|v| v.remote()).cloned() else {
             return;
         };
-        let (carried, same_text) = (self.pages_carried(&key), !self.carries_pages(&key));
+        let carried = self.pages_carried(&key);
         let weak_app = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let asked = key.clone();
-            // No tab says what its file's save kept, so the copy goes whole.
-            let push = move || remote.push(&asked, same_text, None);
+            // No tab says what its file's save kept or changed, so the copy goes whole and the
+            // host reads its text again.
+            let push = move || remote.push(&asked, false, None);
             let sent = crate::work::off_thread("upload", push).await;
             let Some(app) = weak_app.upgrade() else {
                 return;

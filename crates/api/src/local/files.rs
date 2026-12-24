@@ -52,7 +52,8 @@ impl Local {
 
     /// Tell the worker that `rel` was written by this vault outside [`save`](Self::save), and left
     /// at `etag`: a PDF's render thread writes its own file. Its watcher echo is then ours, and
-    /// with `same_text`, ink drawn and no page edited, the index keeps the text it read of it.
+    /// with `same_text`, ink drawn but no page edited or field filled in, the index keeps the text
+    /// it read of it.
     pub fn saved(&self, rel: &str, etag: Etag, same_text: bool) -> Result<()> {
         self.resolve(rel)?;
         self.post(Msg::Saved {
@@ -110,8 +111,8 @@ impl Local {
     /// Land the upload staged beside `rel` ([`crate::ssh::stage_cmd`]) or the save sent in parts
     /// ([`save_part`](Self::save_part)) where `gate` lets it ([`fs::commit`]), the commit of a
     /// remote write-back or save, and tell the worker as [`saved`](Self::saved) does: the host's
-    /// watcher echo is then the vault's own, no news for the window, and with `same_text`, ink
-    /// drawn and no page edited, the index keeps the text it read of it.
+    /// watcher echo is then the vault's own, no news for the window, and with `same_text` the
+    /// index keeps the text it read of it.
     pub fn commit(&self, rel: &str, staged: &str, gate: fs::Gate, same_text: bool) -> Result<Etag> {
         let path = self.resolve(rel)?;
         // Let go first, so that keeping it fresh never touches the file once it has landed, and

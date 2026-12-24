@@ -766,12 +766,12 @@ impl<'v> Session<'v> {
     fn write(&mut self) -> accent_core::Result<()> {
         let written = self.doc.save_to(&self.path, self.etag)?;
         self.etag = Some(written);
-        let paged = std::mem::take(&mut self.ink.paged);
+        let new_text = std::mem::take(&mut self.ink.new_text);
         send(
             self.view,
             Reply::Saved {
                 etag: written,
-                paged,
+                new_text,
                 base_len: self.doc.base_len(),
             },
         );
@@ -821,13 +821,13 @@ impl<'v> Session<'v> {
                 pdf::Compacted::Smaller { bytes, before } => {
                     let etag = accent_core::fs::write_bytes(&self.path, &bytes, self.etag)?;
                     self.etag = Some(etag);
-                    let paged = std::mem::take(&mut self.ink.paged);
+                    let new_text = std::mem::take(&mut self.ink.new_text);
                     let base_len = None;
                     send(
                         self.view,
                         Reply::Saved {
                             etag,
-                            paged,
+                            new_text,
                             base_len,
                         },
                     );

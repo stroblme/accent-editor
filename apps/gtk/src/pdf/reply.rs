@@ -94,7 +94,14 @@ impl PdfTab {
                     // on this page whether it is on screen or not: the Outline pane lists them
                     // all. An erase, a move or an Undo may take or put back another editor's
                     // stroke and its note.
-                    None => self.reread(page),
+                    None => {
+                        self.reread(page);
+                        // A fill, a Reset or the Undo of one changes what the fields show, which
+                        // the search's matches are of too.
+                        if self.has_form() {
+                            self.find_again();
+                        }
+                    }
                 }
                 self.save_soon();
             }
@@ -118,13 +125,14 @@ impl PdfTab {
             }
             Reply::Saved {
                 etag,
-                paged,
+                new_text,
                 base_len,
             } => {
                 #[cfg(feature = "bench")]
                 self.saves.set(self.saves.get() + 1);
                 self.saved.set(Some(etag));
-                self.saved_paged.set(paged);
+                self.saved_new_text.set(new_text);
+                self.unsent_text.set(self.unsent_text.get() || new_text);
                 self.saved_base_len.set(base_len);
                 self.on_saved.emit(self);
             }
@@ -252,10 +260,7 @@ impl PdfTab {
             self.ask_inks();
         }
         self.ask_links();
-        let (searched, options) = self.searched.borrow().clone();
-        if !searched.is_empty() {
-            self.find(&searched, options, false);
-        }
+        self.find_again();
         // The page count changed, or the page the reader is on did, with no scroll.
         self.on_page.emit(self);
         // The strip's buttons are over whichever page is under the pointer now.

@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::cos::{Objects, number};
 use super::refused;
 use crate::{Error, Result};
-use accent_pdf::{Object, Pdf, Ref, Source};
+use accent_pdf::{Dict, Object, Pdf, Ref, Source};
 use pdfium_render::prelude::*;
 
 use super::text::{line_groups, word_edge};
@@ -37,6 +37,9 @@ pub struct PdfDoc {
     /// ([`PdfDoc::given`]), by its object, read once: nothing in a session changes a page's boxes
     /// or turn.
     nodes: Mutex<HashMap<Ref, Given>>,
+    /// The form's dictionary, `None` without one, read once for a walk of the pages' fields
+    /// ([`PdfDoc::shown_fields`]): what a field takes from it nothing in a session changes.
+    pub(super) form: OnceLock<Option<Dict>>,
     /// The file the document was read from, and what it looked like when it was opened. See
     /// [`PdfDoc::intact`].
     file: (Arc<File>, Etag),
@@ -197,6 +200,7 @@ impl PdfDoc {
             doc: Some(doc),
             rendered: Mutex::new(None),
             nodes: Mutex::default(),
+            form: OnceLock::new(),
             file: (file, etag),
             base_len: base.size(),
             base,
@@ -450,7 +454,8 @@ impl PdfDoc {
     }
 
     /// The page's text as one string, as pdfium reads it out (`FPDFText_GetText`): the text its
-    /// [`search`](Self::search) runs over, which is what the index holds of a PDF.
+    /// [`search`](Self::search) runs over, but for what the page's fields show
+    /// ([`shown_fields`](Self::shown_fields)).
     pub fn page_plain_text(&self, page: usize) -> Result<String> {
         let _guard = lock();
         let text = self
@@ -560,7 +565,7 @@ impl PdfDoc {
     }
 
     /// The document as `accent_pdf` reads it now: the file, with the session's update over it.
-    fn document(&self) -> accent_pdf::Document<'_> {
+    pub(super) fn document(&self) -> accent_pdf::Document<'_> {
         accent_pdf::Document::new(&self.cos.pdf, Some(&self.cos.update), &self.cos.pages)
     }
 
@@ -662,13 +667,15 @@ impl PdfDoc {
     }
 
     /// Text matches on one page: one entry per match, one rect per run of text it spans, round
-    /// what it inks. Without regard to case unless `options` says Match Case, and only whole
+    /// what it inks, and one per form field that shows the text, round the field, down the page
+    /// with the others. Without regard to case unless `options` says Match Case, and only whole
     /// words where it says Match Whole Word, a word ending where the editor's `\b` ends one
     /// ([`word_edge`]); the query is literal whatever it says of a regular expression, which
     /// pdfium has no way to match. An empty query finds nothing.
     pub fn search(&self, page: usize, query: &str, options: Options) -> Result<Vec<Vec<Rect>>> {
         let found = self.matches(page, query, options, false)?;
-        Ok(found.into_iter().map(|(lines, _)| lines).collect())
+        let found = found.into_iter().map(|(lines, _)| lines).collect();
+        self.with_fields(page, query, options, found)
     }
 
     /// [`search`](Self::search)'s matches as the find bar marks them: each a box on every line it
@@ -681,11 +688,42 @@ impl PdfDoc {
         options: Options,
     ) -> Result<Vec<Vec<Rect>>> {
         let found = self.matches(page, query, options, true)?;
-        Ok(found
+        let found = found
             .into_iter()
             .map(|(runs, boxes)| if boxes.is_empty() { runs } else { boxes })
             .filter(|marks| !marks.is_empty())
-            .collect())
+            .collect();
+        self.with_fields(page, query, options, found)
+    }
+
+    /// `found`, the matches in the text of `page`, with the box of each field that shows `query`
+    /// put before the first match below it. A field counts once, however often it says it.
+    fn with_fields(
+        &self,
+        page: usize,
+        query: &str,
+        options: Options,
+        mut found: Vec<Vec<Rect>>,
+    ) -> Result<Vec<Vec<Rect>>> {
+        let fields = self.shown_fields(page)?;
+        if fields.is_empty() || query.is_empty() {
+            return Ok(found);
+        }
+        let literal = Options {
+            regex: false,
+            ..options
+        };
+        let re = crate::search::pattern(query, literal)?;
+        for (rect, value) in fields {
+            // A line's end in a value is a space to the query, as pdfium reads one on the page.
+            let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+            if re.is_match(&value) {
+                let below = |marks: &Vec<Rect>| marks.iter().all(|r| r.top >= rect.bottom);
+                let at = found.iter().position(below).unwrap_or(found.len());
+                found.insert(at, vec![rect]);
+            }
+        }
+        Ok(found)
     }
 
     /// pdfium's matches of `query` on `page`, each its rectangles, one a run of text on a line,

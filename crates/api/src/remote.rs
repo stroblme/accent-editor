@@ -732,7 +732,8 @@ impl Remote {
     /// overwriting later local edits and keeping edits made during upload unsent.
     /// Return `NotFound` for a moved or deleted host file rather than recreating
     /// it under its old name; readers following a rename retry at the new path.
-    /// `same_text` when no page edit goes up with it, so the host's index keeps the text it read.
+    /// `same_text` when no page edit or fill goes up with it, so the host's index keeps the text it
+    /// read.
     /// A commit whose answer is lost, past its deadline or with the link, is found landed by the
     /// next push where the host's file is the one it staged.
     /// `base_len` where the copy is a PDF's save, the first that many bytes of the file it read

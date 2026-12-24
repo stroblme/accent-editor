@@ -871,7 +871,7 @@ fn bench_pdf(app: Rc<App>, word: String) {
 }
 
 /// Print the rows as they are drawn, name and dim line, and open the first as a click does.
-fn bench_label_open(app: &Rc<App>, mode: &str) {
+pub(super) fn bench_label_open(app: &Rc<App>, mode: &str) {
     let Some(view) = app.sidebar.get().and_then(|s| s.search_view()) else {
         return;
     };

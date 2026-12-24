@@ -184,15 +184,25 @@ impl Document<'_> {
         })
     }
 
+    /// The form's dictionary, `None` for a document without one. It lists the document's fields,
+    /// thousands in a long form, so a walk of the pages reads it once ([`Self::fields_in`]).
+    pub fn form_dict(&self) -> Result<Option<Dict>> {
+        Ok(match self.resolve(self.root()?.get(b"AcroForm"))? {
+            Object::Dict(form) => Some(form),
+            _ => None,
+        })
+    }
+
     /// The widgets of page `page`, in its `/Annots` order. One the array holds by value rather
     /// than by reference is left out, there being no object to write its value into.
     pub fn fields(&self, page: Ref) -> Result<Vec<Widget>> {
+        self.fields_in(page, &self.form_dict()?.unwrap_or_default())
+    }
+
+    /// [`fields`](Self::fields), `form` the document's [`form_dict`](Self::form_dict).
+    pub fn fields_in(&self, page: Ref, form: &Dict) -> Result<Vec<Widget>> {
         let page = self.get(page)?;
         let annots = self.resolve(page.as_dict().and_then(|p| p.get(b"Annots")))?;
-        let form = match self.resolve(self.root()?.get(b"AcroForm"))? {
-            Object::Dict(form) => form,
-            _ => Dict::default(),
-        };
         let mut out = Vec::new();
         for entry in annots.as_array().unwrap_or_default() {
             let Some(at) = entry.reference() else {
@@ -204,7 +214,7 @@ impl Document<'_> {
             if annot.get(b"Subtype").and_then(Object::as_name) != Some(b"Widget") {
                 continue;
             }
-            if let Some(widget) = self.widget(at, &annot, &form)? {
+            if let Some(widget) = self.widget(at, &annot, form)? {
                 out.push(widget);
             }
         }
@@ -213,10 +223,7 @@ impl Document<'_> {
 
     /// The widget annotation `at` and its field, `None` for anything else.
     pub fn widget_at(&self, at: Ref) -> Result<Option<Widget>> {
-        let form = match self.resolve(self.root()?.get(b"AcroForm"))? {
-            Object::Dict(form) => form,
-            _ => Dict::default(),
-        };
+        let form = self.form_dict()?.unwrap_or_default();
         match self.get(at)? {
             Object::Dict(annot) => self.widget(at, &annot, &form),
             _ => Ok(None),

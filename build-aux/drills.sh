@@ -390,6 +390,21 @@ drill_pdf_form() {
 		'bench form turned ticked turned="turned" tick=true up="up" flipped="flipped"'
 }
 
+# A field on a form's second page filled in and found: by the find bar before the save, its box the
+# mark, by the Search pane once it is saved, whose row opens that page, and by neither once it is
+# undone (DESIGN.md, PDF Forms).
+drill_pdf_found() {
+	test -e "$pdfium" || { echo "SKIPPED the PDF found drill: no libpdfium"; return 0; }
+	launch 90 ACCENT_BENCH_PDF=found >"$dir/found"
+	has "$dir/found" \
+		'bench found read=true' \
+		'bench found bar 1 of 1 boxed=true' \
+		'bench found indexed=true' \
+		'bench search label=found rows=["form-found.pdf | p. 2"]' \
+		'bench found opened page=2 1 of 1' \
+		'bench found undone No results gone=true'
+}
+
 # On a page turned by /Rotate and shown from a box whose corner is not 0 0, its line selected by a
 # drag, and a pen stroke and a typed text each in the file where the pointer put them and drawn
 # there by pdfium (DESIGN.md, PDF).
