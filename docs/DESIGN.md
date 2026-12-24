@@ -350,6 +350,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A function the question names stands whole up to 120 lines, its card taking the room it needs, and a longer one shows its head and the lines asked about.
   Where code answers best, a note says the one entry that holds the most of the question beside it, whole and under its heading, and leaves its outline and links out.
   A note asked by its path and a heading (`docs/DESIGN.md Bibliography`) shows that section from its start.
+  A path alone comes whole where the most an answer takes holds the file, and a file cut short says at which line of how many, and that `read_note` returns all of it.
   A card too small for every passage keeps the best ones and shows them in the file's order.
   By name, a function's callers are the places that call its name, or name it by its path, in its own language, so a variable or a parameter of that name is none. A type, a const or a trait counts every reference instead and lists what implements or extends it, which the scanner keeps as rows of their own (`SymbolKind::Impl`).
   A name a string puts in is a use too, `{name}` in a Rust format string or an f-string, `${name}` in a Kotlin or JavaScript template.

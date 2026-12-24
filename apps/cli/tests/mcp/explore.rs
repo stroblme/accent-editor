@@ -14,7 +14,7 @@ fn explore_ranks_by_links_and_answers_a_path_with_its_card() {
     write("y.md", "quince [[linked]]\n").unwrap();
     let long = "a longer note that says more about other things than fruit ".repeat(4);
     write("linked.md", &format!("{long}quince\n")).unwrap();
-    let big: String = (1..=500).map(|n| format!("quince line {n}\n")).collect();
+    let big: String = (1..=900).map(|n| format!("quince line {n}\n")).collect();
     write("big.md", &big).unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
@@ -40,9 +40,23 @@ fn explore_ranks_by_links_and_answers_a_path_with_its_card() {
         assert!(card.contains(row), "{row:?} not in {card}");
     }
 
+    // A path alone comes whole where the most an answer takes holds it, else says where it stops.
+    let (said, _) = c.call("explore", json!({"query": "big.md"}));
+    assert!(said[0].len() > 16_000, "{} chars", said[0].len());
+    assert!(
+        said[0].contains("\n900\tquince line 900\n```"),
+        "{}",
+        said[0]
+    );
     let (said, _) = c.call("explore", json!({"query": "big.md", "max_chars": 4000}));
     assert!(said[0].len() <= 4000, "{} chars", said[0].len());
-    assert!(said[0].contains("(cut: read_note `big.md`"), "{}", said[0]);
+    let last = said[0].split("... (cut at line ").nth(1).unwrap();
+    let (last, rest) = last.split_once(' ').unwrap();
+    assert!(rest.starts_with("of 900: read_note `big.md`"), "{rest}");
+    assert!(
+        said[0].contains(&format!("\n{last}\tquince line {last}\n...")),
+        "{last}"
+    );
     c.close();
 }
 

@@ -123,7 +123,8 @@ pub(super) struct ExploreArgs {
     /// `"quoted phrase"`, found as one literal text, in any mix. A path beside words asks them of
     /// that file first, and `who calls name` lists its callers.
     query: String,
-    /// Most characters to answer with: 16000 when left out, 4000 to 24000.
+    /// Most characters to answer with, 4000 to 24000. When left out 16000, and 24000 for a path
+    /// alone whose whole file fits.
     max_chars: Option<usize>,
     /// Use language-server call hierarchy, and a trait's implementations, for named
     /// declarations when available. This is more precise than name matching but can take up to
@@ -222,7 +223,10 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     let files_alone = q.tags.is_empty() && q.words.is_empty();
     if let ([rel], true) = (q.pins.as_slice(), files_alone) {
         let room = budget.saturating_sub(out.len());
-        out.push_str(&card(s, rel, &Found::default(), (room, room), true)?);
+        let most = a
+            .max_chars
+            .map_or(BUDGET_MAX.saturating_sub(out.len()), |_| room);
+        out.push_str(&card(s, rel, &Found::default(), (room, most), true)?);
         return Ok(out);
     }
 
@@ -314,7 +318,8 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
                 false if f.asked => cap.max(3 * budget / 4 / asked).min(room),
                 false => cap.min(room),
             };
-            let card = card(s, rel, f, (cap, room), whole)?;
+            let most = if whole { cap } else { room };
+            let card = card(s, rel, f, (cap, most), whole)?;
             if card.len() <= room {
                 out.push_str(&card);
                 continue;
@@ -1306,7 +1311,11 @@ fn card(
     let lines: BTreeSet<usize> = ranked.iter().copied().collect();
     let all: Vec<&str> = text.lines().collect();
     let fence = "`".repeat(longest_tick_run(&text).max(2) + 1);
-    let cut = format!("... (cut: read_note `{rel}` for the rest)\n");
+    let cut = |at: usize| {
+        let of = all.len();
+        format!("... (cut at line {at} of {of}: read_note `{rel}` returns the whole file)\n")
+    };
+    let cut_len = cut(all.len()).len();
     let long = |named: bool| match (f.asked, named) {
         (true, _) => SYMBOL_ASKED,
         (_, true) => SYMBOL_NAMED,
@@ -1321,8 +1330,13 @@ fn card(
         .filter(|c| ((c.end_line - c.line) as usize) < long(true))
         .map(|c| doc_start(&all, c.line as usize)..=c.end_line as usize)
         .map(|r| cost(&r, &all, &width));
-    let frame = out.len() + 2 * fence.len() + cut.len() + 20;
-    let cap = cap.max(frame + named.sum::<usize>()).min(most);
+    let frame = out.len() + 2 * fence.len() + cut_len + 20;
+    let cap = match whole {
+        // A file that does not fit is cut as short as one always was.
+        true if frame + cost(&(1..=all.len()), &all, &width) <= most => most,
+        true => cap,
+        false => cap.max(frame + named.sum::<usize>()).min(most),
+    };
     // The whole file is one run of lines, and the list of runs below holds just it.
     #[allow(clippy::single_range_in_vec_init)]
     let ranges = match (whole, symbols.is_empty()) {
@@ -1376,8 +1390,8 @@ fn card(
             let shown = &line[..line.floor_char_boundary(width(n))];
             let more = if shown.len() < line.len() { "…" } else { "" };
             let row = format!("{gap}{n}\t{shown}{more}\n");
-            if out.len() + row.len() + cut.len() + end.len() > cap {
-                out.push_str(&cut);
+            if out.len() + row.len() + cut_len + end.len() > cap {
+                out.push_str(&cut(last));
                 break 'ranges;
             }
             out.push_str(&row);
