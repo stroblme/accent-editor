@@ -1011,13 +1011,12 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Write [text] back at [rel], a note deleted under it, its folder made again if that went too.
-     * Blocking. A file there again meanwhile is a change on disk, as the desktop finds it, though
-     * the look just before the write leaves a moment the desktop's own write does not.
+     * Blocking. A file there again meanwhile is kept, a change on disk as the desktop finds it.
      */
     private fun writeBack(v: Vault, rel: String, text: String): Etag {
+        // Told to the index as well, which no watcher tells of a folder the save makes.
         parentOf(rel).takeIf { it.isNotEmpty() }?.let { v.createDir(it) }
-        v.stat(rel)?.let { throw AccentException.ChangedOnDisk(it) }
-        return v.save(rel, text, null)
+        return v.saveNew(rel, text)
     }
 
     private suspend fun makeNote(v: Vault, rel: String, ticket: Int) {

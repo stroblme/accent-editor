@@ -107,6 +107,12 @@ impl Vault {
         Ok(self.inner.save(&rel, &text, expected)?)
     }
 
+    /// [`Vault::save`] where nothing is, a note deleted on disk written back: a file put there
+    /// meanwhile refuses it with [`crate::ffi::AccentError::ChangedOnDisk`] and is kept.
+    pub fn save_new(&self, rel: String, text: String) -> Answer<Etag> {
+        Ok(self.inner.save_new(&rel, &text)?)
+    }
+
     pub fn exists(&self, rel: String) -> bool {
         self.inner.exists(&rel)
     }
@@ -388,6 +394,25 @@ mod tests {
         assert!(!root.path().join("book.md").exists());
         assert_eq!(v.convert_ebook("book.epub".into()).unwrap(), "book.md");
         assert!(root.path().join("book/cover.png").is_file());
+    }
+
+    /// Keep mine over a note deleted on disk writes it back with its folder, and a file a sync put
+    /// there meanwhile is kept, its etag answered for the banner to ask about.
+    #[test]
+    fn a_note_written_back_keeps_a_file_put_there_meanwhile() {
+        let (root, index) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let v = opened(root.path(), index.path());
+        let (rel, path) = ("Sub/n.md".to_string(), root.path().join("Sub/n.md"));
+        v.save_new(rel.clone(), "mine".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+        std::fs::write(&path, "theirs").unwrap();
+        let refused = v.save_new(rel, "mine".into());
+        assert!(matches!(
+            refused,
+            Err(crate::ffi::AccentError::ChangedOnDisk { current })
+                if current == Etag::of(&path).unwrap()
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
     }
 
     #[test]
