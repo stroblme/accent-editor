@@ -752,3 +752,31 @@ fn explore_reads_a_word_in_capitals_as_a_word() {
     assert!(answer.contains(begins), "{answer}");
     c.close();
 }
+
+/// Who calls a name, a plain word among them, is answered by the callers' code after the
+/// declaration's, a test's last, and a file that only writes the word gets no card.
+#[test]
+fn explore_shows_the_code_of_the_callers_asked_for() {
+    let scratch = Scratch::new("callers-code");
+    let vault = scratch.dir.join("vault");
+    let lib = "pub fn close() {}\n\npub fn seal() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    \
+               fn it_closes() {\n        super::close();\n    }\n}\n";
+    std::fs::write(vault.join("lib.rs"), lib).unwrap();
+    let shut = "use crate::{close, seal};\n\nfn shut(all: bool) {\n    let left = 1;\n    close();\n    \
+                keep(left);\n}\n\nfn wax() {\n    seal();\n}\n";
+    std::fs::write(vault.join("shut.rs"), shut).unwrap();
+    std::fs::write(vault.join("close.md"), "# Close\nClose and seal, close.\n").unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let query = "who calls close or seal";
+    let answer = c.call("explore", json!({ "query": query })).0.remove(0);
+    let cards: Vec<&str> = answer.split("### `").skip(1).collect();
+    assert_eq!(cards.len(), 2, "{answer}");
+    assert!(cards[0].starts_with("lib.rs`"), "{answer}");
+    assert!(cards[1].starts_with("shut.rs`"), "{answer}");
+    let code =
+        "3\tfn shut(all: bool) {\n4\t    let left = 1;\n5\t    close();\n6\t    keep(left);\n7\t}";
+    assert!(cards[1].contains(code), "{answer}");
+    assert!(cards[1].contains("9\tfn wax() {"), "{answer}");
+    c.close();
+}

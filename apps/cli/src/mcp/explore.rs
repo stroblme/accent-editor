@@ -42,6 +42,8 @@ const CARDED: usize = 6;
 const SEEDS: usize = 8;
 /// Maximum named declarations followed to callers and callees.
 const WORD_SEEDS: usize = 3;
+/// Callers whose code is shown where the question asks for them.
+const CALLERS: usize = 6;
 /// The share of the question a declaration holds to be followed as if the question named it.
 const DESCRIBED: f64 = 0.5;
 /// Declarations a card shows for what they hold, and what of the best one's share each holds.
@@ -104,6 +106,9 @@ const USES: &[&str] = &[
 /// Words that ask what code does, which a function answers sooner than a type.
 const ASKING: &[&str] = &["how", "what", "when", "where", "which", "who", "why"];
 
+/// Those a name follows, whatever word it is, `who calls close or save`.
+const CALLS: &[&str] = &["callers", "calls", "references", "usages", "uses"];
+
 /// The start of a word asking for tests, or for the drills that `bench` folders hold.
 const TESTS: &[&str] = &["test", "drill", "bench"];
 
@@ -141,6 +146,10 @@ struct Query {
     /// Whether it is about the uses of those names: it asks for them, or names one or two
     /// declarations and nothing else.
     uses: bool,
+    /// Whether it asks for them, `who calls links_from`.
+    callers: bool,
+    /// Whether it has words beside those names.
+    plain: bool,
     /// What stands above the answer: names that name nothing, and other files of a name.
     said: Vec<String>,
 }
@@ -226,12 +235,45 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     // The callers and callees of what the question names, shown in the files likeliest to get
     // a card.
     let carded: Vec<String> = found.iter().take(CARDED).map(|(r, _)| r.clone()).collect();
-    // Half the answer at most for the uses asked for, the rest for the cards.
-    let room = if q.uses { budget / 2 } else { 0 };
+    // Half the answer at most for the uses of a name alone, the rest for the cards; less where the
+    // callers are asked for, whose code the cards show.
+    let room = match (q.callers, q.uses) {
+        (true, _) => budget / 4,
+        (_, true) => budget / 2,
+        _ => 0,
+    };
     let graph = graph::graph(s, &seeds, &carded, room, a.precise.unwrap_or(false))?;
-    for sym in graph.glue {
-        if let Some((_, f)) = found.iter_mut().find(|(r, _)| *r == sym.rel_path) {
-            f.symbols.push(sym);
+    // Who calls it is answered by the callers' code, after the declaration's.
+    let mut callers = 0;
+    if q.callers && !graph.callers.is_empty() {
+        let made = graph.callers.into_iter().take(CALLERS);
+        let named = seeds.iter().map(|s| (s.sym.clone(), None));
+        let mut first: Ranked = Vec::new();
+        for (sym, line) in named.chain(made.map(|(c, line)| (c, Some(line as usize)))) {
+            let at = first.iter().position(|(r, _)| *r == sym.rel_path);
+            let at = at.unwrap_or_else(|| {
+                let was = found.iter().position(|(r, _)| *r == sym.rel_path);
+                let was = was.map(|i| found.remove(i).1).unwrap_or_default();
+                let (score, lines, symbols) = (was.score.max(SURE), Vec::new(), Vec::new());
+                let f = Found {
+                    score,
+                    lines,
+                    symbols,
+                    ..was
+                };
+                first.push((sym.rel_path.clone(), f));
+                first.len() - 1
+            });
+            first[at].1.symbols.push(sym);
+            first[at].1.lines.extend(line);
+        }
+        callers = first.len();
+        found.splice(0..0, first);
+    } else {
+        for sym in graph.glue {
+            if let Some((_, f)) = found.iter_mut().find(|(r, _)| *r == sym.rel_path) {
+                f.symbols.push(sym);
+            }
         }
     }
     if found.is_empty() {
@@ -252,11 +294,12 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     let best = best.fold(0.0, f64::max);
     for (i, (rel, f)) in found.iter().enumerate() {
         let room = budget.saturating_sub(out.len() + 80 * (found.len() - i - 1).min(10));
-        // One that holds little of the question beside the best, or is in none of its folders, is
-        // pointed at.
+        // One that holds little of the question beside the best, is in none of its folders or no
+        // caller of the only name it asks the callers of, is pointed at.
         let followed = seeds.iter().any(|s| s.sym.rel_path == *rel);
         let sure = f.score >= SURE || f.near > 0 || f.tagged || followed;
-        let thin = !sure && (!f.inside || f.best < THIN * best);
+        let aside = i >= callers && callers > 0 && !q.plain && !f.asked;
+        let thin = aside || !sure && (!f.inside || f.best < THIN * best);
         if !full && !thin && room >= 1_000 {
             let whole = files_alone && i < q.pins.len();
             let cap = match whole {
@@ -444,6 +487,13 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     let few_words = words <= 3;
     // `callers of close` names `close`; what more words ask of a use is a question like any other.
     let asked = words == 1 && tokens.iter().any(|t| USES.contains(t));
+    let mut called: Vec<usize> = Vec::new();
+    for (i, _) in tokens.iter().enumerate().filter(|(_, t)| CALLS.contains(t)) {
+        called.push(i + 1 + usize::from(tokens.get(i + 1) == Some(&"of")));
+        while let Some(at) = called.last().filter(|&&i| tokens.get(i + 1) == Some(&"or")) {
+            called.push(at + 2);
+        }
+    }
     let listed = asked || tokens.iter().all(|t| said(t));
     let coded = tokens.iter().any(|t| codey(t));
     // The files that the tail of a path or a module's name is, and what names nothing.
@@ -478,20 +528,26 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         let kind = KINDS.contains(&before);
         // One written as code is expected to be declared.
         let code = codey(token) || ticked.contains(&token);
+        let used = called.contains(&i) && said(token);
         let capital = token.starts_with(char::is_uppercase);
         // `PDF` beside other words is what they are about, not the constant some file calls so.
         let short = !token.contains(char::is_lowercase);
         let strong = code
+            || used
             || words == 1
             || !short && listed && coded && (capital || few_words)
             || !short && few_words && !listed && i > 0 && capital;
         let name = (token.chars()).all(|c| c.is_alphanumeric() || "_:.".contains(c))
             && (code
                 || kind
+                || used
                 || capital && (i > 0 || listed)
                 || few_words && listed && q.quoted.is_empty());
         if name && !q.names.iter().any(|n| n.token == token) {
             match names::find(s, token, code)? {
+                // A word that only another case of it is declared as is a word.
+                Named::Declared(found)
+                    if used && !code && found.iter().all(|c| c.name != token) => {}
                 Named::Declared(mut found) => {
                     let of = found.iter().any(|c| is_kind(c.kind, before));
                     if kind && of {
@@ -574,10 +630,12 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     if listed && few_words && q.names.len() == words && q.names.iter().all(types) {
         q.names.iter_mut().for_each(|n| n.weak = false);
     }
+    q.plain = plain;
     let used = tokens.iter().any(|t| USES.contains(t));
     let alone = q.names.len() <= 2 && !plain && files.is_empty() && q.quoted.is_empty();
     let alone = alone && q.pins.is_empty() && q.tags.is_empty();
     q.uses = q.names.iter().any(|n| !n.weak) && (used || alone);
+    q.callers = q.uses && used;
     if q.uses {
         q.words.retain(|w| !USES.contains(&w.as_str()));
     }
@@ -1045,7 +1103,7 @@ fn for_tests(words: &[String]) -> bool {
 }
 
 /// Whether a file holds tests or drills alone.
-fn drill(rel: &str) -> bool {
+pub(super) fn drill(rel: &str) -> bool {
     code::is_test_path(rel) || rel.split('/').any(|d| d == "bench")
 }
 

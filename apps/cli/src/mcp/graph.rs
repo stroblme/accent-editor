@@ -11,7 +11,7 @@ use accent_api::{CodeSymbol, Mention, Reach, Read, SymbolKind};
 use accent_core::code::{self, Lang};
 use accent_core::path;
 
-use super::explore::count;
+use super::explore::{count, drill};
 use super::names::{self, Name};
 use super::precise::Precise;
 use super::{Shared, fail};
@@ -75,6 +75,9 @@ pub(super) struct Graph {
     pub summary: String,
     /// Callers and callees of a seed in a file that has a card.
     pub glue: Vec<CodeSymbol>,
+    /// The declarations using a seed, each with the line of its first use: those surely its own
+    /// first, a test and one that only hands on to its name last.
+    pub callers: Vec<(CodeSymbol, u32)>,
 }
 
 /// The seeds' callers by file, whether a test reaches them, what they call, and the call paths
@@ -112,6 +115,7 @@ pub(super) fn graph(
     ];
     // The uses that may be several seeds' are listed under the first.
     let mut listed: HashSet<(String, u32)> = HashSet::new();
+    let mut callers: Vec<((bool, bool, bool), CodeSymbol, u32)> = Vec::new();
     for (i, seed) in seeds.iter().enumerate() {
         let sym = &seed.sym;
         let mut uses = edges.callers(sym)?;
@@ -126,7 +130,16 @@ pub(super) fn graph(
         for found in [&mut uses.own, &mut uses.maybe] {
             found.sort_by(|a, b| near(b).total_cmp(&near(a)));
         }
-        let callers = &uses.own;
+        let by = uses.own.iter().map(|m| (false, m));
+        for (maybe, m) in by.chain(uses.maybe.iter().map(|m| (true, m))) {
+            if let Some(c) = &m.symbol
+                && !callers.iter().any(|(_, o, _)| same(o, c))
+            {
+                let last = (is_test(m), c.name == sym.name, maybe);
+                callers.push((last, c.clone(), m.line));
+            }
+        }
+        let own = &uses.own;
         // A type, a const or a trait is named rather than called.
         let word = match sym.kind.callable() {
             true => "call",
@@ -146,10 +159,10 @@ pub(super) fn graph(
             sym.rel_path,
             sym.line
         );
-        line.push_str(&match (callers.is_empty(), uses.maybe.is_empty()) {
+        line.push_str(&match (own.is_empty(), uses.maybe.is_empty()) {
             (true, true) => format!("no {word}s found"),
             (true, false) => format!("{} by the name alone", spread(&uses.maybe)),
-            (false, _) => spread(callers),
+            (false, _) => spread(own),
         });
         if let Some(tested) = tested(&mut edges, seed, &uses)? {
             line.push_str(&format!("; {tested}"));
@@ -158,7 +171,7 @@ pub(super) fn graph(
             line.push_str("; by name");
         }
         if !uses.maybe.is_empty() {
-            if !callers.is_empty() {
+            if !own.is_empty() {
                 line.push_str(&format!("; {} more by the name alone", uses.maybe.len()));
             }
             if uses.defs > 1 {
@@ -210,6 +223,8 @@ pub(super) fn graph(
             }
         }
     }
+    callers.sort_by_key(|(last, ..)| *last);
+    g.callers = callers.into_iter().map(|(_, c, line)| (c, line)).collect();
     let paths = call_paths(&mut edges, seeds)?;
     if !paths.is_empty() {
         lines.push(String::new());
@@ -485,9 +500,14 @@ fn binds(signature: &str, name: &str) -> bool {
     })
 }
 
+/// Whether a use is in a test or a drill.
+fn is_test(m: &Mention) -> bool {
+    m.symbol.as_ref().is_some_and(|c| c.test) || drill(&m.rel_path)
+}
+
 /// The uses as `path:line (caller) line`, [`SITES`] at least and as many as `room` holds, one a
-/// file before a second in any, and the files the rest are in; then those that may be another's,
-/// marked.
+/// file before a second in any and before a test's, and the files the rest are in; then those that
+/// may be another's, marked.
 fn sites(uses: &Uses, room: usize) -> Vec<String> {
     let quoted = |m: &Mention, mark: &str| {
         let caller = m.symbol.as_ref().map(label).unwrap_or_default();
@@ -498,8 +518,9 @@ fn sites(uses: &Uses, room: usize) -> Vec<String> {
         format!("  {mark}{}:{} ({caller}) {text}", m.rel_path, m.line)
     };
     let mut seen = HashSet::new();
-    let (firsts, others): (Vec<_>, Vec<_>) =
-        (uses.own.iter().enumerate()).partition(|(_, m)| seen.insert(m.rel_path.as_str()));
+    let (firsts, mut others): (Vec<_>, Vec<_>) = (uses.own.iter().enumerate())
+        .partition(|(_, m)| !is_test(m) && seen.insert(m.rel_path.as_str()));
+    others.sort_by_key(|(_, m)| is_test(m));
     let (mut shown, mut rest, mut used) = (Vec::new(), Vec::new(), 0);
     for (i, m) in firsts.into_iter().chain(others) {
         let row = quoted(m, "");
