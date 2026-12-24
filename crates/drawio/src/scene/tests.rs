@@ -818,6 +818,22 @@ fn a_stencil_is_drawn_as_its_program_says() {
 }
 
 #[test]
+fn a_cloud_rect_and_a_pointed_oval_fill_their_box() {
+    for shape in ["cloud_rect", "pointed_oval"] {
+        let r = Rect::new(10.0, 20.0, 60.0, 80.0);
+        let style = format!("shape=mxgraph.basic.{shape};");
+        let s = scene(&page(vec![Cell::new_vertex("s", "1", r, &style, "")]));
+        let [Prim::Path { path, stroke, .. }] = s.prims.as_slice() else {
+            panic!("{:?}", s.prims)
+        };
+        assert!(stroke.as_ref().is_some_and(|s| s.dash.is_none()));
+        let b = geom::path_bounds(path).unwrap();
+        let off = [b.x - r.x, b.y - r.y, b.w - r.w, b.h - r.h];
+        assert!(off.iter().all(|d| d.abs() < 0.1), "{shape} {b:?}");
+    }
+}
+
+#[test]
 fn a_shape_is_put_on_whole_pixels_by_one_line_width() {
     let snaps = |style: &str, w: f64, h: f64| {
         let p = page(vec![Cell::new_vertex(

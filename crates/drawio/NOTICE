@@ -8,5 +8,11 @@ This crate contains code derived from mxGraph and draw.io:
     https://github.com/jgraph/drawio
     Licensed under the Apache License, Version 2.0 (see LICENSE-APACHE).
 
+and mxGraph's Basic stencils (src/shapes/basic.xml):
+
+    Copyright (c) 2006-2015, JGraph Ltd
+    https://github.com/jgraph/mxgraph
+    Licensed under the Apache License, Version 2.0 (see LICENSE-APACHE).
+
 The derived code was ported from JavaScript to Rust and modified for accent. Each derived source
 file names, in its header, the draw.io file it was ported from.

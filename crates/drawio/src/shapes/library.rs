@@ -1,17 +1,23 @@
 // Derived from draw.io js/grapheditor/Graph.js and js/diagramly/Editor.js (Apache-2.0, Copyright (c) 2006-2026 JGraph Holdings Ltd / draw.io AG), ported to Rust and modified for accent; see crates/drawio/NOTICE.
 //! draw.io's stencil packs, which hold the `<shape>` element a style's `shape=mxgraph.…` draws.
-//! accent does not ship them, so they are read from a folder when there is one (`make stencils`
-//! fills it), a file at a time as its stencils are asked for (`mxStencilRegistry.getStencil`).
+//! accent has the Basic palette's of its own and does not ship the others, so they are read from a
+//! folder when there is one (`make stencils` fills it), a file at a time as its stencils are asked
+//! for (`mxStencilRegistry.getStencil`).
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
+
+/// The Basic palette's stencils, mxGraph's own, and where each is, under its registered name.
+const BASIC: &str = include_str!("basic.xml");
+static IN_BASIC: LazyLock<HashMap<String, Range<u64>>> =
+    LazyLock::new(|| index(BASIC).into_iter().flatten().collect());
 
 /// The packs [`source`] reads, once [`set_dir`] has named their folder.
 static LIBRARY: Mutex<Option<Library>> = Mutex::new(None);
@@ -22,9 +28,13 @@ pub fn set_dir(dir: impl Into<PathBuf>) {
 }
 
 /// The XML text of the `<shape>` element draw.io registers under `name`
-/// (`mxgraph.aws4.lambda`), from `<shape` to `</shape>` inclusive. `None` without a folder,
-/// for a name outside `mxgraph.`, or for a shape the packs do not hold.
+/// (`mxgraph.aws4.lambda`), from `<shape` to `</shape>` inclusive, a Basic one from [`BASIC`]
+/// alone. `None` for a name outside `mxgraph.`, or for a shape the packs do not hold, as they hold
+/// none without a folder.
 pub(crate) fn source(name: &str) -> Option<String> {
+    if let Some(Range { start, end }) = IN_BASIC.get(name) {
+        return Some(BASIC[*start as usize..*end as usize].to_string());
+    }
     let mut library = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
     library.as_mut()?.source(name)
 }
@@ -227,6 +237,7 @@ fn index(xml: &str) -> Option<Vec<(String, Range<u64>)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shapes::Stencil;
 
     #[test]
     fn a_name_maps_to_the_files_draw_io_loads_for_it() {
@@ -252,6 +263,18 @@ mod tests {
             files("mxGraph.a.b").is_empty(),
             "a style's name is matched as it is"
         );
+    }
+
+    #[test]
+    fn the_basic_palette_s_stencils_are_drawn_without_a_folder() {
+        assert_eq!(IN_BASIC.len(), 30);
+        for name in IN_BASIC.keys() {
+            let stencil = source(name).and_then(|xml| Stencil::parse(&xml));
+            assert!(
+                stencil.is_some_and(|s| !s.constraints().is_empty()),
+                "{name}"
+            );
+        }
     }
 
     #[test]

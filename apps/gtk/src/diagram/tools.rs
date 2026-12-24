@@ -559,7 +559,7 @@ impl DiagramRing {
     }
 
     /// Open the grid of shapes beside the shape slot, the one picked focused. It is built the
-    /// first time, with the shapes accent then draws.
+    /// first time.
     fn open_grid(self: &Rc<Self>) {
         let grid = self.grid.get_or_init(|| self.build_grid());
         // The keyboard goes back where it was once the grid closes, to the page a click on the

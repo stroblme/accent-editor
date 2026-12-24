@@ -1967,6 +1967,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A line 0 wide, or any thinner than a tenth of a pixel, is drawn a tenth of a pixel wide, as draw.io draws it (`minSvgStrokeWidth`).
   A stencil, a shape that an XML program of its own draws, is drawn as that program says, with its own colours, line widths, dashes, opacity, text and pictures, and it offers its own connection points and keeps its own proportions where it fixes them, which edges then meet and route around.
   One written into a cell's style (`shape=stencil(…)`, as draw.io writes a freehand drawing, an edited shape and an imported one) needs nothing else, while a library shape (`mxgraph.aws4.lambda`) is drawn where draw.io's stencil packs are installed, which `make stencils` fetches into `accent/stencils` in the user's data folder, since they are 43 MB of optional data that accent does not ship.
+  The Basic palette's stencils, its stars, callouts, heart and the like, are built in from mxGraph's own Apache-2.0 file, and the Cloud Rectangle and the Pointed Oval that file lacks are accent's own drawings (user decision 2026-12-24).
   Any other shape, one that draw.io draws in code or a library shape without its pack, is its box dashed, with its label.
 - A cell drawn by hand (`comic=1`, or `sketch=1`, whose rough.js sketch is drawn as comic too) is drawn as draw.io's `HandJiggle` draws it, every straight piece of its outline, its line and its heads wobbling off its course with round ends and corners and its fill following, while curves and text stay as they are.
   The wobble comes from the cell's id, so it holds still through a redraw, a zoom, a move and an export, where draw.io's changes on every paint (user decision 2026-11-15).
@@ -2015,7 +2016,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The shape tool draws one of draw.io's General and Basic palette shapes with the style draw.io's sidebar gives it, as the rectangle tool draws a rectangle, and it has no Default Style (user decisions 2026-11-21).
   A click with it drops the shape at the size draw.io's sidebar inserts it at.
   Its one option shows the shape picked, drawn by the canvas's own renderer in the ring's ink, and opens a grid of the others beside the ring under each palette's title, which a click or `Return` picks from and `Escape` closes.
-  The grid holds the shapes accent draws, the ones ported and the library stencils whose pack is installed, and leaves out those it would show as a dashed box, the edges, containers, lists and text boxes, and the shapes the ring's other tools draw.
+  The grid holds the shapes accent draws, with nothing to install, and leaves out those draw.io draws in code that are not ported yet, the edges, containers, lists and text boxes, and the shapes the ring's other tools draw.
   With Note picked the text tool draws draw.io's Note from its General palette, a sheet with a folded corner, empty and with its label open for typing.
   A text box's Default Style does not apply to a Note, so that pick always goes to the config.
   It is out whenever a diagram is in front unless the Drawing toggle or presentation put it away; select is its resting tool and dims nothing, and a shape drawn or dropped puts the tool down again, a connector staying in hand.
