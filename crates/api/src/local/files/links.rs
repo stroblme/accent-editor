@@ -9,6 +9,7 @@ use accent_core::note::Syntax;
 use accent_core::path::is_under;
 
 use super::{Local, Msg, applied};
+use crate::paths::{conflict_moved, conflict_pairs};
 use crate::{FileEdits, KeptLink, PageEdit, RenamePlan, RenameReport, RepageReport, Result, fs};
 
 impl Local {
@@ -63,9 +64,11 @@ impl Local {
         })
     }
 
-    /// Apply [`RenamePlan`] in order, stopping moves at the first failure. With
-    /// `update`, rewrite links for completed moves and apply import edits. Fail
-    /// the call only before any move; report partial results thereafter.
+    /// Apply [`RenamePlan`] in order, stopping moves at the first failure. A file's
+    /// sync conflict copies go along under its new name, by which they are found;
+    /// one that cannot is reported as failed. With `update`, rewrite links for
+    /// completed moves and apply import edits. Fail the call only before any
+    /// move; report partial results thereafter.
     /// [`crate::vault::MOVE_BOUND`] limits caller waiting, not host work: after
     /// files move, interrupted link rewrites cannot be resumed.
     pub fn rename(&self, plan: &RenamePlan, update: bool) -> Result<RenameReport> {
@@ -78,21 +81,27 @@ impl Local {
             ),
             false => Default::default(),
         };
+        let mut copies = conflict_pairs(&self.index())?;
+        copies.retain(|(_, copy)| plan.moves.iter().all(|(from, _)| from != copy));
         let mut report = RenameReport::default();
         for (from, to) in &plan.moves {
-            if let Err(e) = self
-                .resolve(from)
-                .and_then(|path| Ok(fs::rename(&path, &self.resolve(to)?)?))
-            {
+            if let Err(e) = self.move_one(from, to) {
                 report.not_moved = Some((from.clone(), e.to_string()));
                 break;
             }
-            // Both ends, so the index and the tree do not wait for inotify.
-            self.post(Msg::Moved {
-                from: from.clone(),
-                to: to.clone(),
-            });
             report.moved.push((from.clone(), to.clone()));
+            for (_, copy) in copies.iter().filter(|(original, _)| original == from) {
+                let Some(now) = conflict_moved(copy, to) else {
+                    continue;
+                };
+                match self.move_one(copy, &now) {
+                    Ok(()) => report.moved.push((copy.clone(), now)),
+                    Err(e) => {
+                        tracing::warn!("moving the conflict copy {copy}: {e:#}");
+                        report.failed.push((copy.clone(), format!("{e:#}")));
+                    }
+                }
+            }
         }
         if !update {
             return Ok(report);
@@ -126,6 +135,17 @@ impl Local {
             }
         }
         Ok(report)
+    }
+
+    /// Move `from` to `to`, telling the worker both ends, so the index and the tree do not wait
+    /// for inotify.
+    fn move_one(&self, from: &str, to: &str) -> Result<()> {
+        fs::rename(&self.resolve(from)?, &self.resolve(to)?)?;
+        self.post(Msg::Moved {
+            from: from.to_string(),
+            to: to.to_string(),
+        });
+        Ok(())
     }
 
     /// Code action edits to files no tab holds ([`crate::Vault::edit_files`]): each file on its

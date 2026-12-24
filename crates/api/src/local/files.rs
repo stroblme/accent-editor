@@ -1101,6 +1101,62 @@ mod tests {
         );
     }
 
+    /// A note's sync conflict copies are found by its name, so a rename takes them along: into
+    /// another folder, to another extension, asked to rewrite links or not. A copy the plan moves
+    /// itself goes where it says, and one that cannot move leaves the note moved.
+    #[test]
+    fn a_rename_takes_the_conflict_copies_along() {
+        let other = "Note.sync-conflict-20260904-101500-accent-2.md";
+        let f = vault_of(&[
+            ("Note.md", "mine\n"),
+            (CONFLICT, "theirs\n"),
+            (other, "older\n"),
+            ("Ref.md", "[[Note]]\n"),
+        ]);
+        std::fs::create_dir(f.vault.root().join("sub")).unwrap();
+        let marked = |name: &str| CONFLICT.replacen("Note", name, 1);
+        let copies = |rel: &str| f.vault.conflicts_of(rel).unwrap();
+        let rename = |moves: &[(String, String)], update| {
+            let plan = f.vault.plan_moves(moves).unwrap();
+            f.vault.rename(&plan, update).unwrap()
+        };
+
+        let report = rename(&one("Note.md", "sub/Moved.md"), true);
+        let moved = marked("sub/Moved");
+        assert_eq!((report.not_moved, report.failed), (None, vec![]));
+        assert_eq!(report.moved.len(), 3, "{:?}", report.moved);
+        assert_eq!(f.read(&moved), "theirs\n");
+        assert!(poll_until(|| copies("sub/Moved.md").len() == 2, BUDGET));
+
+        let text = moved.replace(".md", ".txt");
+        assert_eq!(
+            rename(&one("sub/Moved.md", "sub/Moved.txt"), false).failed,
+            []
+        );
+        assert_eq!(f.read(&text), "theirs\n");
+        assert!(poll_until(|| copies("sub/Moved.txt").len() == 2, BUDGET));
+
+        // The one named in the plan goes there; the other's name is taken.
+        let taken = other.replacen("Note", "Last", 1).replace(".md", ".txt");
+        f.write(&taken, "in the way\n");
+        let mut moves = one("sub/Moved.txt", "Last.txt");
+        moves.extend(one(&text, "Kept.txt"));
+        let report = rename(&moves, false);
+        assert_eq!((report.moved, report.not_moved), (moves, None));
+        assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
+        assert_eq!(f.read("Kept.txt"), "theirs\n");
+        assert_eq!(f.read(&taken), "in the way\n");
+
+        for to in ["d.e/README", "d/a.b.md", ".profile"] {
+            let copy = crate::paths::conflict_moved(CONFLICT, to).unwrap();
+            assert_eq!(
+                crate::conflict_original_rel(&copy).as_deref(),
+                Some(to),
+                "{copy}"
+            );
+        }
+    }
+
     /// `[[Old]]` here belongs to a different note; renaming `Dir/Old.md` must leave it alone.
     #[test]
     fn rename_leaves_a_link_that_resolves_elsewhere_alone() {

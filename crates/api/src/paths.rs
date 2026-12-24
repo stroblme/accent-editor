@@ -42,6 +42,18 @@ pub fn conflict_original_rel(copy: &str) -> Option<String> {
     })
 }
 
+/// `Dir/Note.sync-conflict-….md`, a copy of `Dir/Note.md`, as the copy of the note at `to`: its
+/// marker as it is between the new stem and extension, so [`conflict_original_rel`] names `to`.
+pub(crate) fn conflict_moved(copy: &str, to: &str) -> Option<String> {
+    const MARK: &str = ".sync-conflict-";
+    let (_, rest) = basename(copy).split_once(MARK)?;
+    let marker = rest.rsplit_once('.').map_or(rest, |(marker, _)| marker);
+    let name = basename(to);
+    let ext = name.rfind('.').map_or("", |dot| &name[dot..]);
+    let stem = to.strip_suffix(ext)?;
+    Some(format!("{stem}{MARK}{marker}{ext}"))
+}
+
 /// Name the version [`crate::Vault::adopt_conflict`] replaces using Syncthing's format,
 /// with `accent` as the device id, so the vault recognizes it as a conflict copy. The `n`th
 /// version replaced within one second is `accent-n` from the second on.

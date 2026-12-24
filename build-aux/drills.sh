@@ -829,11 +829,12 @@ drill_compare_released() {
 # Keep Theirs and Keep Mine once the note under the open comparison was renamed, its old name taken
 # by another file, or went with its folder, was deleted or was written from outside: each acts on
 # the files where they are now, and a version leaves for the trash only once the other is on disk.
+# A note accent itself renamed first has its copy under its new name for the banner to find.
 # The trash is the scratch one, for which HOME has to be on the vault's file system.
 drill_compare_keep() {
 	mkdir -p "$dir/home"
 	export HOME="$dir/home"
-	launch 120 ACCENT_BENCH_COMPARE=keep >"$dir/keep"
+	launch 150 ACCENT_BENCH_COMPARE=keep >"$dir/keep"
 	expect keep compare_keep
 }
 

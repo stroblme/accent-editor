@@ -398,13 +398,14 @@ pub(in crate::bench) fn bench_compare_conflict(app: &Rc<App>, rel: &str) {
 /// Keep Theirs and Keep Mine over a sync conflict whose files changed under the open comparison,
 /// each pressed on a note and a copy of its own: the note renamed and another file given its old
 /// name, its folder renamed with the copy in it, the note deleted under unsaved edits, and the
-/// note written from outside under them. Prints the files left, each by its text, and what the
+/// note written from outside under them; and over one opened from the banner once accent renamed
+/// the note, which takes the copy along. Prints the files left, each by its text, and what the
 /// tab holds. Writes into the vault, and needs a trash (`HOME` on the vault's file system).
 pub(in crate::bench) fn bench_compare_keep(app: &Rc<App>) {
     scratch_only(app, "ACCENT_BENCH_COMPARE=keep");
     let app = app.clone();
     glib::spawn_future_local(async move {
-        for case in ["renamed", "folder", "deleted", "written"] {
+        for case in ["renamed", "folder", "deleted", "written", "moved"] {
             for side in ["Theirs", "Mine"] {
                 keep(&app, case, side).await;
             }
@@ -432,6 +433,18 @@ async fn keep(app: &Rc<App>, case: &str, side: &str) {
         (tab.alert() == Some(Alert::Conflict)).then_some(tab)
     });
     let Some(tab) = tab.await else { return };
+    if case == "moved" {
+        let Some(ops) = app.ops() else { return };
+        crate::fileops::move_all(ops, vec![(note.clone(), format!("{dir}/moved.md"))]);
+        // The banner stays up for the copy, whose own news follows the note's.
+        let moved = until("compare_keep", "move", 5000, || {
+            (tab.rel() != note).then_some(())
+        });
+        if moved.await.is_none() {
+            return;
+        }
+        wait(1000).await;
+    }
     tab.banner.emit_by_name::<()>("button-clicked", &[]);
     let label = format!("Keep {side}");
     let button = || {
@@ -453,6 +466,7 @@ async fn keep(app: &Rc<App>, case: &str, side: &str) {
             edit();
             std::fs::remove_file(root.join(&note))
         }
+        "moved" => Ok(()),
         _ => {
             edit();
             write(&note, "outside\n")

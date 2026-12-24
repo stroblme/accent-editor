@@ -14,3 +14,7 @@ bench compare_keep written Theirs files=["written-Theirs/note backup=outside", "
 bench compare_keep written Theirs tab="written-Theirs/note.md" text="theirs\n" modified=false alert=Some(Conflict)
 bench compare_keep written Mine files=["written-Mine/note.md=outside", "written-Mine/note.sync-conflict-20260903-101500-ABCDEFG.md=theirs"]
 bench compare_keep written Mine tab="written-Mine/note.md" text="mine\nedited\n" modified=true alert=Some(Compare)
+bench compare_keep moved Theirs files=["moved-Theirs/moved backup=mine", "moved-Theirs/moved.md=theirs"]
+bench compare_keep moved Theirs tab="moved-Theirs/moved.md" text="theirs\n" modified=false alert=Some(Conflict)
+bench compare_keep moved Mine files=["moved-Mine/moved.md=mine"]
+bench compare_keep moved Mine tab="moved-Mine/moved.md" text="mine\n" modified=false alert=None

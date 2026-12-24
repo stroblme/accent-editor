@@ -240,7 +240,8 @@ pub struct UndoReport {
 /// Completed moves and rewrites, including failures.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenameReport {
-    /// The moves that happened: all of the plan's, unless one failed.
+    /// The moves that happened: all of the plan's, unless one failed, each followed by those of
+    /// the file's sync conflict copies.
     pub moved: Vec<(String, String)>,
     /// The move that failed and why. Nothing after it was tried.
     pub not_moved: Option<(String, String)>,
