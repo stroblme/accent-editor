@@ -267,11 +267,11 @@ fn hang(
 /// Create a marker wrap tag lazily, below other tags so heading indentation wins.
 fn marker_tag(
     view: &sourceview5::View,
+    table: &gtk::TextTagTable,
     stops: usize,
     columns: usize,
     marker: &str,
 ) -> gtk::TextTag {
-    let table = view.buffer().tag_table();
     let name = marker_name(stops, columns, marker);
     if let Some(tag) = table.lookup(&name) {
         return tag;
@@ -283,8 +283,9 @@ fn marker_tag(
     tag
 }
 
-/// Tag current lines and retag insertion/deletion lines. Retag all after tab or indent width changes.
-/// A note's rows hang behind list and quote markers too ([`markers`]).
+/// Retag the lines an insertion or a deletion touches, and all of them after a tab or indent width
+/// change. A note's rows hang behind list and quote markers too ([`markers`]). The lines there now
+/// are [`rewrap`]'s.
 pub fn follow(view: &sourceview5::View) {
     let buffer = view.buffer();
     let tags = tags(&buffer);
@@ -300,7 +301,6 @@ pub fn follow(view: &sourceview5::View) {
     };
     by_char(view);
     view.connect_wrap_mode_notify(by_char);
-    retag(view, &tags, markers(view), 0, buffer.line_count() - 1);
     // After the default handlers, which leave the insertion's iter behind the inserted text and a
     // deletion's two on the join. Weak: the view holds the buffer, which holds these closures.
     let (weak, all) = (view.downgrade(), tags.clone());
@@ -308,23 +308,23 @@ pub fn follow(view: &sourceview5::View) {
         let view = weak.upgrade()?;
         let end = args[1].get::<gtk::TextIter>().ok()?;
         let chars = args[2].get::<&str>().ok()?.chars().count() as i32;
-        let first = view.buffer().iter_at_offset(end.offset() - chars).line();
-        retag(&view, &all, markers(&view), first, end.line());
+        let buffer = view.buffer();
+        let first = buffer.iter_at_offset(end.offset() - chars).line();
+        retag(&view, &buffer, &all, markers(&view), first, end.line());
         None
     });
     let (weak, all) = (view.downgrade(), tags.clone());
     buffer.connect_local("delete-range", true, move |args| {
         let view = weak.upgrade()?;
         let line = args[1].get::<gtk::TextIter>().ok()?.line();
-        retag(&view, &all, markers(&view), line, line);
+        retag(&view, &view.buffer(), &all, markers(&view), line, line);
         None
     });
     for property in ["tab-width", "indent-width"] {
-        let all = tags.clone();
         view.connect_notify_local(Some(property), move |view, _| {
             // The tags behind a tab hang by its stops, which are as wide as the tab width's spaces.
             measure(view);
-            retag(view, &all, markers(view), 0, view.buffer().line_count() - 1);
+            rewrap(view);
         });
     }
 }
@@ -335,16 +335,16 @@ fn markers(view: &sourceview5::View) -> bool {
     view.has_css_class("accent-doc")
 }
 
-/// Tag every line of `view` again, once a rename has made a note's view code's or back.
+/// Tag every line of `view` again: a new one's, or once a rename has made a note's view code's or
+/// back.
 pub fn rewrap(view: &sourceview5::View) {
     let buffer = view.buffer();
-    retag(
-        view,
-        &tags(&buffer),
-        markers(view),
-        0,
-        buffer.line_count() - 1,
-    );
+    rewrap_lines(view, &buffer, 0, buffer.line_count() - 1);
+}
+
+/// Tag lines `first..=last` of `buffer` again as `view` shows them, or will once it has `buffer`.
+pub fn rewrap_lines(view: &sourceview5::View, buffer: &gtk::TextBuffer, first: i32, last: i32) {
+    retag(view, buffer, &tags(buffer), markers(view), first, last);
 }
 
 /// The wrap tags of `buffer`'s table, `wrap1` first.
@@ -361,9 +361,10 @@ pub fn refence<T>(view: &sourceview5::View, restyle: impl FnOnce() -> T) -> T {
     let before = fences(view);
     let styled = restyle();
     let after = fences(view);
-    let tags = tags(&view.buffer());
+    let buffer = view.buffer();
+    let tags = tags(&buffer);
     for lines in moved(&before, &after) {
-        retag(view, &tags, true, lines.start, lines.end - 1);
+        retag(view, &buffer, &tags, true, lines.start, lines.end - 1);
     }
     styled
 }
@@ -413,9 +414,15 @@ fn moved<'a>(
 ///
 /// Small edits update only incorrect tags. Large ranges remove existing tags once and apply
 /// runs of equal indentation, which is cheaper beyond the number of tags.
-fn retag(view: &sourceview5::View, tags: &[gtk::TextTag], markers: bool, first: i32, last: i32) {
-    let buffer = view.buffer();
-    char_wrap(buffer.upcast_ref(), first, last);
+fn retag(
+    view: &sourceview5::View,
+    buffer: &gtk::TextBuffer,
+    tags: &[gtk::TextTag],
+    markers: bool,
+    first: i32,
+    last: i32,
+) {
+    char_wrap(buffer, first, last);
     let tab_width = view.tab_width() as usize;
     // GtkSourceView's own "one indent": the indent width, or the tab width while that is unset.
     let level = match view.indent_width() {
@@ -441,7 +448,13 @@ fn retag(view: &sourceview5::View, tags: &[gtk::TextTag], markers: bool, first: 
             // or one level.
             true => {
                 let columns = column - stops * tab_width - marker.len();
-                Some(marker_tag(view, stops, columns, marker))
+                Some(marker_tag(
+                    view,
+                    &buffer.tag_table(),
+                    stops,
+                    columns,
+                    marker,
+                ))
             }
             false => column
                 .min(COLUMNS)
@@ -450,7 +463,7 @@ fn retag(view: &sourceview5::View, tags: &[gtk::TextTag], markers: bool, first: 
                 .cloned(),
         }
     };
-    let line_end = |line| crate::editor::line_end(&buffer, line);
+    let line_end = |line| crate::editor::line_end(buffer, line);
     if last - first < COLUMNS as i32 {
         for line in first..=last {
             let Some(start) = buffer.iter_at_line(line) else {

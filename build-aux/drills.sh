@@ -131,6 +131,19 @@ drill_opens() {
 	expect opens opens
 }
 
+# A note long enough to be put in ahead of its tab comes out as one built in one go, and a line typed
+# into it is styled at each key as the whole note would style it (DESIGN.md, Typography).
+drill_long_note() {
+	{
+		seq 1200 | sed 's/.*/## Part &\n\nSome **bold** `code`, [a link][to].\n\n- one\n  - [ ] two\n\n> three\n\n```rust\nfn main() {}\n```\n/'
+		echo '[to]: https://example.org'
+	} >"$vault/note.md"
+	launch 60 ACCENT_BENCH_STYLE=lines:note.md >"$dir/long"
+	has "$dir/long" \
+		'bench style_lines unlike=[]' \
+		'bench style_lines keys=740 text_wrong=0 wrong=0 []'
+}
+
 # A toast fades where it stands, and the ones above one that went come down only after it, held
 # while another fades (DESIGN.md, States).
 drill_toasts() {

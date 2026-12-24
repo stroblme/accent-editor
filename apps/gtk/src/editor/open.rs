@@ -16,6 +16,19 @@ pub(crate) fn build(
     language: Option<sourceview5::Language>,
     text: &str,
 ) -> (sourceview5::View, sourceview5::Buffer) {
+    let (view, buffer) = parts(flavour, language, text);
+    buffer.set_text(text);
+    join(&view, &buffer);
+    wrap::rewrap(&view);
+    (view, buffer)
+}
+
+/// An empty buffer and the view that will show it ([`join`]) once `text` is in.
+fn parts(
+    flavour: Flavour,
+    language: Option<sourceview5::Language>,
+    text: &str,
+) -> (sourceview5::View, sourceview5::Buffer) {
     let buffer = sourceview5::Buffer::new(None);
     buffer.set_language(language.as_ref());
     // First: a note's heading tags set an indent too, and have to outrank these.
@@ -30,20 +43,12 @@ pub(crate) fn build(
     // sections as a source file folds its functions.
     diagnostics::install_tags(&buffer);
     fold::install_tag(&buffer);
-    buffer.set_text(text);
-    // `set_text` leaves the insert mark where the text ended, so a note opened without one — every
-    // note but a search hit or a template's `{{cursor}}` — had its caret on the last line while the
-    // view sat at the top. Invisible in the editor, but the preview follows the caret, so a note
-    // opened in Split view opened at its end.
-    buffer.place_cursor(&buffer.start_iter());
-    sync_scheme(&buffer);
 
     // A subclass, so `Shift+Alt+Up`/`Down` can leave extra carets in the buffer. Everything else
     // in this file treats it as the plain view it is. Up and Down go by screen rows in every
     // flavour, one caret and a column alike (user decision 2026-11-03), so a wrapped line of code
     // is walked as a wrapped paragraph is.
     let view: sourceview5::View = multicaret::View::new().upcast();
-    view.set_buffer(Some(&buffer));
     set_kind(&view, &buffer, flavour, text, language.as_ref());
     view.set_widget_name(&next_view_name());
     // Everything wraps. A note wraps because a line is a paragraph, and code wraps because the
@@ -68,9 +73,51 @@ pub(crate) fn build(
     // called from `set_font` below, puts the zoomed values here.
     view.set_pixels_above_lines(LINE_SPACING);
     view.set_pixels_below_lines(LINE_SPACING);
-    // Once the tab width is set, which the columns are counted in.
-    wrap::follow(&view);
     (view, buffer)
+}
+
+/// Show `buffer`, its text in, in `view`, the caret where the text starts.
+fn join(view: &sourceview5::View, buffer: &sourceview5::Buffer) {
+    // Text put in leaves the insert mark where it ended, so a note opened without one — every
+    // note but a search hit or a template's `{{cursor}}` — had its caret on the last line while the
+    // view sat at the top. Invisible in the editor, but the preview follows the caret, so a note
+    // opened in Split view opened at its end.
+    buffer.place_cursor(&buffer.start_iter());
+    sync_scheme(buffer);
+    view.set_buffer(Some(buffer));
+    // Once the tab width is set, which the columns are counted in.
+    wrap::follow(view);
+}
+
+/// How many bytes of a note's text go into its tab in one turn of the main loop, tags and all: a
+/// longer one's go in ahead of the tab, a turn after another ([`fill`]).
+pub const LONG: usize = 64 * 1024;
+
+/// A long note's text in a buffer with its tags on, and the view that will show it.
+pub struct Filled {
+    view: sourceview5::View,
+    buffer: sourceview5::Buffer,
+    read: highlight::Read,
+    words: usize,
+}
+
+/// Read a long note's `text` on a worker and put it into a buffer of its own, so that its tab,
+/// blank until then, opens over all of it at once. `None` where the worker stopped.
+pub async fn fill(text: String, syntax: Syntax) -> Option<Filled> {
+    let read = move || {
+        let words = crate::statusbar::word_count(&text);
+        (words, highlight::Read::new(text, syntax))
+    };
+    let (words, read) = crate::work::off_thread("styling", read).await?;
+    let (view, buffer) = parts(Flavour::Note(syntax), None, &read.text);
+    let tagged = |first, last| wrap::rewrap_lines(&view, buffer.upcast_ref(), first, last);
+    highlight::fill(&buffer, &read, tagged).await;
+    Some(Filled {
+        view,
+        buffer,
+        read,
+        words,
+    })
 }
 
 /// Set `view` up as a note's or as code's, as `flavour` is: bracket matching, monospace and the
@@ -131,7 +178,8 @@ pub(crate) fn interact_with(
     paste::formatted_paste(view, flavour, convert)
 }
 
-/// Build a tab for `key` with already-read `text`, in the tab `held` up for it.
+/// Build a tab for `key` with already-read `text`, in the tab `held` up for it, over what [`fill`]
+/// made of a long note's.
 ///
 /// The caller reads bytes to choose text, binary or oversized document handling before this
 /// point. `key` is vault-relative, local absolute, or a remote host-file key; `root` supplies
@@ -140,6 +188,7 @@ pub fn open(
     root: &Path,
     key: &str,
     text: fs::Text,
+    filled: Option<Filled>,
     flavour: Flavour,
     held: &crate::loading::Held,
     prefs: &Prefs,
@@ -157,6 +206,7 @@ pub fn open(
         key,
         path,
         text: &text.text,
+        filled,
         crlf: text.crlf,
         lossy: text.lossy,
         save: SaveState::at(text.etag, text.digest()),
@@ -189,6 +239,7 @@ pub fn scratch(
         key,
         path: PathBuf::new(),
         text,
+        filled: None,
         crlf: false,
         lossy: false,
         save: SaveState::default(),
@@ -199,12 +250,13 @@ pub fn scratch(
     tab
 }
 
-/// What a tab is built from: its key and path, its text as read, and what stands in for a file
-/// where it has none.
+/// What a tab is built from: its key and path, its text as read and perhaps in a buffer already,
+/// and what stands in for a file where it has none.
 struct Body<'a> {
     key: &'a str,
     path: PathBuf,
     text: &'a str,
+    filled: Option<Filled>,
     crlf: bool,
     lossy: bool,
     save: SaveState,
@@ -220,7 +272,20 @@ fn assemble(
     prefs: &Prefs,
 ) -> Rc<Tab> {
     let (zoom, column_width, ghost_text) = (prefs.zoom, prefs.column_width, prefs.ghost_text);
-    let (view, buffer) = build(flavour, language, body.text);
+    let (view, buffer, read) = match body.filled {
+        Some(filled) => {
+            join(&filled.view, &filled.buffer);
+            (
+                filled.view,
+                filled.buffer,
+                Some((filled.words, filled.read)),
+            )
+        }
+        None => {
+            let (view, buffer) = build(flavour, language, body.text);
+            (view, buffer, None)
+        }
+    };
     // Not valid UTF-8: what is on screen is lossy, so it must not be written back.
     if body.lossy {
         view.set_editable(false);
@@ -347,7 +412,14 @@ fn assemble(
     crate::debug::breakpoints::install(&tab);
     follow_layout(&tab, &width);
 
-    tab.analyse();
+    match read {
+        Some((words, read)) => {
+            tab.words.set(Some(words));
+            tab.kept.hold(read.text.clone());
+            tab.follow_read(read);
+        }
+        None => tab.analyse(),
+    }
     // `view.color()` only resolves the theme foreground once the widget is mapped. A tab added to
     // the visible TabView is mapped by `append` above, so restyle now *and* on every later map
     // (a background tab is only mapped when it is first selected). One hook for the lot: the

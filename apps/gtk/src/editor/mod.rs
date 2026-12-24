@@ -69,7 +69,7 @@ pub(crate) use lines::{
 #[cfg(feature = "bench")]
 pub(crate) use lines::{newline_below, paste_primary};
 pub(crate) use open::{Clamped, LINE_SPACING, build, clamped, interact, interact_with};
-pub use open::{open, scratch};
+pub use open::{Filled, LONG, fill, open, scratch};
 pub(crate) use page::COLUMN_FLOOR;
 pub use page::default_font;
 use page::{GUTTER, line_numbers};

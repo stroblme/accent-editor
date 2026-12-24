@@ -12,13 +12,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// How many characters either side of the caret a pass after an edit brings the tags up to date
 /// over at once, a few screens: the rest follow in idle time ([`later`]).
 const NEAR: i32 = 32 * 1024;
 /// How many characters a turn of [`later`] brings up to date at a time, until [`BUDGET`] is spent.
 const CHUNK: i32 = 16 * 1024;
+/// The priority [`fill`] goes on at: after the input and a frame that is due, which GTK draws at
+/// 120, and ahead of all idle work, as the reader is waiting for the note.
+const FILLING: i32 = 121;
 
 /// Translate analysis byte offsets to TextBuffer character offsets.
 ///
@@ -369,18 +372,13 @@ pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax, edited: bool) -> Read
 pub fn put(buffer: &sourceview5::Buffer, read: &Read, edited: bool) {
     #[cfg(feature = "bench")]
     let started = Instant::now();
-    let table = buffer.tag_table();
-    let want = |name: &str| read.wanted.get(name).cloned().unwrap_or_default();
-    let tags: Vec<(gtk::TextTag, Vec<Range<i32>>)> = (TAG_NAMES.iter())
-        .filter_map(|&name| Some((table.lookup(name)?, want(name))))
-        .collect();
+    let mut rest = Rest::of(buffer, read);
     if edited
-        && let Some(fence) = table.lookup(CODEBLOCK)
-        && let Some((_, want)) = tags.iter().find(|(tag, _)| *tag == fence)
+        && let Some(fence) = buffer.tag_table().lookup(CODEBLOCK)
+        && let Some((_, want)) = rest.tags.iter().find(|(tag, _)| *tag == fence)
     {
         sync_runs(buffer, &fence, &runs(buffer, &fence), want.clone());
     }
-    let code = codeblocks::wanted(buffer, &read.text, &read.offsets, &read.blocks);
     let (caret, total) = (
         buffer.iter_at_mark(&buffer.get_insert()).offset(),
         buffer.char_count(),
@@ -389,13 +387,7 @@ pub fn put(buffer: &sourceview5::Buffer, read: &Read, edited: bool) {
         true => (caret - NEAR).max(0)..(caret + NEAR).min(total),
         false => 0..total,
     };
-    let rest = Rest {
-        left: chunks(&near, total),
-        tags,
-        code: code.tags,
-        keep: code.keep,
-        blocks: code.later,
-    };
+    rest.left = chunks(&near, total);
     rest.sync(buffer, near);
     later(buffer, rest);
     #[cfg(feature = "bench")]
@@ -406,6 +398,36 @@ pub fn put(buffer: &sourceview5::Buffer, read: &Read, edited: bool) {
             .get()
             .max(started.elapsed().as_secs_f64() * 1000.0),
     );
+}
+
+/// Put `read`'s text into the empty `buffer` with its tags on, some [`CHUNK`] of whole lines after
+/// another and [`BUDGET`] a turn, no view showing it yet: `tagged` is told each one's lines, first
+/// and last.
+pub async fn fill(buffer: &sourceview5::Buffer, read: &Read, tagged: impl Fn(i32, i32)) {
+    let mut started = Instant::now();
+    let rest = Rest::of(buffer, read);
+    buffer.begin_irreversible_action();
+    let mut left = read.text.as_str();
+    while !left.is_empty() {
+        if started.elapsed() >= BUDGET {
+            glib::timeout_future_with_priority(FILLING.into(), Duration::ZERO).await;
+            started = Instant::now();
+        }
+        let chunk;
+        (chunk, left) = left.split_at(line_past(left, CHUNK as usize));
+        let (from, line) = (buffer.char_count(), buffer.line_count() - 1);
+        buffer.insert(&mut buffer.end_iter(), chunk);
+        rest.sync(buffer, from..buffer.char_count());
+        tagged(line, buffer.line_count() - 1);
+    }
+    buffer.end_irreversible_action();
+    later(buffer, rest);
+}
+
+/// Where the first line of `text` ends that goes on past byte `least`.
+fn line_past(text: &str, least: usize) -> usize {
+    let rest = text.as_bytes().get(least..).unwrap_or_default();
+    (rest.iter().position(|&b| b == b'\n')).map_or(text.len(), |at| least + at + 1)
 }
 
 /// What a pass leaves to idle time: the ranges still to bring up to date, the next last, the tags
@@ -421,6 +443,22 @@ struct Rest {
 }
 
 impl Rest {
+    /// All that `read` wants of `buffer`, no range of it left to idle time.
+    fn of(buffer: &sourceview5::Buffer, read: &Read) -> Rest {
+        let table = buffer.tag_table();
+        let want = |name: &str| read.wanted.get(name).cloned().unwrap_or_default();
+        let code = codeblocks::wanted(buffer, &read.text, &read.offsets, &read.blocks);
+        Rest {
+            left: Vec::new(),
+            tags: (TAG_NAMES.iter())
+                .filter_map(|&name| Some((table.lookup(name)?, want(name))))
+                .collect(),
+            code: code.tags,
+            keep: code.keep,
+            blocks: code.later,
+        }
+    }
+
     /// Bring the note's tags and the code's up to date over `range`, the code's where a block left
     /// to idle time is aside.
     fn sync(&self, buffer: &sourceview5::Buffer, range: Range<i32>) {
@@ -734,16 +772,16 @@ pub(crate) fn merged(mut ranges: Vec<Range<i32>>) -> Vec<Range<i32>> {
 
 /// Find styling differences from a fresh full pass for ACCENT_BENCH_STYLE after edits.
 #[cfg(feature = "bench")]
-pub fn mismatches(buffer: &sourceview5::Buffer) -> Vec<&'static str> {
+pub fn mismatches(buffer: &sourceview5::Buffer, syntax: Syntax) -> Vec<&'static str> {
     let fresh = sourceview5::Buffer::new(None);
     install_tags(&fresh);
     let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
     fresh.set_text(&text);
     let tag = tagger(&fresh, &text, 0);
-    for span in &markdown::analyze(&text).spans {
-        tag_span(&text, span, Syntax::Markdown, &tag);
+    for span in &syntax.analyze(&text).spans {
+        tag_span(&text, span, syntax, &tag);
     }
-    for r in addresses(&text, Syntax::Markdown) {
+    for r in addresses(&text, syntax) {
         tag(NO_SPELL, r);
     }
     let lookup = |buffer: &sourceview5::Buffer, name: &str| {

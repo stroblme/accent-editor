@@ -2586,6 +2586,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A click, the palette or a restore puts it in its pane, titled and with its file's icon, before a byte has arrived, and the document takes its place once its read or fetch lands.
   Until then the tab is blank, and once the open has taken 160 ms it shows the loading page, a centred 32 px `AdwSpinner` and nothing else (user decision 2026-11-07).
   It crossfades in and out of it, and a local note or a cached copy lands before it would show, so a quick open never flashes it.
+  A note above 64 KB has its text put in with its tags and its wrapped rows' indents on ahead of its tab, 8 ms of it a turn of the main loop (`editor::fill`), and the tab shows it once all of it is in, so no scroll meets text unstyled and no heading grows once it is seen.
+  Its loading page waits for 500 ms from the end of the read, which a 1 MB note takes about half of.
   A note, a diagram or a notebook is read before its tab can be built, so its tab is held for it until then (`loading::Held`), and an image's and a PDF's tab, built at once, holds its picture or its pages back the same way.
   Opened again meanwhile it comes to the front and stays one tab, and closed meanwhile it lets go of what was read, so nothing is built and nothing written.
   A read or a fetch that fails says so in the tab, "Cannot Open paper.pdf" over the reason, with Retry as a failed upload's toast offers it, and opening the file again or the link coming back tries again too, while what waited on the tab, a jump to a match say, is told in a toast.
@@ -2638,7 +2640,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   It brings the tags within 32K characters of the caret up to date at once and the rest of the note in idle time, 16K characters at a time and half a frame a turn, and a fence's wash whole, since a line's wrap and the sticky title read it.
   A tab keeps its text from one asking to the next and reads only what was edited since from the buffer again (`edited::Kept`), as GTK takes some 12 ms to copy 1 MB, and the change bars of a text above 16 KB are compared on a worker.
   On the generated 1 MB note a key then holds AMCOMP's main loop for some 0.7 ms and a pause for some 2 ms, where reading the whole note held it for some 23 ms a key, and copying and comparing it in a repository for some 29 ms a pause.
-  A note opened or put back is tagged whole at once, since its caret may not yet be where the reader looks.
+  A note opened or put back is tagged whole before it is shown, since its caret may not yet be where the reader looks.
+  Opening the generated 1 MB note so, a piece at a time (Loading), holds AMCOMP's main loop for some 45 ms at most, where tagging it as its tab was built held it for some 250 ms.
   A file read again from disk has only the lines that differ replaced, in up to 256 places, so the others keep their tags and their layout.
   With one line changed that holds AMCOMP's main loop for some 80 ms on the generated 1 MB note, where putting its text in whole held it for some 630 ms.
   A pass applies and removes tags only where they changed, since GTK lays out again whatever range a tag is applied to or removed from, there or not.

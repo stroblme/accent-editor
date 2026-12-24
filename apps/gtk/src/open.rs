@@ -548,22 +548,44 @@ impl App {
             _ if accent_core::path::holds_notebook(key, &text.text) => Some(Kind::Notebook),
             _ => None,
         };
-        self.adopt_text_tab(key, text, flavour, drawn, how);
+        let syntax = match flavour {
+            Flavour::Note(syntax) if text.text.len() > editor::LONG => syntax,
+            _ => {
+                self.adopt_text_tab(key, text, None, flavour, drawn, how);
+                return;
+            }
+        };
+        if let Some(Doc::Loading(held)) = self.doc_for(key) {
+            held.filling();
+        }
+        let (weak, key) = (Rc::downgrade(self), key.to_string());
+        glib::spawn_future_local(async move {
+            let filled = editor::fill(text.text.clone(), syntax).await;
+            let Some(app) = weak.upgrade().filter(|app| app.holds(&key)) else {
+                return;
+            };
+            if let Some(tab) = app.adopt_text_tab(&key, text, filled, flavour, drawn, how) {
+                // A held tab leaves a change of its file to the read, which was over by then.
+                app.file_changed(&tab, None);
+            }
+        });
     }
 
-    /// A text tab of `text`, read into its held tab and wired into the window, showing what its
-    /// file is `drawn` as where Open as Text asked for it; `None` once that tab has been closed.
+    /// A text tab of `text`, a long note's in its buffer already (`filled`), read into its held tab
+    /// and wired into the window, showing what its file is `drawn` as where Open as Text asked for
+    /// it; `None` once that tab has been closed.
     pub(crate) fn adopt_text_tab(
         self: &Rc<Self>,
         key: &str,
         text: accent_core::fs::Text,
+        filled: Option<editor::Filled>,
         flavour: Flavour,
         drawn: Option<Kind>,
         how: Opened,
     ) -> Option<Rc<Tab>> {
         let held = self.take_held(key)?;
         let prefs = self.prefs();
-        let tab = editor::open(&self.root(), key, text, flavour, &held, &prefs);
+        let tab = editor::open(&self.root(), key, text, filled, flavour, &held, &prefs);
         tab.drawn_as.set(drawn);
         self.watch_bibliography(&tab);
         self.adopt(tab.clone(), how);

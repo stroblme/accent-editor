@@ -59,6 +59,13 @@ impl Kept {
         }
     }
 
+    /// Take `text`, all of the buffer's as it is now, read already.
+    pub fn hold(&self, text: String) {
+        let chars = text.chars().count() as i32;
+        self.text.replace(Some((text, chars)));
+        self.edited.take();
+    }
+
     /// All of `buffer`'s text as it is now.
     pub fn text(&self, buffer: &sourceview5::Buffer) -> String {
         let (mut kept, len) = (self.text.borrow_mut(), buffer.char_count());

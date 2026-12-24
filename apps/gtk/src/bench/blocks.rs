@@ -5,8 +5,9 @@ use super::native::Beat;
 use super::*;
 
 /// `ACCENT_BENCH_STYLE=blocks:<rel>` opens `rel`, a note with many blocks of code (the generated
-/// vault's 1 MB note), and prints the main loop's worst stall and busy time while it opens, to its
-/// first styling pass, and after it until every block is coloured, with the longest styling pass
+/// vault's 1 MB note), and prints the main loop's worst stall and busy time while it opens, to the
+/// frame that paints it (`painted_ms=`), with how often its tab showed the loading page
+/// (`loading=`), and after it until every block is coloured, with the longest styling pass
 /// (`pass_ms=`) and the longest turn of the idle job it leaves (`turn_ms=`). The same follows, each
 /// with the code tags that lie anywhere other than where a fresh pass puts them and the note's own
 /// (`code_mismatch=`, `style_mismatch=`), after a line typed into a block in the middle, after
@@ -17,11 +18,14 @@ use super::*;
 /// changed again with one of [`LONG_LINES`] lines put first, and after every other line is
 /// indented.
 pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
-    let beat = Beat::start();
-    let t = Instant::now();
-    app.open_path(rel);
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
+        // What the window does as it starts is not the note's.
+        glib::timeout_future(Duration::from_millis(1500)).await;
+        let shown = crate::loading::SHOWN.load(std::sync::atomic::Ordering::Relaxed);
+        let beat = Beat::start();
+        let t = Instant::now();
+        app.open_path(&rel);
         let mut tab = None;
         while t.elapsed() < Duration::from_secs(30) {
             tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
@@ -30,7 +34,14 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
             }
             glib::timeout_future(Duration::from_millis(1)).await;
         }
+        // To the frame that paints it: the beat tells a stall once it is over.
+        let ms = ms_since(t);
+        glib::timeout_future(Duration::from_millis(2)).await;
+        super::kernel::painted(&app).await;
+        let painted = ms_since(t);
+        glib::timeout_future(Duration::from_millis(2)).await;
         let (held, busy) = beat.stop();
+        let loading = crate::loading::SHOWN.load(std::sync::atomic::Ordering::Relaxed) - shown;
         let Some(tab) = tab.filter(|tab| tab.buffer.char_count() > 0) else {
             println!("bench blocks no_tab");
             return bench_quit(&app);
@@ -45,8 +56,7 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
             .map(|b| b.code.iter().map(|r| &text[r.clone()]).collect())
             .collect();
         println!(
-            "bench blocks open ms={:.0} held_ms={held:.0} busy_ms={busy:.0} pass_ms={:.0} turn_ms={:.0} chars={} blocks={} distinct={}",
-            ms_since(t),
+            "bench blocks open ms={ms:.0} painted_ms={painted:.0} loading={loading} held_ms={held:.0} busy_ms={busy:.0} pass_ms={:.0} turn_ms={:.0} chars={} blocks={} distinct={}",
             crate::highlight::take_worst_pass(),
             crate::highlight::take_worst_turn(),
             tab.buffer.char_count(),
@@ -59,7 +69,7 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
                 "bench blocks {case} ms={ms:.0} held_ms={held:.0} busy_ms={busy:.0} pass_ms={:.0} turn_ms={:.0}{extra} code_mismatch={code} style_mismatch={:?}",
                 crate::highlight::take_worst_pass(),
                 crate::highlight::take_worst_turn(),
-                crate::highlight::mismatches(&tab.buffer)
+                crate::highlight::mismatches(&tab.buffer, syntax)
             );
         };
         line("deferred", settled(&tab, || {}, false).await, "");

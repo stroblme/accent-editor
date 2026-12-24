@@ -3,6 +3,7 @@
 use super::*;
 use crate::editor::line_end;
 use accent_core::config::Theme;
+use accent_core::note::Syntax;
 use sourceview5::prelude::BufferExt as _;
 
 /// Type headings below and above the debounce threshold. Read `h1` before the main loop turns
@@ -185,7 +186,7 @@ async fn bench_style_retag(tab: &Rc<Tab>) {
         let undone = tab.buffer.can_undo();
         tab.buffer.undo();
         settle().await;
-        let off = crate::highlight::mismatches(&tab.buffer);
+        let off = crate::highlight::mismatches(&tab.buffer, Syntax::Markdown);
         println!(
             "bench style_retag chars={} undone={undone} mismatch={} {off:?}",
             tab.buffer.char_count(),
@@ -209,7 +210,7 @@ pub(super) const TYPING_SECTION: &str = "## Section\n\nSome prose with **bold**,
 /// per key. Report main-thread CPU versus wall time, preceding `idle` share, median `key_us`, the
 /// worst stall while typing and full unchanged `pass_us`. Size 15 stays below `editor::INSTANT`;
 /// `typing:<rel>:<kb>` selects one size for profiling, and `typing:<rel>:note` types into the note
-/// itself, then has [`bench_typed_lines`] type its markup.
+/// itself.
 pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
     let (rel, sizes) = match arg.rsplit_once(':') {
         Some((rel, "note")) => (rel, vec![0]),
@@ -261,7 +262,7 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
             let (held, _) = beat.stop();
             // One full pass over the note as it now stands, which changes nothing.
             let pass = Instant::now();
-            crate::highlight::apply(&tab.buffer, accent_core::note::Syntax::Markdown, false);
+            crate::highlight::apply(&tab.buffer, Syntax::Markdown, false);
             println!(
                 "bench style_typing kb={kb} chars={} keys={TYPING_KEYS} wall_ms={} cpu_ms={} \
                  busy={:.2} idle={idle:.2} key_us={} held_ms={held:.0} pass_us={}",
@@ -272,22 +273,35 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
                 keys[TYPING_KEYS / 2],
                 pass.elapsed().as_micros()
             );
-            if kb == 0 {
-                bench_typed_lines(&tab);
-            }
         }
         bench_quit(&app);
     });
 }
 
-/// Type markup into a long note a key at a time, with no pause for its full pass, in four places
-/// of it, and count the keys after which the caret's line is not styled as the whole note styles
-/// it: fences, comments, tables, headings, links by label and front matter opened, filled and
-/// closed again. `text_wrong` counts the keys after which the tab's text is not the buffer's.
-fn bench_typed_lines(tab: &Rc<Tab>) {
-    let Flavour::Note(syntax) = tab.flavour() else {
-        return;
-    };
+/// `ACCENT_BENCH_STYLE=lines:<rel>` opens a long note and prints what its tab has other than one
+/// built in one go ([`unlike`]), then types markup into four places of it a key at a time, with no
+/// pause for its full pass, and counts the keys after which the caret's line is not styled as the
+/// whole note styles it: fences, comments, tables, headings, links by label and front matter
+/// opened, filled and closed again. `text_wrong` counts the keys after which the tab's text is not
+/// the buffer's.
+pub(super) fn bench_lines(app: &Rc<App>, rel: &str) {
+    app.open_path(rel);
+    let (app, rel) = (app.clone(), rel.to_string());
+    glib::spawn_future_local(async move {
+        let opened = || app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
+        until("style_lines", "opened", 20_000, || opened().is_some()).await;
+        if let Some(tab) = opened()
+            && let Flavour::Note(syntax) = tab.flavour()
+        {
+            println!("bench style_lines unlike={:?}", unlike(&tab, syntax));
+            type_lines(&tab, syntax);
+        }
+        bench_quit(&app);
+    });
+}
+
+/// The typing of [`bench_lines`].
+fn type_lines(tab: &Rc<Tab>, syntax: Syntax) {
     let marked = "\n\n```rust\n# a\n```\n# b\n\n<!-- c\n\n*d* -->\n\n| e | f |\n| --- | --- |\n| *g* | h |\n\n\
         Setext *i*\n===\n\n- [ ] j\n\n  k\n\n[l]: https://example.org\n\n[l] and [^m]\n\n[^m]: n\n\n---\no: p\n---\n\n\
         > q\nr\n\n$$\ns\n$$\n";
@@ -310,6 +324,43 @@ fn bench_typed_lines(tab: &Rc<Tab>) {
         "bench style_lines keys={keys} text_wrong={text_wrong} wrong={} {wrong:?}",
         wrong.len()
     );
+}
+
+/// What `tab`, a note just opened, has other than the view and buffer its file's text would be
+/// given in one go: what is put in ahead of a long note's tab has to come out the same.
+fn unlike(tab: &Rc<Tab>, syntax: Syntax) -> Vec<&'static str> {
+    let text = std::fs::read_to_string(tab.path()).unwrap_or_default();
+    let (view, buffer) = crate::editor::build(tab.flavour(), None, &text);
+    crate::editor::style_note(&view, &buffer, syntax, false);
+    let wraps = |buffer: &sourceview5::Buffer| -> Vec<Vec<String>> {
+        let names = |line: i32| {
+            let tags = buffer
+                .iter_at_line(line)
+                .map(|at| at.tags())
+                .unwrap_or_default();
+            let names = tags.iter().filter_map(|tag| Some(tag.name()?.to_string()));
+            names.filter(|name| name.contains("wrap")).collect()
+        };
+        (0..buffer.line_count()).map(names).collect()
+    };
+    let caret = |buffer| crate::editor::caret(buffer).offset();
+    let checks = [
+        (
+            "text",
+            crate::highlight::text(&tab.buffer) != crate::highlight::text(&buffer),
+        ),
+        ("wrap", wraps(&tab.buffer) != wraps(&buffer)),
+        ("undo", tab.buffer.can_undo() != buffer.can_undo()),
+        ("modified", tab.buffer.is_modified() != buffer.is_modified()),
+        ("caret", caret(&tab.buffer) != caret(&buffer)),
+        ("words", tab.words() != crate::statusbar::word_count(&text)),
+    ];
+    let off = crate::highlight::mismatches(&tab.buffer, syntax);
+    (checks.into_iter())
+        .filter(|(_, off)| *off)
+        .map(|(name, _)| name)
+        .chain(off)
+        .collect()
 }
 
 /// Hold folded-section drag tests for XTEST, ten rounds alternating Ctrl-copy. Report

@@ -184,8 +184,8 @@ use search::bench_search;
 use shells::{bench_hold, bench_shell_keys, bench_term};
 pub(crate) use start::bench_start;
 use style::{
-    bench_drag_fold, bench_follow, bench_listing, bench_numbers, bench_occurrences, bench_reveal,
-    bench_seam, bench_style, bench_theme, bench_typing, bench_wrap,
+    bench_drag_fold, bench_follow, bench_lines, bench_listing, bench_numbers, bench_occurrences,
+    bench_reveal, bench_seam, bench_style, bench_theme, bench_typing, bench_wrap,
 };
 use tags::bench_tags;
 use user_commands::bench_commands;
@@ -244,8 +244,9 @@ use user_commands::bench_commands;
 ///   centred, XTEST; writes into a scratch vault), `toasts` (toast replacement, counts and motion).
 /// - `ACCENT_BENCH_PATHS=1`: path-entry completion and sizing.
 /// - `ACCENT_BENCH_STYLE=<rel_path>`: styling latency, tag transfer and edits.
-///   Modes: `typing:<rel>` (4–256 KB typing; `typing:<rel>:note` into the note itself, its lines
-///   checked after each key), `wrap:<rel>,<rel>…` (wrap indent,
+///   Modes: `typing:<rel>` (4–256 KB typing; `typing:<rel>:note` into the note itself),
+///   `lines:<rel>` (a long note's tab against one built in one go, and its lines as markup is
+///   typed into them), `wrap:<rel>,<rel>…` (wrap indent,
 ///   including 10k code lines in the last file), `dragfold:<rel>` (XTEST folded
 ///   selection drag), `seam:<rel>` (hidden-line layout), `listing:<rel>`
 ///   (LaTeX listing colours), `blocks:<rel>` (a long note's blocks of code coloured after it
@@ -1389,6 +1390,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if let Some(rel) = rel.strip_prefix("typing:") {
                 return bench_typing(&app, rel);
+            }
+            if let Some(rel) = rel.strip_prefix("lines:") {
+                return bench_lines(&app, rel);
             }
             return match rel.strip_prefix("wrap:") {
                 Some(rels) => bench_wrap(&app, rels),
