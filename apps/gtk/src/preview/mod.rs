@@ -1739,6 +1739,17 @@ impl Preview {
         self.follow_first(Href::Url(dest.to_string()))
     }
 
+    /// Follow the page's `n`th link, as a click on it would.
+    pub fn follow_nth(&self, n: usize) {
+        let shown = self.page.shown.borrow();
+        let links = shown.iter().flat_map(|s| &s.facts.links);
+        let href = links.map(|(_, href)| href.clone()).nth(n);
+        drop(shown);
+        if let Some(href) = href {
+            self.page.follow(&href);
+        }
+    }
+
     fn follow_first(&self, href: Href) -> bool {
         let found = (self.page.shown.borrow().iter())
             .any(|s| s.facts.links.iter().any(|(_, h)| *h == href));

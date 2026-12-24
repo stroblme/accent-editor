@@ -4,9 +4,6 @@
 use super::git::xtest;
 use super::*;
 
-/// A PDF in the scratch HOME, at a page.
-const PAPER: &str = "~/paper.pdf#page=3";
-
 /// `ACCENT_BENCH_OUTSIDE=<dir>` prints the item after Open File… on the primary menu (`menu`),
 /// shows the folder `<dir>`, outside the vault, through Open Folder… with its chooser's pick
 /// handed over, and prints the rows under its heading once listed, each as its name below
@@ -18,10 +15,11 @@ const PAPER: &str = "~/paper.pdf#page=3";
 /// revealed in the folder listed (`nested`), shows the vault's `notes` through Open Folder… and
 /// the folder holding the vault, which reveals the one and refuses the other (`vault`), reveals
 /// `<dir>/a.md` from its tab (`reveal`), follows a note's link to `<dir>/sub` in the preview
-/// (`preview`) and the same link in a notebook's markdown cell (`cell`), prints the page a link to
-/// [`PAPER`], which it writes, opens it at from each and from the editor (`page`), and last clicks
-/// the folder's × through XTEST and prints whether the heading and the folder are gone
-/// (`removed`). Run it under a scratch HOME.
+/// (`preview`) and the same link in a notebook's markdown cell (`cell`), prints the page a PDF
+/// opens at, which it writes in HOME, from each and from the editor, by a path from home (`page`),
+/// an absolute one (`absolute`) and a wikilink's (`wikilink`), and last clicks the folder's ×
+/// through XTEST and prints whether the heading and the folder are gone (`removed`). Run it under
+/// a scratch HOME.
 pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
     let app = app.clone();
     let dir = std::fs::canonicalize(dir).map_or(dir.to_string(), |d| d.display().to_string());
@@ -166,11 +164,16 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         );
 
         // A note's link climbing out of the vault, clicked in its preview.
-        let paper = glib::home_dir().join("paper.pdf");
+        let paper = glib::home_dir().join("paper.pdf").display().to_string();
         let _ = std::fs::write(&paper, super::outline::outlined_pdf());
-        let paper = paper.display().to_string();
-        let links = format!("[sub](../../out/sub) [paper]({PAPER})\n");
-        let _ = std::fs::write(root.join("notes/link.md"), links);
+        let links = [
+            ("page", "[x](~/paper.pdf#page=3)".to_string()),
+            ("absolute", format!("[x]({paper}#page=3)")),
+            ("wikilink", format!("[[{paper}#page=3]]")),
+        ];
+        let text = links.iter().map(|(_, link)| format!("\n{link}\n"));
+        let text = format!("[sub](../../out/sub)\n{}", text.collect::<String>());
+        let _ = std::fs::write(root.join("notes/link.md"), text);
         app.open_path("notes/link.md");
         super::preview::beside(&app).await;
         let followed = match super::native::settled(&app).await {
@@ -194,15 +197,19 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         })
         .await;
         let book = "notes/link.ipynb";
-        let cell = |id: &str, link: &str| {
+        let cell = |(n, link): (usize, &str)| {
             format!(
-                r#"{{"cell_type": "markdown", "id": "{id}", "metadata": {{}}, "source": ["[x]({link})"]}}"#
+                r#"{{"cell_type": "markdown", "id": "c{n}", "metadata": {{}}, "source": ["{link}"]}}"#
             )
         };
+        let cells: Vec<String> = std::iter::once("[x](../../out/sub)")
+            .chain(links.iter().map(|(_, link)| link.as_str()))
+            .enumerate()
+            .map(cell)
+            .collect();
         let cells = format!(
-            r#"{{"cells": [{}, {}], "metadata": {{}}, "nbformat": 4, "nbformat_minor": 5}}"#,
-            cell("a", "../../out/sub"),
-            cell("b", PAPER)
+            r#"{{"cells": [{}], "metadata": {{}}, "nbformat": 4, "nbformat_minor": 5}}"#,
+            cells.join(", ")
         );
         let _ = std::fs::write(root.join(book), cells);
         app.open_path(book);
@@ -222,27 +229,31 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         );
 
         // A PDF outside the vault, opened at the page the link names wherever it is followed.
-        for from in ["preview", "editor", "cell"] {
+        let everywhere = (links.iter().enumerate())
+            .flat_map(|(n, link)| ["preview", "editor", "cell"].map(|from| (n + 1, link, from)));
+        for (n, (what, link), from) in everywhere {
             match from {
                 "preview" => {
                     app.open_path("notes/link.md");
-                    if let Some(rendered) = super::native::settled(&app).await {
-                        rendered.preview().as_ref().map(|p| p.follow_url(PAPER));
+                    if let Some(rendered) = super::native::settled(&app).await
+                        && let Some(preview) = rendered.preview().as_ref()
+                    {
+                        preview.follow_nth(n);
                     }
                 }
                 "editor" => {
                     let note = opened_tab(&app, "outside", "notes/link.md", 5_000).await;
                     if let Some(tab) = note {
-                        let at = tab.text().find(PAPER).unwrap_or(0) as i32;
-                        tab.buffer.place_cursor(&tab.buffer.iter_at_offset(at));
+                        let at = tab.text().find(link).unwrap_or(0) as i32;
+                        tab.buffer.place_cursor(&tab.buffer.iter_at_offset(at + 3));
                     }
                     app.go_to_definition();
                 }
                 _ => {
                     app.open_path(book);
                     if let Some(tab) = until("outside", "notebook", 5_000, opened).await {
-                        tab.bench_select(1);
-                        if let Some(view) = tab.bench_view(1) {
+                        tab.bench_select(n);
+                        if let Some(view) = tab.bench_view(n) {
                             let buffer = view.buffer();
                             buffer.place_cursor(&buffer.iter_at_offset(3));
                         }
@@ -254,8 +265,8 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
                 Some(Doc::Pdf(pdf)) => Some(pdf.current_page() + 1),
                 _ => None,
             };
-            until("outside", from, 5_000, || at() == Some(3)).await;
-            println!("bench outside page {from} {:?}", at());
+            until("outside", from, 3_000, || at() == Some(3)).await;
+            println!("bench outside {what} {from} {:?}", at());
             if let Some(doc) = app.doc_for(&paper) {
                 app.close_page(doc.page());
             }

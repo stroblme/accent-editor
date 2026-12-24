@@ -1658,8 +1658,8 @@ drill_dangling() {
 # the vault and the folder holding the vault refused, and the arrow keys walking from the vault's
 # last row over the heading into the folder, a file's tab revealed in it, a note's link climbing
 # out of the vault followed in the preview, a PDF in HOME, a scratch one, opened at the page a link
-# names from the preview, the editor and a notebook's cell, and the folder taken out again by its
-# ×, clicked through XTEST.
+# names, from home, absolute or a wikilink's, each from the preview, the editor and a notebook's
+# cell, and the folder taken out again by its ×, clicked through XTEST.
 drill_outside() {
 	export HOME="$dir/home"
 	mkdir "$HOME"
@@ -1686,6 +1686,12 @@ drill_outside() {
 		'bench outside page preview Some(3)' \
 		'bench outside page editor Some(3)' \
 		'bench outside page cell Some(3)' \
+		'bench outside absolute preview Some(3)' \
+		'bench outside absolute editor Some(3)' \
+		'bench outside absolute cell Some(3)' \
+		'bench outside wikilink preview Some(3)' \
+		'bench outside wikilink editor Some(3)' \
+		'bench outside wikilink cell Some(3)' \
 		'bench outside removed heading=false roots=0'
 }
 

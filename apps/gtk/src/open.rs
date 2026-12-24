@@ -1165,18 +1165,20 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             match resolved {
                 Ok(Some(rel)) => app.land_on(&rel, &anchor, link),
-                Ok(None) if app.open_elsewhere(&target, true) => {}
-                // Nothing answers to the name: offer to write it, prefilled with what the link
-                // says. Cancelling says nothing — the reader followed a link and changed
-                // their mind about creating the note behind it.
-                Ok(None) => {
-                    if let Some(ops) = app.ops() {
-                        fileops::new_linked_note(ops, &target);
-                    }
-                }
+                Ok(None) if app.open_elsewhere(&format!("{target}#{anchor}"), true) => {}
+                Ok(None) => app.offer_linked(&target),
                 Err(why) => app.toast(&why),
             }
         });
+    }
+
+    /// Offer to write the note a link names that nothing answers to, prefilled with what the link
+    /// says. Cancelling says nothing — the reader followed a link and changed their mind about
+    /// creating the note behind it.
+    pub(crate) fn offer_linked(&self, target: &str) {
+        if let Some(ops) = self.ops() {
+            fileops::new_linked_note(ops, target.trim_start_matches('/'));
+        }
     }
 
     /// Open `rel` and land where `anchor` says: a PDF's page and selection, a diagram's page, or

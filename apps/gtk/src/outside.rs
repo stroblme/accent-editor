@@ -190,8 +190,9 @@ impl App {
     /// (`Notes::elsewhere`): a `file:` URL, a folder shown and anything else handed to the system,
     /// a path from home (`~/`), one climbing out of the vault as the preview hands it on
     /// (`markdown::outside_href`), and with `absolute`, once nothing in the vault answered, an
-    /// absolute path. A folder is shown in the Files pane and a file opened from outside the
-    /// vault where its `#anchor` says. Whether `target` was one.
+    /// absolute path, or the note New File would write where nothing is there either. A folder is
+    /// shown in the Files pane and a file opened from outside the vault where its `#anchor` says.
+    /// Whether `target` was one.
     pub(crate) fn open_elsewhere(self: &Rc<Self>, target: &str, absolute: bool) -> bool {
         let remote = self.vault().is_some_and(|v| v.is_remote());
         if target.starts_with("file:") {
@@ -232,9 +233,10 @@ impl App {
             match found {
                 Ok(Some((dir, true))) => app.open_outside_folder(&dir),
                 Ok(Some((file, false))) => match tab_key(&file, remote) {
-                    Some(key) => app.land_on(&key, &anchor, false),
+                    Some(key) => app.land_on(&app.key_for(Path::new(&key)), &anchor, false),
                     None => app.cannot(&what, "only text opens from the host"),
                 },
+                Ok(None) if absolute => app.offer_linked(&named),
                 Ok(None) => app.cannot(&what, "nothing is there"),
                 Err(why) => app.toast(&why),
             }

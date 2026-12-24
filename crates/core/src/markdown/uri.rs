@@ -60,8 +60,9 @@ pub fn accent_file(uri: &str) -> Option<String> {
 }
 
 /// The place a markdown link's destination `dest` in the note `rel` names outside the vault,
-/// which resolving it against [`base_uri`] would fold back in: a path from home (`~/`) as
-/// written, or one climbing out of the vault with `..` from the note's folder, still unresolved
+/// which resolving it against [`base_uri`] would fold back in: a path from home (`~/`) or an
+/// absolute one, which may name a file of the vault from its root too, as written, or one
+/// climbing out of the vault with `..` from the note's folder, still unresolved
 /// (`notes/../../proj`), with its `#anchor` decoded and joined back on. `None` for any other
 /// destination, a URL or a `#` alone included.
 pub fn outside_href(rel: &str, dest: &str) -> Option<String> {
@@ -69,11 +70,11 @@ pub fn outside_href(rel: &str, dest: &str) -> Option<String> {
     let scheme = path.split_once(':').is_some_and(|(s, _)| {
         !s.is_empty() && !s.contains('/') && s.chars().all(|c| c.is_ascii_alphanumeric())
     });
-    if path.is_empty() || scheme || path.starts_with('/') {
+    if path.is_empty() || scheme || path.starts_with("//") {
         return None;
     }
     let mut path = percent_decode(path);
-    if !path.starts_with("~/") {
+    if !path.starts_with("~/") && !path.starts_with('/') {
         let dir = parent_dir(rel);
         if crate::path::stays_inside(dir, &path) {
             return None;
@@ -134,7 +135,11 @@ mod tests {
         assert_eq!(outside_href("notes/a.md", "../b.md"), None);
         assert_eq!(outside_href("a.md", "https://example.org/../x"), None);
         assert_eq!(outside_href("a.md", "#top"), None);
-        assert_eq!(outside_href("a.md", "/abs"), None);
+        assert_eq!(
+            outside_href("notes/a.md", "/my%20dir/x.md#a").as_deref(),
+            Some("/my dir/x.md#a")
+        );
+        assert_eq!(outside_href("a.md", "//example.org/x"), None);
     }
 
     #[test]

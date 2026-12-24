@@ -822,9 +822,11 @@ impl Vault {
     /// Resolve a link target through the index, [`linked_path`] on disk, then
     /// [`resolve_ignored`](Self::resolve_ignored) for ignored folders. Return `None` only for a
     /// missing file so the UI can offer to create it; [`stat`](Self::stat) preserves remote errors
-    /// that [`exists`](Self::exists) would hide. The preview uses this path; Go to Definition uses
-    /// the language provider beside the files.
+    /// that [`exists`](Self::exists) would hide. A leading `/` is the vault's root, as a markdown
+    /// link's is, and the caller's to read as the disk's where nothing here answers. The preview
+    /// uses this path; Go to Definition uses the language provider beside the files.
     pub fn follow(&self, target: &str) -> Result<Option<String>> {
+        let target = target.trim_start_matches('/');
         if let Some(rel) = self.resolve_link(target)? {
             return Ok(Some(rel));
         }
@@ -954,6 +956,9 @@ mod tests {
         // A folder is not a file to open, and nothing at all is what New File is offered for.
         assert_eq!(f.vault.follow("node_modules/pkg").unwrap(), None);
         assert_eq!(f.vault.follow("nowhere.pdf").unwrap(), None);
+        // Nor does a path outside the vault name one, whatever is there.
+        let outside = f.vault.root().join("Note.md").display().to_string();
+        assert_eq!(f.vault.follow(&outside).unwrap(), None);
     }
 
     /// A note in a gitignored folder is out of the index, and still listed, completed, followed
