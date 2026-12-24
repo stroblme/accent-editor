@@ -117,6 +117,8 @@ data class VaultState(
     /** The file the vault opened on is still being read, so its page waits for it blank. */
     val restoring: Boolean = false,
     val indexing: Boolean = false,
+    /** One more walk was asked for while one runs, which follows it. */
+    val again: Boolean = false,
     /** Index walk paused by the reader; only resume or reopening starts another walk. */
     val paused: Boolean = false,
     /** Files the walk has been through so far, for as long as one is running. */
@@ -259,8 +261,23 @@ data class VaultState(
     /** Whether the still-opening vault for [picked] is still wanted. */
     fun waitsFor(picked: String): Boolean = opening && root == picked
 
+    /** A walk asked for, once more after the one running, which may be past what a sync wrote. */
+    fun asked(): VaultState = if (paused) this else copy(indexing = true, again = indexing)
+
+    /** A walk over, [stopped] by the reader or run to its end, with the one asked for after it on. */
+    fun walked(stopped: Boolean): VaultState = copy(
+        indexing = again && !stopped,
+        again = false,
+        paused = stopped,
+        scanned = 0,
+        phase = null,
+        ready = ready || !stopped,
+        revision = revision + 1,
+    )
+
     /** Clear indexing state after failure or interrupted event reading; retain indexed files. */
-    fun walkOver(): VaultState = copy(indexing = false, paused = false, scanned = 0, phase = null)
+    fun walkOver(): VaultState =
+        copy(indexing = false, again = false, paused = false, scanned = 0, phase = null)
 
     /** The walk over for good, said until the vault is opened again. */
     fun workerGone(): VaultState = walkOver().copy(gone = true)

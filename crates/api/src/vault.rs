@@ -641,6 +641,15 @@ impl Vault {
         }
     }
 
+    /// `rel` was written by something else, which no watch tells an unwatched vault of
+    /// ([`Local::heard`](crate::local::Local::heard)). A remote vault's host watches its own.
+    pub fn heard(&self, rel: &str) -> Result<()> {
+        match &self.backend {
+            Backend::Local(v) => v.heard(rel),
+            Backend::Remote(_) => Ok(()),
+        }
+    }
+
     /// Return a local file for readers that require one, such as PDF and image viewers.
     /// Local vaults return the file itself; remote vaults fetch a cached copy over SSH.
     /// Both return `NotFound` for a missing file.

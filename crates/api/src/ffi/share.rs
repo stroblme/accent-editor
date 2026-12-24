@@ -1,6 +1,6 @@
 //! What another app shares, added to a vault on the disk without opening it, so a share waits for
-//! no index: [`accent_core::share`] says what is written, and the vault's watch or its next walk
-//! finds it.
+//! no index: [`accent_core::share`] says what is written, and the vault open on it is told
+//! ([`Added::wrote`]) or finds it on its next walk.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,8 @@ pub struct Added {
     pub rel: String,
     /// All of it was there before.
     pub already: bool,
+    /// The note and the files written, for the vault to be told of ([`crate::ffi::Vault::heard`]).
+    pub wrote: Vec<String>,
 }
 
 /// The address `text` is, where it is one and nothing else.
@@ -127,17 +129,29 @@ fn add(root: &Path, to: &To, shared: &Shared) -> Result<Added> {
                 Some(rel) => Ok(Added {
                     rel,
                     already: made.is_empty(),
+                    wrote: Vec::new(),
                 }),
                 None => Err(Core::Invalid("the share holds no file".into()).into()),
             },
         }
     });
-    if added.is_err() {
-        for path in made {
-            let _ = std::fs::remove_file(path);
+    match added {
+        Ok(added) => {
+            let copies = made.iter().filter_map(|path| path.strip_prefix(root).ok());
+            let copies = copies.map(|rel| rel.to_string_lossy().into_owned());
+            let note = (!added.already).then(|| added.rel.clone());
+            Ok(Added {
+                wrote: copies.chain(note).collect(),
+                ..added
+            })
+        }
+        Err(e) => {
+            for path in made {
+                let _ = std::fs::remove_file(path);
+            }
+            Err(e)
         }
     }
-    added
 }
 
 fn now() -> chrono::NaiveDateTime {
@@ -201,7 +215,11 @@ fn add_to_day(root: &Path, template: &str, entry: &str) -> Result<Added> {
             false => (rendered(&text, &stem(&rel)).0, None),
         };
         let Some(note) = share::append(&note, entry) else {
-            return Ok(Added { rel, already: true });
+            return Ok(Added {
+                rel,
+                already: true,
+                wrote: Vec::new(),
+            });
         };
         let saved = match etag {
             Some(etag) => fs::write_note(&path, &note, Some(etag)),
@@ -213,6 +231,7 @@ fn add_to_day(root: &Path, template: &str, entry: &str) -> Result<Added> {
                 return Ok(saved.map(|_| Added {
                     rel,
                     already: false,
+                    wrote: Vec::new(),
                 })?);
             }
         }
@@ -240,7 +259,11 @@ fn add_note(root: &Path, name: &str, text: &str) -> Result<Added> {
             }
         },
     )?;
-    Ok(Added { rel, already })
+    Ok(Added {
+        rel,
+        already,
+        wrote: Vec::new(),
+    })
 }
 
 fn save_new(root: &Path, rel: &str, text: &str) -> Result<()> {
@@ -271,6 +294,7 @@ fn add_clip(root: &Path, shared: &Shared) -> Result<Added> {
     Ok(Added {
         rel: clipped.note,
         already: false,
+        wrote: Vec::new(),
     })
 }
 
@@ -403,6 +427,8 @@ mod tests {
         for already in [false, true] {
             let added = add(root.path(), &day(), &shared).unwrap();
             assert_eq!(added.already, already);
+            let wrote = ["Daily/a 1.jpg", "Daily/b 1.pdf", &added.rel];
+            assert_eq!(added.wrote, wrote[if already { 3 } else { 0 }..]);
             let note = read(&root, &added.rel);
             let entry = "![[Daily/a 1.jpg]]\n[[Daily/b 1.pdf]]\n";
             assert!(note.ends_with(&format!("\n\n{entry}")), "{note}");
@@ -412,6 +438,7 @@ mod tests {
         assert_eq!(read(&root, "Daily/a 1.jpg"), "a picture");
         let alone = add(root.path(), &To::Files, &shared).unwrap();
         assert_eq!((alone.rel.as_str(), alone.already), ("Daily/a 1.jpg", true));
+        assert_eq!(alone.wrote, [""; 0], "nothing written");
     }
 
     #[test]

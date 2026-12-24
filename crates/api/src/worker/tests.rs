@@ -1421,6 +1421,46 @@ fn a_file_said_to_be_written_is_indexed_without_a_watcher() {
     assert!(vault.wrote("../elsewhere.png").is_err());
 }
 
+/// A file an unwatched vault is told of while a walk runs is found once that walk is over, before
+/// the walk asked for meanwhile, a phone's return to the app.
+#[test]
+fn a_file_heard_of_during_a_walk_waits_for_no_second_one() {
+    let root = tempfile::tempdir().unwrap();
+    for i in 0..1000 {
+        std::fs::write(root.path().join(format!("n{i}.md")), "body").unwrap();
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let (vault, events) = crate::Vault::open_unwatched_at(
+        root.path(),
+        &cache.path().join("index.db"),
+        VaultConfig::default(),
+    )
+    .unwrap();
+    let writing = |e: &Event| matches!(e, Event::Progress(p) if p.phase == Phase::Index);
+    assert!(wait_for(&events, writing, BUDGET).is_some());
+    std::fs::create_dir(root.path().join("New")).unwrap();
+    std::fs::write(root.path().join("New/shared.md"), "quokka").unwrap();
+    vault.heard("New/shared.md").unwrap();
+    vault.rescan().unwrap();
+    assert!(wait_for(&events, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
+    let next = wait_for(
+        &events,
+        |e| {
+            matches!(
+                e,
+                Event::DirsChanged(_) | Event::Progress(_) | Event::Reconciled(_)
+            )
+        },
+        BUDGET,
+    );
+    let Some(Event::DirsChanged(dirs)) = next else {
+        panic!("{next:?}");
+    };
+    assert_eq!(dirs, ["", "New"], "its folder is new too");
+    assert_eq!(vault.search("quokka", 10, false).unwrap().len(), 1);
+    assert!(wait_for(&events, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
+}
+
 /// Verify `.gitignore` saves within [`WALK_FLOOR`](super::WALK_FLOOR)
 /// coalesce into a scan at its end, with later saves scanning immediately.
 #[test]

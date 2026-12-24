@@ -91,6 +91,22 @@ impl Local {
         Ok(())
     }
 
+    /// Tell the worker of a file written outside this vault that no watch will: the phone's share
+    /// sheet writes one. News like any other, so an open note hears of its change, and indexed
+    /// ahead of a walk asked for meanwhile, without waiting for it as [`wrote`](Self::wrote) does.
+    /// Its folders are told of first, as one made for the file has no row to be listed by.
+    pub fn heard(&self, rel: &str) -> Result<()> {
+        self.resolve(rel)?;
+        let folders = rel.match_indices('/').map(|(at, _)| &rel[..at]);
+        for rel in folders.chain([rel]) {
+            self.post(Msg::Update {
+                rel: rel.to_string(),
+                own: false,
+            });
+        }
+        Ok(())
+    }
+
     /// Land the upload staged beside `rel` ([`crate::ssh::stage_cmd`]) or the save sent in parts
     /// ([`save_part`](Self::save_part)) where `gate` lets it ([`fs::commit`]), the commit of a
     /// remote write-back or save, and tell the worker as [`saved`](Self::saved) does: the host's

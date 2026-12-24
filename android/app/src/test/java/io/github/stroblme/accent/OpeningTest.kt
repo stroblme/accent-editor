@@ -31,6 +31,21 @@ class OpeningTest {
         )
     }
 
+    /** What a sync wrote behind a running walk is found by one more, however often it was asked. */
+    @Test
+    fun `a walk asked for while one runs follows it once`() {
+        val walking = VaultState(root = "/v").asked()
+        assertTrue(walking.indexing)
+        assertFalse(walking.again)
+        val returned = walking.asked().asked()
+        val next = returned.walked(stopped = false)
+        assertTrue("the one asked for meanwhile", next.indexing)
+        assertFalse(next.walked(stopped = false).indexing)
+        val stopped = returned.walked(stopped = true)
+        assertFalse("a stop is for both", stopped.indexing || stopped.again)
+        assertEquals("a paused vault is not asked", stopped, stopped.asked())
+    }
+
     /** An index an earlier walk left is browsed at once; rows off the disk alone are none. */
     @Test
     fun `a vault is ready once the index lists a file, before its walk reads one`() {

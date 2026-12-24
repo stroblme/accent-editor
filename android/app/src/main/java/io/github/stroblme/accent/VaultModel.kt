@@ -129,6 +129,13 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             snapshotFlow { buffer.text.toString() }.collect { autosave.typed(it) }
         }
+        // What the share sheet wrote into the vault open here, which nothing else says.
+        viewModelScope.launch {
+            (app as AccentApp).shared.collect { (root, rels) ->
+                val v = vault?.takeIf { openedAs == root } ?: return@collect
+                withContext(Dispatchers.IO) { runCatching { v.heard(rels) } }
+            }
+        }
         // The foreground service a walk holds ([IndexingService]): started as one starts, its
         // count kept, and stopped as it ends.
         viewModelScope.launch {
@@ -234,18 +241,27 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     /** Apply [batch], read for [v], on the main thread while [v] is the vault open. */
     private suspend fun apply(v: Vault, batch: List<Event>) {
         var reindexed = false
-        var stopped = false
         // How far the batch said the walk had got.
         var seen: Progress? = null
         val touched = mutableSetOf<String>()
+        // A file came or changed outside a walk's own progress: open results are asked again.
+        var news = false
         val used = mutableListOf<String>()
         for (event in batch) when (event) {
             is Event.Reconciled -> {
+                // Whatever the vault holds is in the index now, unless the walk was stopped, and
+                // then the index holds what it had read by then.
                 reindexed = true
-                stopped = event.stopped
+                _state.update { it.walked(event.stopped) }
             }
-            is Event.DirsChanged -> touched += event.dirs
-            is Event.FileChanged -> onChanged(event.rel)
+            is Event.DirsChanged -> {
+                news = true
+                touched += event.dirs
+            }
+            is Event.FileChanged -> {
+                news = true
+                onChanged(event.rel)
+            }
             is Event.FileRemoved -> touched += parentOf(event.rel)
             is Event.FileRenamed -> {
                 touched += parentOf(event.from)
@@ -269,23 +285,9 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         }
         // Files that appeared count as used in the switcher, as on the desktop: a sync's, a
         // download's. The revision asks an open Files page to rank them again.
-        if (used.isNotEmpty()) {
-            recents.touch(Recents.Kind.Notes, used)
-            _state.update { it.copy(revision = it.revision + 1) }
-        }
+        if (used.isNotEmpty()) recents.touch(Recents.Kind.Notes, used)
+        if (news || used.isNotEmpty()) _state.update { it.copy(revision = it.revision + 1) }
         if (reindexed) {
-            // The walk is over, so whatever the vault holds is in the index — unless it was
-            // stopped, and then the index holds what it had read by then.
-            _state.update {
-                it.copy(
-                    indexing = false,
-                    paused = stopped,
-                    scanned = 0,
-                    phase = null,
-                    ready = it.ready || !stopped,
-                    revision = it.revision + 1,
-                )
-            }
             sweep(v)
             relist(v, _state.value.expanded)
         } else if (touched.isNotEmpty()) {
@@ -423,24 +425,22 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Walk the files again: what the app does instead of watching them. */
-    fun rescan() = viewModelScope.launch(Dispatchers.IO) {
-        val v = vault ?: return@launch
-        // A paused vault ignores the rescan, so no walk would come to say it was over. A running
-        // walk is reading the vault already, and asked again the core would walk the whole of it
-        // once more the moment this one ended. Asked and marked in one step, so two returns in a
-        // row ask once.
-        val was = _state.getAndUpdate {
-            if (it.paused || it.indexing) it else it.copy(indexing = true)
+    fun rescan() {
+        // Read before anything is waited for: a vault still opening walks as it opens.
+        val v = vault ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            // A paused vault ignores the rescan, so no walk would come to say it was over. Asked
+            // and marked in one step, so two returns during one walk ask for one more.
+            val was = _state.getAndUpdate { it.asked() }
+            if (!was.paused && !was.again) runCatching { v.rescan() }.onFailure {
+                publishFor(v) { s -> s.walkOver() }
+                fail("Cannot refresh the vault", it)
+            }
+            // An open note may have been changed by Syncthing while the app was away, and any open
+            // file deleted, which a paused vault's missing walk would otherwise never say.
+            _state.value.note?.let { onChanged(it.rel) }
+            sweep(v)
         }
-        // Not asked, no walk will say it is over either.
-        if (!was.paused && !was.indexing) runCatching { v.rescan() }.onFailure {
-            publishFor(v) { s -> s.walkOver() }
-            fail("Cannot refresh the vault", it)
-        }
-        // An open note may have been changed by Syncthing while the app was away, and any open
-        // file deleted, which a paused vault's missing walk would otherwise never say.
-        _state.value.note?.let { onChanged(it.rel) }
-        sweep(v)
     }
 
     /** Rescan the vault, or resume indexing if it was paused. */

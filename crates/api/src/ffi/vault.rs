@@ -113,6 +113,13 @@ impl Vault {
         Ok(self.inner.save_new(&rel, &text)?)
     }
 
+    /// Files a share wrote on the disk, for search to find without a walk. Answers at once, and a
+    /// walk running takes them in as it ends.
+    pub fn heard(&self, rels: Vec<String>) -> Answer<()> {
+        rels.iter().try_for_each(|rel| self.inner.heard(rel))?;
+        Ok(())
+    }
+
     pub fn exists(&self, rel: String) -> bool {
         self.inner.exists(&rel)
     }

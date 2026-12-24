@@ -273,7 +273,8 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **`android/ffi` is a cdylib of its own** — `accent-api` as one would make every desktop build link a shared object nobody loads, and the static musl server build refuses cdylibs.
 - **Text offsets become UTF-16 in the ffi** — the core counts bytes and Kotlin UTF-16, and a span in the wrong unit lands beside the word.
 - **A colour crosses as one `u32`** (`0xRRGGBBAA`) — uniffi carries no arrays, and it is how Android spells a colour.
-- **No watcher**: use `Vault::open_unwatched` and rescan when the app resumes, unless a walk is already running or paused; inotify loses events on emulated storage.
+- **No watcher**: use `Vault::open_unwatched` and rescan when the app resumes, unless the walk is paused; inotify loses events on emulated storage.
+  A resume while a walk runs is remembered for one more walk after it, because the running one may be past the folder a sync wrote to.
   App writes still update the index.
 - **Index storage**: keep the index in `noBackupFilesDir` so Android does not evict it as cache.
 - **First index**: let the reader in while the walk commits batches; show the scan count until its first batch is written.
@@ -289,7 +290,8 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **An ebook is converted into `cacheDir/books`**, which Android empties under pressure, so a book there is converted again when it is opened next, and a book read since the vault opened is kept from the cache's own pruning (DESIGN.md, Architecture, Ebooks).
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.
-- **A share is written on the disk without opening the vault** (`ffi/share.rs`), so it waits for no index, and the app finds it on its next rescan as it finds what a sync wrote.
+- **A share is written on the disk without opening the vault** (`ffi/share.rs`), so it waits for no index.
+  A vault open on that folder is told which files were written (`Vault::heard`), and search finds them at once or as soon as a running walk ends, while a closed vault finds them on its next walk.
   A note is saved against the etag it was read with and read again when it changed, and the files copied for it go again if it cannot be saved.
   A file already there with the same bytes is used in place of a copy.
 - **`ShareActivity` is a task of its own**, which waits in Recents until it is answered and survives the process being killed, while the launcher still leads to the vault.

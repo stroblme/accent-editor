@@ -30,9 +30,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * One share on its way into a vault, which is written on the disk and not opened: Accent finds it
- * as it finds what a sync wrote. The files are copied while the sheet stands, since the right to
- * read them ends with it.
+ * One share on its way into a vault, which is written on the disk and not opened: the vault hears
+ * of it where it is open ([AccentApp.shared]), and finds it on its next walk elsewhere. The files
+ * are copied while the sheet stands, since the right to read them ends with it.
  */
 internal class ShareModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("share", Context.MODE_PRIVATE)
@@ -192,6 +192,7 @@ internal class ShareModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) {
                         runCatching { shareAdd(root, to, Shared(share.text, share.title, files, goesTo())) }
                     }.onSuccess {
+                        getApplication<AccentApp>().shared.tryEmit(root to it.wrote)
                         Toast.makeText(getApplication(), said(it, to, files.size), Toast.LENGTH_LONG).show()
                         done()
                     }.onFailure { problem = failure("Cannot add this", it) }

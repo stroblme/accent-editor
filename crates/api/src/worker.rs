@@ -342,7 +342,9 @@ impl Worker {
         let (batch, rewatch) = self.take_git(batch);
         let batch = self.take_controls(batch, rewatch);
         let walk_after = match self.plan_walk(&batch) {
-            Some(dir) if dir.is_empty() => return self.walk_whole(&batch),
+            // An unwatched vault's batch is a few files its app wrote or was told of, which search
+            // finds ahead of the walk. A watched one's may be a whole checkout, read once.
+            Some(dir) if dir.is_empty() && self.watch => return self.walk_whole(&batch),
             walk => walk,
         };
         let batched = self.apply_batch(batch);
@@ -467,8 +469,8 @@ impl Worker {
             });
             return None;
         }
-        // The whole vault's walk takes the batch's place ([`walk_whole`](Self::walk_whole)), while
-        // a folder's leaves the rest of the vault to the batch, applied first.
+        // A watched vault's whole walk takes the batch's place ([`walk_whole`](Self::walk_whole)),
+        // while a folder's leaves the rest of the vault to the batch, applied first.
         Some(dir)
     }
 

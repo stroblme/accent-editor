@@ -55,10 +55,10 @@ class ShareTest {
     @Test
     fun `the message says where it went`() {
         val day = To.Day("Templates/Daily.md")
-        assertEquals("Added to Daily/a.md", said(Added("Daily/a.md", false), day, 2))
-        assertEquals("Already in Daily/a.md", said(Added("Daily/a.md", true), day, 0))
-        assertEquals("Added as Hello.md", said(Added("Hello.md", false), To.Note, 0))
-        assertEquals("Added as a.jpg and 2 files more", said(Added("a.jpg", false), To.Files, 3))
-        assertEquals("Already there as a.jpg", said(Added("a.jpg", true), To.Files, 1))
+        assertEquals("Added to Daily/a.md", said(Added("Daily/a.md", false, emptyList()), day, 2))
+        assertEquals("Already in Daily/a.md", said(Added("Daily/a.md", true, emptyList()), day, 0))
+        assertEquals("Added as Hello.md", said(Added("Hello.md", false, emptyList()), To.Note, 0))
+        assertEquals("Added as a.jpg and 2 files more", said(Added("a.jpg", false, emptyList()), To.Files, 3))
+        assertEquals("Already there as a.jpg", said(Added("a.jpg", true, emptyList()), To.Files, 1))
     }
 }
