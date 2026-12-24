@@ -165,7 +165,8 @@ fn fixtures(app: &Rc<App>) -> std::io::Result<()> {
         "---\ntitle: Paper drill\n---\n\n# Paper drill\n\n\
          An [external link](https://example.org/a?b=c'd) and one to [the code](#code), a \
          footnote[^one], a [[Other note]] and #papertag.\n\n\
-         | Linked | Tagged |\n|---|---|\n| [[Cell note]] | #celltag |\n\n\
+         | Linked | Tagged |\n|---|---|\n| [[Cell note]] | #celltag |\n\
+         | $\\sqrt{{\\text{{Cell root}}}}$ | 2 |\n\n\
          ## Wide table\n\n{wide}{rule}{cells}{cells}\n\
          ## Long table\n\n| Row | Square |\n|---|---|\n{long_rows}\n\
          ## Code\n\n```python\n{code}```\n\n\
@@ -232,14 +233,17 @@ fn pdf_path(rel: &str, dir: &str) -> PathBuf {
 }
 
 /// What [`colours`] looks for in the drill's PDF: a link out of the vault, a link into it and a
-/// tag in the prose and in a table's cell, and prose.
-const COLOURED: [&str; 6] = [
+/// tag in the prose and in a table's cell, prose, and a formula in a cell by its text and its
+/// source, which the page does not show.
+const COLOURED: [&str; 8] = [
     "external link",
     "Other note",
     "#papertag",
     "Cell note",
     "#celltag",
     "footnote",
+    "Cell root",
+    "sqrt",
 ];
 
 /// Each of [`COLOURED`]'s first match in the PDF at `path`: `accent` where its strongest ink is

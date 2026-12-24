@@ -1138,7 +1138,7 @@ drill_paper() {
 	has "$dir/paper" \
 		'bench paper check rel="paper-drill.md" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
 		'bench paper check rel="paper-drill.org" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
-		'bench paper colours "external link"=accent+link "Other note"=accent "#papertag"=accent "Cell note"=accent "#celltag"=accent "footnote"=ink' \
+		'bench paper colours "external link"=accent+link "Other note"=accent "#papertag"=accent "Cell note"=accent "#celltag"=accent "footnote"=ink "Cell root"=ink "sqrt"=missing' \
 		'bench paper weights heading=bold label=bold text=true' \
 		'bench paper export pages=true seen=["Exporting paper-drill.pdf…", "Exporting paper-drill.pdf… n/m pages", ""] said=Some("Exported paper-drill.pdf")'
 }

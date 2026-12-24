@@ -9,7 +9,7 @@ use super::paginate::Placed;
 use super::table::{self, RULE};
 use super::{Ink, Refer, Sheet, Typeset};
 use crate::diagram::render::Drawn;
-use crate::preview::{Boxed, Draw, Drawing, Kind, Line, Target, boxes};
+use crate::preview::{Boxed, Draw, Drawing, Kind, Line, Target, boxes, places};
 use accent_drawio::Rect;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, pango};
@@ -393,6 +393,12 @@ fn row(
         source(cr, &set.ink.fg);
         cr.move_to(cx, cy);
         pangocairo::functions::show_layout(cr, &cell.layout);
+        for (formula, x, y) in places(&cell.layout, &cell.formulas) {
+            let (w, h) = (formula.intrinsic_width(), formula.intrinsic_height());
+            let place = (cx + x, cy + y, f64::from(w), f64::from(h));
+            let formula = Draw::Paintable(formula.clone().upcast());
+            embedded(cr, &formula, place, &set.ink);
+        }
         for (range, target) in &cell.links {
             let mut iter = cell.layout.iter();
             loop {

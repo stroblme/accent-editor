@@ -3,6 +3,10 @@
 //! formula's capitals stand as tall as the prose's (N9); a display one is 1.15 times that, centred
 //! on a line of its own and shrunk to the text's width where it is wider. A zoom lays them out
 //! again. Rules are drawn on whole device pixels, wherever the line puts the formula.
+//!
+//! A table's cell is a label, on paper a layout, which holds no paintable: a U+FFFC sized as the
+//! formula ([`rooms`]) keeps its place in the text, and what draws the cell draws it there
+//! ([`places`]).
 
 use super::Page;
 use super::text::{Ink, Object, Writer};
@@ -20,23 +24,22 @@ glib::wrapper! {
     pub struct Formula(ObjectSubclass<imp::Formula>) @implements gdk::Paintable;
 }
 
+/// Stands for a formula in a cell's text, as GTK's buffer stands it for a paintable.
+const OBJECT: char = '\u{fffc}';
+
 /// `tex` at the writer, laid out from `mathml`, or its source where it does not lay out.
 pub(super) fn insert(w: &mut Writer, tex: &str, mathml: &str, display: bool) {
-    let source = match display {
-        true => format!("$${tex}$$"),
-        false => format!("${tex}$"),
-    };
+    let source = source(tex, display);
     let page = w.page;
-    let formula = match w.in_cell() {
-        true => None,
-        false => Formula::new(page, tex, mathml, display),
-    };
-    let Some(formula) = formula else {
+    let Some(formula) = Formula::new(page, tex, mathml, display) else {
         w.push(&page.tags.math);
         w.text(&source);
         w.pop();
         return;
     };
+    if let Some(cell) = w.cell() {
+        return cell.formula(formula);
+    }
     if display {
         w.newline();
         w.push(&page.tags.display);
@@ -54,10 +57,18 @@ pub(super) fn insert(w: &mut Writer, tex: &str, mathml: &str, display: bool) {
     }
 }
 
+fn source(tex: &str, display: bool) -> String {
+    match display {
+        true => format!("$${tex}$$"),
+        false => format!("${tex}$"),
+    }
+}
+
 /// Every formula laid out again for the zoom and the text's width, lowered anew where its
 /// descent changed.
 pub(super) fn resize(page: &Page) {
     CAPS.set(caps(page));
+    super::table::resize(page);
     let buffer = &page.buffer;
     let mut from = 0;
     loop {
@@ -85,6 +96,52 @@ pub(super) fn resize(page: &Page) {
         }
         formula.invalidate_size();
     }
+}
+
+/// The room each of `formulas` takes at the U+FFFC standing for it in `text`, its baseline the
+/// line's: a line's height is a share of its text's, never of a formula's.
+pub(crate) fn rooms(text: &str, formulas: &[Formula]) -> pango::AttrList {
+    let attrs = pango::AttrList::new();
+    for ((at, object), formula) in text.match_indices(OBJECT).zip(formulas) {
+        let (width, height) = (formula.intrinsic_width(), formula.intrinsic_height());
+        let [top, width, height] =
+            [formula.descent() - height, width, height].map(|v| v * pango::SCALE);
+        let room = pango::Rectangle::new(0, top, width, height);
+        let shape: pango::Attribute = pango::AttrShape::new(&room, &room).into();
+        for mut attr in [shape, pango::AttrFloat::new_line_height(1.0).into()] {
+            attr.set_start_index(at as u32);
+            attr.set_end_index((at + object.len()) as u32);
+            attrs.insert(attr);
+        }
+    }
+    attrs
+}
+
+/// Each of `formulas` with its top left corner in `layout`, in pixels, which its [`rooms`] keep.
+pub(crate) fn places<'a>(
+    layout: &pango::Layout,
+    formulas: &'a [Formula],
+) -> Vec<(&'a Formula, f64, f64)> {
+    let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    let mut baselines = Vec::new();
+    let mut lines = layout.iter();
+    loop {
+        baselines.push(px(lines.baseline()));
+        if !lines.next_line() {
+            break;
+        }
+    }
+    let text = layout.text();
+    let objects = text.match_indices(OBJECT).zip(formulas);
+    objects
+        .map(|((at, _), formula)| {
+            let (line, _) = layout.index_to_line_x(at as i32, false);
+            let baseline = baselines.get(line as usize).copied().unwrap_or_default();
+            let above = formula.intrinsic_height() - formula.descent();
+            let x = px(layout.index_to_pos(at as i32).x());
+            (formula, x, baseline - f64::from(above))
+        })
+        .collect()
 }
 
 thread_local! {
@@ -126,7 +183,7 @@ impl Formula {
 
     /// Lay it out for the zoom and, a display formula, the text's width; whether that changed
     /// its size, `None` where it does not lay out.
-    fn lay(&self, page: &Page) -> Option<bool> {
+    pub(super) fn lay(&self, page: &Page) -> Option<bool> {
         let imp = self.imp();
         let mathml = imp.mathml.get()?;
         let display = imp.display.get();
@@ -140,6 +197,19 @@ impl Formula {
         let changed = (imp.size.replace(size), imp.shrink.replace(shrink)) != (size, shrink);
         imp.layout.replace(Some(laid));
         Some(changed)
+    }
+
+    /// The markdown it stands for.
+    pub(super) fn source(&self) -> String {
+        source(
+            self.imp().tex.get().map_or("", String::as_str),
+            self.is_display(),
+        )
+    }
+
+    /// Whether it is one on a line of its own.
+    pub(super) fn is_display(&self) -> bool {
+        self.imp().display.get()
     }
 
     /// Whole pixels below the baseline, which the writer's rise lowers it by.
@@ -211,22 +281,25 @@ mod imp {
     }
 }
 
-/// Every formula on the page, in order: its TeX, whether it is a display one, and its size
-/// as drawn against an inline formula's.
+/// Every formula on the page, in order, the tables' after the text's: its TeX, whether it is a
+/// display one, and its size as drawn against an inline formula's.
 #[cfg(feature = "bench")]
 pub(super) fn probe(page: &Page) -> Vec<(String, bool, f32)> {
-    let mut out = Vec::new();
-    let inline = inline_px(page);
+    let mut found = Vec::new();
     let mut at = page.buffer.start_iter();
     loop {
-        if let Some(f) = at.paintable().and_downcast::<Formula>() {
-            let imp = f.imp();
-            let tex = imp.tex.get().cloned().unwrap_or_default();
-            let drawn = imp.size.get() * imp.shrink.get();
-            out.push((tex, imp.display.get(), drawn / inline));
-        }
-        if !at.forward_find_char(|c| c == '\u{fffc}', None) {
-            return out;
+        found.extend(at.paintable().and_downcast::<Formula>());
+        if !at.forward_find_char(|c| c == OBJECT, None) {
+            break;
         }
     }
+    found.extend(super::table::formulas(page));
+    let inline = inline_px(page);
+    let told = found.iter().map(|f| {
+        let imp = f.imp();
+        let tex = imp.tex.get().cloned().unwrap_or_default();
+        let drawn = imp.size.get() * imp.shrink.get();
+        (tex, imp.display.get(), drawn / inline)
+    });
+    told.collect()
 }

@@ -3,8 +3,10 @@
 //! and padded as the stylesheet's `th` and `td`, each column aligned as its delimiter row says,
 //! the header bold and, unaligned, centred as a browser centres a `th`; a cell's text in the
 //! middle of its row. A cell is a selectable label of Pango markup: the prose's inline styles,
-//! and its links followed as the page's are. Copy over the page writes the table's markdown.
+//! and its links followed as the page's are, its formulas drawn over the room it keeps them. Copy
+//! over the page writes the table's markdown.
 
+use super::formula::{self, Formula};
 use super::text::{Href, Object, Tags, Writer};
 use super::view::PreviewView;
 use super::{Page, Target};
@@ -22,12 +24,13 @@ const RULE: i32 = 1;
 const WASH: char = '\u{1}';
 
 /// A cell as the writer reads it: its text as Pango markup, each link an `<a href="i">` that
-/// goes to `links[i]`, how deep in links the writer is, as a link in a link is not nested, and
-/// whether it is in the head, a `th`.
+/// goes to `links[i]`, its formulas, each at a U+FFFC of the text, how deep in links the writer
+/// is, as a link in a link is not nested, and whether it is in the head, a `th`.
 #[derive(Default)]
 pub(super) struct Cell {
     markup: String,
     links: Vec<Href>,
+    formulas: Vec<Formula>,
     open: usize,
     pub head: bool,
 }
@@ -39,10 +42,30 @@ impl Cell {
         for (start, _) in &spans {
             self.markup.push_str(start);
         }
-        self.markup.push_str(&glib::markup_escape_text(text));
+        // A U+FFFC of the note's own would be taken for a formula, and a line starts with no
+        // space, as in a browser.
+        let mut text = text.replace('\u{fffc}', "\u{fffd}");
+        if self.markup.ends_with('\n') {
+            text = text.trim_start_matches(' ').to_string();
+        }
+        self.markup.push_str(&glib::markup_escape_text(&text));
         for (_, end) in spans.iter().rev() {
             self.markup.push_str(end);
         }
+    }
+
+    /// `formula` in the text, a display one on a line of its own, aligned as the cell is.
+    pub fn formula(&mut self, formula: Formula) {
+        let display = formula.is_display();
+        if display && !self.markup.is_empty() && !self.markup.ends_with('\n') {
+            self.markup.truncate(self.markup.trim_end().len());
+            self.markup.push('\n');
+        }
+        self.markup.push('\u{fffc}');
+        if display {
+            self.markup.push('\n');
+        }
+        self.formulas.push(formula);
     }
 
     pub fn open_link(&mut self, href: Href) {
@@ -177,11 +200,12 @@ pub(crate) struct SheetTable {
 }
 
 /// A cell of a [`SheetTable`]: its Pango markup as its label takes it but its line height, each
-/// link an `<a href="i">` going on paper where `links[i]` says; whether it is in the head, bold;
-/// its alignment; the prose's line height.
+/// link an `<a href="i">` going on paper where `links[i]` says; its formulas, each at a U+FFFC;
+/// whether it is in the head, bold; its alignment; the prose's line height.
 pub(crate) struct SheetCell {
     pub markup: String,
     pub links: Vec<Option<Target>>,
+    pub formulas: Vec<Formula>,
     pub head: bool,
     pub align: gtk::Justification,
     pub line: f32,
@@ -202,6 +226,7 @@ impl SheetTable {
                     align: aligned(align.get(c), cell.head).1,
                     head: cell.head,
                     links: cell.links.iter().map(&target).collect(),
+                    formulas: cell.formulas,
                     line: look.1,
                 })
                 .collect()
@@ -249,10 +274,56 @@ pub(super) fn set_width(page: &Page) {
     }
 }
 
-/// The code in the cells washed in the theme's text colour.
+/// Lay the cells' formulas out again for the page's zoom and text width.
+pub(super) fn resize(page: &Page) {
+    for table in tables(page) {
+        let Some(grid) = table.grid() else { continue };
+        for (label, formulas) in grid.imp().formulas.borrow().iter() {
+            for formula in formulas {
+                formula.lay(page);
+            }
+            paint(label, formulas, painted(label));
+        }
+    }
+}
+
+/// The colours find gave `label`, the room of its formulas left out.
+fn painted(label: &gtk::Label) -> pango::AttrList {
+    use pango::AttrType::{LineHeight, Shape};
+    let look = label.attributes().and_then(|a| a.copy());
+    let look = look.unwrap_or_default();
+    let _room = look.filter(|a| matches!(a.type_(), Shape | LineHeight));
+    look
+}
+
+/// Give `label` the room its `formulas` take, and `look`, the colours find paints in it.
+fn paint(label: &gtk::Label, formulas: &[Formula], look: pango::AttrList) {
+    for room in formula::rooms(&label.text(), formulas).attributes() {
+        look.insert(room);
+    }
+    label.set_attributes(Some(&look));
+}
+
+/// `label`, a cell of a table, in the colours find paints it, `None` to take them back.
+pub(super) fn repaint(label: &gtk::Label, look: Option<pango::AttrList>) {
+    let grid = label.parent().and_downcast::<Grid>();
+    let grid = grid.as_ref().map(|g| g.imp().formulas.borrow());
+    match grid
+        .as_ref()
+        .and_then(|g| g.iter().find(|(l, _)| l == label))
+    {
+        Some((_, formulas)) => paint(label, formulas, look.unwrap_or_default()),
+        None => label.set_attributes(look.as_ref()),
+    }
+}
+
+/// The code in the cells washed in the theme's text colour, their formulas drawn in it again.
 pub(super) fn restyle(page: &Page) {
     let (wash, line) = (wash(page), page.tags.prose.line_height());
     for table in tables(page) {
+        if let Some(grid) = table.grid() {
+            grid.queue_draw();
+        }
         for (label, markup) in table.imp().cells.borrow().iter() {
             if markup.contains(WASH) {
                 label.set_markup(&shown(markup, &wash, line));
@@ -292,6 +363,12 @@ impl Table {
                     follow(&label, cell.links);
                 }
                 label.set_parent(&grid);
+                if !cell.formulas.is_empty() {
+                    paint(&label, &cell.formulas, pango::AttrList::new());
+                    spell(&label, cell.formulas.iter().map(Formula::source).collect());
+                    let mut formulas = grid.imp().formulas.borrow_mut();
+                    formulas.push((label.clone(), cell.formulas));
+                }
                 cells.push((label, markup));
             }
         }
@@ -321,6 +398,20 @@ impl Table {
     fn scroller(&self) -> Option<gtk::ScrolledWindow> {
         self.first_child().and_downcast()
     }
+
+    fn grid(&self) -> Option<Grid> {
+        // The scroller has a viewport of its own round what does not scroll itself.
+        let viewport = self.scroller()?.child().and_downcast::<gtk::Viewport>()?;
+        viewport.child().and_downcast()
+    }
+}
+
+/// Every table's formulas, cell by cell.
+#[cfg(feature = "bench")]
+pub(super) fn formulas(page: &Page) -> Vec<Formula> {
+    let grids = tables(page).filter_map(|t| t.grid());
+    let cells = grids.flat_map(|g| g.imp().formulas.borrow().clone());
+    cells.flat_map(|(_, formulas)| formulas).collect()
 }
 
 /// Each cell's markup, the text selected in it and whether matches are painted in it.
@@ -334,7 +425,8 @@ pub(super) fn cells(page: &Page) -> Vec<(String, String, bool)> {
             let text = label.text();
             let chars = text.chars().skip(start as usize);
             let selected = chars.take((end - start) as usize).collect();
-            let painted = label.attributes().is_some();
+            let look = painted(&label).attributes();
+            let painted = (look.iter()).any(|a| a.type_() == pango::AttrType::Background);
             (markup.replace(WASH, &wash), selected, painted)
         })
         .collect()
@@ -349,6 +441,23 @@ fn follow(label: &gtk::Label, links: Vec<Href>) {
             view.follow(href);
         }
         glib::Propagation::Stop
+    });
+}
+
+/// Copy in `label` writes its formulas as their `sources`, as Copy over the page does.
+fn spell(label: &gtk::Label, sources: Vec<String>) {
+    label.connect_copy_clipboard(move |label| {
+        let Some((start, end)) = label.selection_bounds() else {
+            return;
+        };
+        let text = label.text();
+        let (start, end) = (start as usize, end as usize);
+        let before = (text.chars().take(start)).filter(|c| *c == '\u{fffc}');
+        let sources = sources.iter().skip(before.count()).map(String::as_str);
+        let selected: String = text.chars().skip(start).take(end - start).collect();
+        let spelled = super::spelled(&selected, sources);
+        label.clipboard().set_text(&spelled);
+        label.stop_signal_emission_by_name("copy-clipboard");
     });
 }
 
@@ -431,6 +540,8 @@ mod imp {
     pub struct Grid {
         /// How many cells each row holds, the head first; a header-less org table's head none.
         pub rows: RefCell<Vec<usize>>,
+        /// The cells holding formulas, each with its own in its text's order.
+        pub formulas: RefCell<Vec<(gtk::Label, Vec<Formula>)>>,
         /// The columns' widths and the rows' heights it was laid out at, each with its rule.
         layout: RefCell<(Vec<i32>, Vec<i32>)>,
     }
@@ -565,6 +676,21 @@ mod imp {
                 y += height;
             }
             self.parent_snapshot(snapshot);
+            for (label, formulas) in self.formulas.borrow().iter() {
+                let (x, y) = label.layout_offsets();
+                let text = graphene::Point::new(x as f32, y as f32);
+                let Some(text) = label.compute_point(&*self.obj(), &text) else {
+                    continue;
+                };
+                for (formula, x, y) in formula::places(&label.layout(), formulas) {
+                    let at = graphene::Point::new(text.x() + x as f32, text.y() + y as f32);
+                    snapshot.save();
+                    snapshot.translate(&at);
+                    let (width, height) = (formula.intrinsic_width(), formula.intrinsic_height());
+                    formula.snapshot(snapshot, f64::from(width), f64::from(height));
+                    snapshot.restore();
+                }
+            }
         }
     }
 }

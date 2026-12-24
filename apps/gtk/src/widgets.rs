@@ -379,8 +379,8 @@ pub(crate) fn row_text(item: &gtk::ListItem) -> Option<String> {
 
 /// The text selected in `widget`, as Ctrl+Shift+F asks the focus for it: an entry's (the
 /// `GtkText` inside it), a text view's (an editor, a notebook cell, a diff), a label's (a table
-/// cell of the preview or a notebook's output) or a terminal's. A hidden entry's, a password's,
-/// is not offered.
+/// cell of the preview or a notebook's output) or a terminal's, an object in it left out. A hidden
+/// entry's, a password's, is not offered.
 pub(crate) fn selected_text(widget: &gtk::Widget) -> Option<String> {
     if let Some(label) = widget.downcast_ref::<gtk::Label>() {
         let (start, end) = label.selection_bounds()?;
@@ -389,6 +389,7 @@ pub(crate) fn selected_text(widget: &gtk::Widget) -> Option<String> {
             text.chars()
                 .skip(start as usize)
                 .take((end - start) as usize)
+                .filter(|&c| c != '\u{fffc}')
                 .collect(),
         );
     }

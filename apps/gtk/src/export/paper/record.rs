@@ -58,7 +58,8 @@ fn record(set: &Typeset, pages: &[Vec<Placed>], sheet: &Sheet, title: String) ->
         match laid.para.kind {
             Kind::Table(_) => {
                 for row in &set.tables[table].rows {
-                    text.extend(row.cells.iter().map(|c| c.layout.text().to_string()));
+                    let cells = row.cells.iter().map(|c| c.layout.text());
+                    text.extend(cells.map(|t| t.replace('\u{fffc}', " ")));
                 }
                 table += 1;
             }

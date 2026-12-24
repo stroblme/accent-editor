@@ -1138,13 +1138,13 @@ impl Writer<'_> {
         anchor
     }
 
-    /// Whether the writer is inside a table cell, which holds text alone.
+    /// Whether the writer is inside a table cell, which holds text and formulas alone.
     pub fn in_cell(&self) -> bool {
         self.rows.is_some()
     }
 
     /// The table cell being written.
-    fn cell(&mut self) -> Option<&mut table::Cell> {
+    pub fn cell(&mut self) -> Option<&mut table::Cell> {
         self.rows.as_mut()?.last_mut()?.last_mut()
     }
 

@@ -30,6 +30,8 @@ bench preview figure accent://file/Attachments/stripes.png key=Some("Attachments
 bench preview formula "x^2" display=false size=1.00
 bench preview formula "\nE = mc^2\n" display=true size=1.15
 bench preview formula "\na^2 + b^2 = c^2\n" display=true size=1.15
+bench preview formula "x^2" display=false size=1.00
+bench preview formula "y_1" display=true size=1.15
 bench preview link "link" leave https://example.org
 bench preview link "Other note > Part" open Other note#Part
 bench preview link "#drilltag" tag drilltag
@@ -64,7 +66,7 @@ bench preview copy "kind:diagram"
 bench preview copy "```"
 bench preview copy "| Name | Value | Note |"
 bench preview copy "|---|---|---|"
-bench preview copy "| a | 1 | first |"
+bench preview copy "| a | $x^2$ | first $$y_1$$ then |"
 bench preview copy "| **b** | `2` | [second](https://example.org/2), [[Other note]] and #celltag |"
 bench preview copy ""
 bench preview copy "Inline $x^2$ and a broken $\\frac{$ formula."
@@ -91,11 +93,12 @@ bench preview cell "Name"
 bench preview cell "Value"
 bench preview cell "Note"
 bench preview cell "a"
-bench preview cell "1"
-bench preview cell "first"
+bench preview cell "￼"
+bench preview cell "first\n￼\nthen"
 bench preview cell "<b>b</b>"
 bench preview cell "<span font_family=\"monospace\" size=\"92%\" bgcolor=\"#000006\" bgalpha=\"7%\">2</span>"
 bench preview cell "<a href=\"0\">second</a>, <a href=\"1\">Other note</a> and <a href=\"2\"><span underline=\"none\">#celltag</span></a>"
+bench preview cell copied Some("$x^2$")
 bench preview scroll line=9 top="Lists"
 bench preview scroll line=12 top="• nested"
 bench preview scroll line=29 top="print(\"hi\")"
@@ -104,6 +107,7 @@ bench preview scroll line=76 top="Their side"
 bench preview scroll line=1 top="\nPreview drill"
 bench preview edit kept=65 written=1
 bench preview code coloured=["print", "\"hi\""]
+bench preview zoomed formulas ["1.00", "1.15", "1.15", "1.00", "1.15"]
 bench preview find ["1 of 3", "2 of 3", "1 of 3", "1 of 2"] selected="side" painted=3
 bench preview find typed "1 of 2" selected="side"
 bench preview find cells ["1 of 2", "2 of 2", "1 of 2"] selected=Some("second") painted=1 page="second"

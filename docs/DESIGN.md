@@ -1007,6 +1007,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A picture takes a size after its bar as Obsidian reads one, so `![[map.png|300]]` is 300 pixels wide and `![[map.png|300x200]]` 200 high as well, within the limits of an `<img>`.
   `![alt|300](map.png)`, `![[plan.drawio#Page|300]]` and an org picture under a `#+attr_html: :width 300` line take one too, in the preview, on paper, in the HTML export and on Android's page, while any other text after the bar is the alias or the alternative text it was.
 - A table's cells wrap, ruled and padded as the stylesheet's, each column aligned as its delimiter row says and the header bold; a cell holds the prose's inline styles, and a link, a wikilink or a tag in one is followed as on the page.
+  A formula in a cell is set as in a paragraph, and a display one stands on a line of its own there, aligned as the cell is; Copy in a cell writes a formula as its markdown too.
   Its columns share the page as a browser's automatic table layout shares them (CSS 2.1, user decision 2026-10-30), so a cell wraps at the words a printout's does: each column as wide as its widest cell where they all fit, otherwise its longest word and a share of the rest in proportion to what more its cells would take unwrapped.
 - Its text is one selection across blocks, and Copy writes a formula, a picture, a table and a task's box as the markdown they came from.
   Its menu is Copy and Select All, Copy Image and Invert Image Colours over a picture (Image), and Clip Link… over a link to the web (Notes).

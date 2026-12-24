@@ -4,7 +4,7 @@
 //! columns at their narrowest are still wider than the text is scaled down to it as a whole.
 
 use crate::diagram::render::embed_as_drawn;
-use crate::preview::{SheetCell, SheetTable, Target, widths};
+use crate::preview::{Formula, SheetCell, SheetTable, Target, rooms, widths};
 use gtk::pango;
 use std::ops::Range;
 
@@ -36,6 +36,7 @@ pub(super) struct Cell {
     /// Its text's top in the row, its text in the middle of it.
     pub top: f64,
     pub links: Links,
+    pub formulas: Vec<Formula>,
 }
 
 /// The markup that stands in for a link on paper, whether or not it goes anywhere there: the
@@ -101,7 +102,7 @@ pub(super) fn lay(
     accent: &str,
 ) -> Laid {
     let s = f64::from(pango::SCALE);
-    let mut rows: Vec<Vec<(pango::Layout, Links)>> = Vec::new();
+    let mut rows: Vec<Vec<(pango::Layout, Links, Vec<Formula>)>> = Vec::new();
     let mut columns: Vec<(i32, i32)> = Vec::new();
     let mut head = 0;
     for row in table.rows {
@@ -109,11 +110,17 @@ pub(super) fn lay(
             head += 1;
         }
         let mut cells = Vec::new();
-        for (c, cell) in row.iter().enumerate() {
-            let (text, links) = markup(cell, accent);
+        for (c, cell) in row.into_iter().enumerate() {
+            let (text, links) = markup(&cell, accent);
             let layout = pango::Layout::new(context);
             layout.set_font_description(Some(font));
             layout.set_markup(&text);
+            if let Some(attrs) = layout.attributes().filter(|_| !cell.formulas.is_empty()) {
+                for room in rooms(&layout.text(), &cell.formulas).attributes() {
+                    attrs.insert(room);
+                }
+                layout.set_attributes(Some(&attrs));
+            }
             layout.set_wrap(pango::WrapMode::Word);
             layout.set_alignment(match cell.align {
                 gtk::Justification::Center => pango::Alignment::Center,
@@ -135,7 +142,7 @@ pub(super) fn lay(
                 Some(column) => *column = (column.0.max(least), column.1.max(most)),
                 None => columns.push((least, most)),
             }
-            cells.push((layout, links));
+            cells.push((layout, links, cell.formulas));
         }
         rows.push(cells);
     }
@@ -146,21 +153,19 @@ pub(super) fn lay(
     let rows = rows
         .into_iter()
         .map(|cells| {
-            let cells: Vec<(pango::Layout, Vec<_>)> = (cells.into_iter().zip(&widths))
-                .map(|((layout, links), w)| {
-                    let text = (w - 2.0 * PAD.1 - RULE).max(1.0);
-                    layout.set_width((text * s) as i32);
-                    (layout, links)
-                })
-                .collect();
+            for ((layout, ..), w) in cells.iter().zip(&widths) {
+                let text = (w - 2.0 * PAD.1 - RULE).max(1.0);
+                layout.set_width((text * s) as i32);
+            }
             let tall = |l: &pango::Layout| f64::from(l.extents().1.height()) / s;
-            let inner = cells.iter().map(|(l, _)| tall(l)).fold(0.0, f64::max);
+            let inner = cells.iter().map(|(l, ..)| tall(l)).fold(0.0, f64::max);
             let cells = cells
                 .into_iter()
-                .map(|(layout, links)| Cell {
+                .map(|(layout, links, formulas)| Cell {
                     top: PAD.0 + (inner - tall(&layout)) / 2.0,
                     layout,
                     links,
+                    formulas,
                 })
                 .collect();
             Row {

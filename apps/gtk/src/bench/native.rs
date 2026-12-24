@@ -48,7 +48,7 @@ kind:diagram
 
 | Name | Value | Note |
 |---|---|---|
-| a | 1 | first |
+| a | $x^2$ | first $$y_1$$ then |
 | **b** | `2` | [second](https://example.org/2), [[Other note]] and #celltag |
 
 ---
@@ -403,6 +403,21 @@ async fn render(app: &Rc<App>) {
             println!("bench preview cell {markup:?}");
         }
     }
+    // The whole cell that is a formula, copied out of its label.
+    let root = rendered.preview().as_ref().map(|p| p.widget().clone());
+    let cell = root.and_then(|root| {
+        find_widget(&root, &|w| {
+            w.downcast_ref::<gtk::Label>()
+                .is_some_and(|l| ["\u{fffc}", "$x^2$"].contains(&l.text().as_str()))
+        })
+    });
+    if let Some(label) = cell.and_downcast::<gtk::Label>() {
+        label.select_region(0, -1);
+        label.emit_copy_clipboard();
+        let copied = label.clipboard().read_text_future().await;
+        println!("bench preview cell copied {:?}", copied.ok().flatten());
+        label.select_region(0, 0);
+    }
     // Where a line of the note puts the page: the heading, a nested item, inside the code, the
     // table, the conflict's incoming side, and the first line.
     let text = tab.text();
@@ -448,6 +463,14 @@ async fn render(app: &Rc<App>) {
     if let Some(preview) = rendered.preview().as_ref() {
         let coloured = tagged(&preview.buffer(), |n| n.starts_with("code:"));
         println!("bench preview code coloured={coloured:?}");
+    }
+    // Each formula's size against the text's, a cell's too, once the page is zoomed.
+    if let Some(preview) = rendered.preview().as_ref() {
+        preview.set_zoom(1.5);
+        let sizes = preview.formulas().into_iter().map(|(.., size)| size);
+        let sizes: Vec<String> = sizes.map(|s| format!("{s:.2}")).collect();
+        println!("bench preview zoomed formulas {sizes:?}");
+        preview.set_zoom(1.0);
     }
     find(&rendered, &tab).await;
     busy(&rendered).await;

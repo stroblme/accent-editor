@@ -7,7 +7,7 @@
 //! the label's attributes and the current one selected in the label.
 
 use super::Page;
-use super::table::Table;
+use super::table::{self, Table};
 use crate::editor;
 use accent_core::search::{self, Options, Regex};
 use gtk::prelude::*;
@@ -395,11 +395,12 @@ impl Inner {
         crate::highlight::sync_tag(source, &self.tag, wanted);
         let mut state = self.state.borrow_mut();
         for label in state.painted.drain(..) {
-            label.set_attributes(None);
+            table::repaint(&label, None);
         }
         for (cell, ranges) in cells {
             let label = state.cells[cell - 1].1.clone();
-            label.set_attributes(Some(&painted(&self.tag, &label.text(), &ranges)));
+            let look = painted(&self.tag, &label.text(), &ranges);
+            table::repaint(&label, Some(look));
             state.painted.push(label);
         }
     }

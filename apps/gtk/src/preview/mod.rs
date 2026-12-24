@@ -24,6 +24,7 @@ mod window;
 pub(crate) use figure::Drawing;
 #[cfg(feature = "bench")]
 pub use figure::Probe;
+pub(crate) use formula::{Formula, places, rooms};
 pub use saved::Search as SavedSearch;
 pub(crate) use sheet::{Draw, Kind, Para, Target, paper_measure};
 pub(crate) use table::{SheetCell, SheetTable, widths};
@@ -1392,20 +1393,25 @@ impl Page {
             .slice(&block, &start, true)
             .matches('\u{fffc}')
             .count();
-        let mut sources = shown[i..]
+        let sources = shown[i..]
             .iter()
             .flat_map(|s| &s.facts.objects)
             .skip(before)
             .map(|o| o.source.as_str());
-        let mut out = String::with_capacity(text.len());
-        for c in text.chars() {
-            match c {
-                '\u{fffc}' => out.push_str(sources.next().unwrap_or_default()),
-                c => out.push(c),
-            }
-        }
-        Some(out)
+        Some(spelled(&text, sources))
     }
+}
+
+/// `text` with each U+FFFC as the next of `sources`, the markdown of the object it stands for.
+fn spelled<'a>(text: &str, mut sources: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{fffc}' => out.push_str(sources.next().unwrap_or_default()),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The offset of the character at `x`, `y` of the view. By position: `iter_at_location` hands
