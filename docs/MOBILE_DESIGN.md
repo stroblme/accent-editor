@@ -145,7 +145,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A pinch zooms it, the WebView's own, and so does one finger after a double tap (Gestures), and Back from one tapped in a note returns to the note where it was left.
 - It is drawn by the note's rule (Colour), and the bar's one action is Invert, which sends this file to the other theme's page for as long as the app runs, as a long press on the image in a note does.
   A photo in the dark theme, which the light page would show as it is too, goes onto the dark page instead.
-- An image that will not open says in its place that the file is damaged or not an image, under the bar with Invert disabled.
+- An image that will not open says in its place that the file is damaged or not an image.
   The WebView is asked, as it draws kinds nothing else in the app reads, so JavaScript is on there for that one question while the page itself may run none.
 - A TIFF is not an image here (`imageKind`), unlike on the desktop: neither `BitmapFactory` nor the WebView reads one, so it opens as any other file, and an embed of one in a note, which the shared markdown makes an image, shows as one that did not load.
 
@@ -247,6 +247,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
   A PDF's third, and an image's one, is Invert, disabled on an animation, which is never recoloured.
 - The bar's overflow, Material's three dots at 24 dp on a 48 dp target, opens Details in a sheet: file size and modified time, then the note's counts,
   the PDF's page and document information, or the image's dimensions and format.
+- A PDF or an image that will not open keeps its bar over the reason, so its name still shows and Details still opens, with an image's Invert disabled and none of a PDF's three buttons.
 - Fill the Invert button with the accent while active (`BarToggle`).
 - Apply window insets once: the vault screen owns them for its PDF; a PDF opened from another app owns its own.
 

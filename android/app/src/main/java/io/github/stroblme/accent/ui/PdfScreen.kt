@@ -288,7 +288,11 @@ private fun Reader(
     }
 
     if (failed != null) {
-        Refused("Cannot open this PDF", failed)
+        DocumentFrame(
+            barShown = chrome.shown,
+            bar = { DocumentBar(title) { DetailsMenu { details = true } } },
+        ) { Refused("Cannot open this PDF", failed, Modifier.onTap(chrome)) }
+        if (details) DetailsSheet(onDismiss = { details = false }, load = fileFacts)
         return
     }
     if (doc == null) {
