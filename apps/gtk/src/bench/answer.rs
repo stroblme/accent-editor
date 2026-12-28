@@ -493,6 +493,12 @@ pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, mine: bool) {
             );
             app.refill_breakpoints();
             print_marks(app, tab, drill, &format!("{case}_back"));
+            // The one whose steps put all of the text in anew.
+            if whole {
+                tab.step_history(false);
+                app.refill_breakpoints();
+                print_marks(app, tab, drill, &format!("{case}_again"));
+            }
         }
     }
     if mine {

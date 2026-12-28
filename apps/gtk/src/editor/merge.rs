@@ -16,12 +16,17 @@ struct Merge {
     file: (Option<Etag>, Option<Digest>),
     /// Whether Undo has taken it back, and if so whether the banner was up before that.
     undone: Option<bool>,
+    /// Whether it put the whole text in anew, which Undo and Redo of it then do too.
+    whole: bool,
 }
 
 /// A tab's merges since Undo last started over, and the tint on the lines the last put in.
 pub(super) struct Merges {
     buffer: sourceview5::Buffer,
     steps: RefCell<Vec<Merge>>,
+    /// The text and where the breakpoints and the paused line are in it, as Undo or Redo is about
+    /// to put the whole text in anew ([`Tab::merge_stepping`]).
+    places: RefCell<Option<(String, Vec<i32>)>>,
     tag: gtk::TextTag,
     shown: Debounce,
     fade: Rc<RefCell<Option<adw::TimedAnimation>>>,
@@ -34,6 +39,7 @@ impl Merges {
         Merges {
             buffer: buffer.clone(),
             steps: RefCell::default(),
+            places: RefCell::default(),
             tag,
             shown: Debounce::new(SHOWN),
             fade: Rc::default(),
@@ -92,6 +98,14 @@ impl Merges {
     }
 }
 
+/// The merge an Undo, or a Redo where `back` is false, takes next.
+fn next(steps: &mut [Merge], back: bool) -> Option<&mut Merge> {
+    match back {
+        true => steps.iter_mut().rfind(|step| step.undone.is_none()),
+        false => steps.iter_mut().find(|step| step.undone.is_some()),
+    }
+}
+
 impl Tab {
     /// Put what `theirs`, the file as its writer left it, changed of the text last read or saved
     /// into the unsaved edits, as one step of Undo ([`Tab::merge_stepped`]), and save the two a
@@ -110,6 +124,7 @@ impl Tab {
         let put = diff::put_at(&old, &stretches);
         if !put.is_empty() {
             let text = accent_core::diff::replace_lines(&old, &stretches);
+            let replaced = self.replaced();
             self.keeping_top(|top| self.follow_text(&old, stretches, &text, true, top));
             self.merges.show(&self.view, &put);
             self.merges.steps.borrow_mut().push(Merge {
@@ -117,6 +132,7 @@ impl Tab {
                 merged: fs::digest(&text),
                 file: (self.save.etag.get(), self.save.digest.get()),
                 undone: None,
+                whole: self.replaced() != replaced,
             });
         }
         let etag = theirs.etag;
@@ -137,19 +153,31 @@ impl Tab {
         Some(fs::digest(&base)) == self.save.digest.get()
     }
 
+    /// Undo is about to take a step `back`, or Redo one forward. A merge that put the whole text in
+    /// anew leaves every mark at the start of it either way, so where they are is kept until
+    /// [`merge_stepped`](Self::merge_stepped) puts them back on their lines.
+    pub(super) fn merge_stepping(&self, back: bool) {
+        let whole = next(&mut self.merges.steps.borrow_mut(), back).is_some_and(|step| step.whole);
+        let places = whole.then(|| (self.text(), breakpoints::places(self)));
+        self.merges.places.replace(places);
+    }
+
     /// Undo has taken a step `back`, or Redo one forward. Where that step is a merge, the file is
     /// known by the version it was on that side of it: before the merge that is one the file has
     /// moved on from, so the banner asks and nothing is saved over the lines that went.
     pub(super) fn merge_stepped(self: &Rc<Self>, back: bool) {
+        let places = self.merges.places.take();
         let mut steps = self.merges.steps.borrow_mut();
-        let step = match back {
-            true => steps.iter_mut().rfind(|step| step.undone.is_none()),
-            false => steps.iter_mut().find(|step| step.undone.is_some()),
-        };
-        let Some(step) = step else { return };
-        let text = fs::digest(&self.text());
-        if text != if back { step.ours } else { step.merged } {
+        let Some(step) = next(&mut steps, back) else {
             return;
+        };
+        let text = self.text();
+        if fs::digest(&text) != if back { step.ours } else { step.merged } {
+            return;
+        }
+        if let Some((old, places)) = places {
+            let stretches = accent_core::diff::replaced(&old, &text);
+            breakpoints::follow(self, &crate::diff::follow(&old, &stretches, &places));
         }
         self.merges.hide();
         let asked = step.undone.take();
