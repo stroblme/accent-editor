@@ -103,12 +103,21 @@ pub fn mathml(src: &str, display: bool, macros: &Macros) -> Option<String> {
 
 /// pulldown-latex 0.8's MathML repaired for an XML parser (ISSUES.md): a space before `minsize`,
 /// `&#160;` for the HTML-only `&nbsp;`, which it escapes where `~` or `\ ` stands for it, and a
-/// `<` or `&` symbol escaped.
+/// `<` or `&` symbol escaped. The thin space before a function's name that takes a script, which
+/// is no base of it, goes out of the script's element, which a browser sets as a row otherwise.
 fn well_formed(mathml: &str) -> String {
-    let mathml = mathml
+    const THIN: &str = "<mspace width=\"0.1667em\" />";
+    let mut mathml = mathml
         .replace("\"minsize=", "\" minsize=")
         .replace("&amp;nbsp;", "&#160;")
         .replace("&nbsp;", "&#160;");
+    for script in ["msub", "msup", "msubsup", "munder", "mover", "munderover"] {
+        let (inside, before) = (
+            format!("<{script}>{THIN}<mi"),
+            format!("{THIN}<{script}><mi"),
+        );
+        mathml = mathml.replace(&inside, &before);
+    }
     let mut out = String::with_capacity(mathml.len());
     for (i, c) in mathml.char_indices() {
         let rest = &mathml[i + c.len_utf8()..];
@@ -1203,6 +1212,14 @@ mod tests {
         for space in ["a~b", r"a\ b"] {
             let m = mathml(space, false, &Macros::default()).unwrap();
             assert!(m.contains("<mtext>&#160;</mtext>"), "{m}");
+        }
+        for (tex, script) in [
+            (r"2\sin^2 x", "<msup><mi>sin"),
+            (r"a\max_x f", "<munder><mi>max"),
+        ] {
+            let m = mathml(tex, true, &Macros::default()).unwrap();
+            let thin = "<mspace width=\"0.1667em\" />";
+            assert!(m.contains(&format!("{thin}{script}")), "{m}");
         }
         let m = mathml(r"a < b \not< c \& d", false, &Macros::default()).unwrap();
         assert!(m.contains("<mo>&lt;</mo>"), "{m}");
