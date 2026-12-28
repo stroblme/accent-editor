@@ -1104,10 +1104,18 @@ fn moved(row: &(f32, String), now: &[(f32, String)]) -> String {
         .map_or("gone".to_string(), |(y, _)| (y - row.0).to_string())
 }
 
-/// Run `build-aux/xtest.py` on this display, then wait out the buttons' 250 ms slide.
+/// Run `build-aux/xtest.py` on this display, then wait out the buttons' 250 ms slide, from when the
+/// window has handled what was sent: a loaded machine may not have read it by then.
 pub(super) async fn xtest(steps: &str) {
     xtest_now(steps).await;
+    if let Some(display) = gdk::Display::default() {
+        display.sync();
+    }
+    // Given up on where the main loop is never idle, a page always moving.
+    let handled = || glib::future_with_timeout(Duration::from_secs(5), pumped());
+    let _ = handled().await;
     glib::timeout_future(Duration::from_millis(600)).await;
+    let _ = handled().await;
 }
 
 /// Run `build-aux/xtest.py` on this display, back as soon as its last step is done. A script that
