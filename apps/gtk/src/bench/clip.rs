@@ -129,8 +129,9 @@ async fn drill(app: &Rc<App>) -> Option<()> {
         None,
         false,
     );
-    let line = || Some(app.statusbar.progress_text()).filter(|line| !line.is_empty());
-    let line = until("clip", "the line", 5000, line).await?;
+    // A walk of the vault still under way has the line first.
+    let line = || Some(app.statusbar.progress_text()).filter(|line| line.starts_with("Fetching"));
+    let line = until("clip", "the line", 10_000, line).await?;
     app.statusbar.transfer_stop().emit_clicked();
     println!("bench clip fetching {line:?}");
     say(app, "stopped", 1).await;

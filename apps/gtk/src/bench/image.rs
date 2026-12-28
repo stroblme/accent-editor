@@ -624,6 +624,11 @@ pub(super) async fn preview_pictures(app: &Rc<App>) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// Whether each of the preview tab's pictures shows its file.
+pub(super) fn all_loaded(app: &App) -> bool {
+    figures(app).is_some_and(|(all, _)| !all.is_empty() && all.iter().all(|f| f.loaded))
+}
+
 /// Wait until no picture is being read, then print a `bench preview_look` line per picture as
 /// drawn, with how long that took (`ms`, from 300 ms after the render was asked for).
 async fn preview_look(app: &Rc<App>, when: &str) {

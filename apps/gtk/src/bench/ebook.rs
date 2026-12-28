@@ -86,6 +86,7 @@ async fn open(app: &Rc<App>) {
         .map(|(depth, text, _)| format!("{depth}:{text}"))
         .collect();
     println!("bench ebook outline {rows:?}");
+    until("ebook", "the pictures", 10_000, || image::all_loaded(app)).await;
     glib::timeout_future(Duration::from_millis(500)).await;
     let pictures = image::preview_pictures(app).await;
     let loaded = pictures.iter().filter(|(_, loaded)| *loaded).count();
