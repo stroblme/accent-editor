@@ -86,11 +86,7 @@ pub(super) fn text(
         .collect::<Option<_>>()?;
     let inner = (width - 2.0 * PAD_ACROSS, height - 2.0 * PAD_DOWN);
     let (size, line_height) = fit(set, &encoded, inner, multiline);
-    let (ascent, descent) = match (set.font.ascent, set.font.descent) {
-        (Some(a), Some(d)) => (a, d),
-        _ => (LINE - LINE_DESCENT, LINE_DESCENT),
-    };
-    let v_shift = (height - (ascent + descent) * size) / 2.0 + descent * size;
+    let v_shift = above_bottom(set.font, size, height);
     c.begin_text();
     c.font(set.name, size)
         .fill_rgb(set.rgb.map(|v| f32::from(v) / 255.0));
@@ -144,6 +140,26 @@ pub(super) fn text(
     }
     c.end_text().restore().end_marked();
     Some(c.finish())
+}
+
+/// How far above the bottom of a box `height` tall the baseline of its one line is, set in `font`
+/// at `size`: the font's ascent and descent down the middle.
+fn above_bottom(font: &SimpleFont, size: f32, height: f32) -> f32 {
+    let (ascent, descent) = match (font.ascent, font.descent) {
+        (Some(a), Some(d)) => (a, d),
+        _ => (LINE - LINE_DESCENT, LINE_DESCENT),
+    };
+    (height - (ascent + descent) * size) / 2.0 + descent * size
+}
+
+/// How far below the top of `w`'s box [`text`] sets the baseline of `value` on one line; `None`
+/// where the font has no code for a character of it.
+pub(super) fn baseline(w: &Widget, value: &str, set: &Setting) -> Option<f32> {
+    let (width, height) = frame(w);
+    let line = set.font.encode(value.trim_end())?;
+    let inner = (width - 2.0 * PAD_ACROSS, height - 2.0 * PAD_DOWN);
+    let (size, _) = fit(set, &[line], inner, false);
+    Some(height - above_bottom(set.font, size, height))
 }
 
 /// The widget's fill and its outline, drawn first (pdf.js's `getBorderAndBackgroundAppearances`).

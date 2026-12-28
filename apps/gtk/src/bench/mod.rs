@@ -370,6 +370,9 @@ use user_commands::bench_commands;
 ///   `comb` (comb fields typed into through XTEST at three zooms, how far each letter stands from
 ///   the middle of its cell, pictured being typed into and filled in; writes and removes
 ///   `form-comb.pdf`),
+///   `baseline` (one-line fields typed into through XTEST at 100 % and at 400 %, whether the
+///   letters stand where the filled-in field has them and the editor keeps to its box, pictured;
+///   writes and removes `form-baseline.pdf`),
 ///   `found` (a field on a second page filled in through XTEST and found, by the find bar before
 ///   it is saved, pictured, by the Search pane after, whose row opens the page, and by neither
 ///   once it is undone; writes and removes `form-found.pdf`),
@@ -980,12 +983,13 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             if rel == "form" {
                 return pdf_form::bench_pdf_form(&app);
             }
-            if rel == "comb" || rel == "found" {
-                let (app, comb) = (app.clone(), rel == "comb");
+            if matches!(rel.as_str(), "comb" | "baseline" | "found") {
+                let (app, rel) = (app.clone(), rel.clone());
                 glib::spawn_future_local(async move {
-                    match comb {
-                        true => pdf_fields::combs(&app).await,
-                        false => pdf_fields::found(&app).await,
+                    match rel.as_str() {
+                        "comb" => pdf_fields::combs(&app).await,
+                        "baseline" => pdf_fields::baselines(&app).await,
+                        _ => pdf_fields::found(&app).await,
                     }
                     bench_quit(&app);
                 });

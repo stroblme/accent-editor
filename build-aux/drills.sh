@@ -424,6 +424,17 @@ drill_pdf_comb() {
 		'bench comb filled left="WiWiW" middle="Wi" right="iW"'
 }
 
+# One-line fields typed into at 100 % and at 400 %, the letters where the fill then sets them and
+# the editor no taller than its box: in Helvetica, in a font that says how far its glyphs reach, in
+# a box shorter than its line and at a size fitted to the box (DESIGN.md, PDF Forms).
+drill_pdf_baseline() {
+	test -e "$pdfium" || { echo "SKIPPED the PDF baseline drill: no libpdfium"; return 0; }
+	launch 60 ACCENT_BENCH_PDF=baseline >"$dir/baseline"
+	has "$dir/baseline" \
+		'bench baseline zoom=100 same,in_box plain=true,true own=true,true short=true,true fitted=true,true' \
+		'bench baseline zoom=400 same,in_box plain=true,true own=true,true short=true,true fitted=true,true'
+}
+
 # A field on a form's second page filled in and found: by the find bar before the save, its box the
 # mark, by the Search pane once it is saved, whose row opens that page, and by neither once it is
 # undone (DESIGN.md, PDF Forms).

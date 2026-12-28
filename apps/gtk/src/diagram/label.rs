@@ -46,14 +46,15 @@ pub enum Look {
     Plain { ink: Cell<[u8; 3]>, paper: [u8; 3] },
     /// A PDF form's text field filled in: plain, in the same face at the field's size on screen,
     /// `ink` on `paper`, over the field's box, which it keeps, its text set across as the field
-    /// sets it, on one line, each letter in one of `comb` cells where it has any, or wrapped over
-    /// several, and at most `max_len` characters long, and turned `turn` degrees clockwise, a
-    /// quarter at a time, as the field's appearance is.
+    /// sets it, on one line, `baseline` points below the top of the box, each letter in one of
+    /// `comb` cells where it has any, or wrapped over several, and at most `max_len` characters
+    /// long, and turned `turn` degrees clockwise, a quarter at a time, as the field's appearance is.
     Field {
         ink: [u8; 3],
         paper: [u8; 3],
         align: gtk::Justification,
         multiline: bool,
+        baseline: f64,
         max_len: Option<usize>,
         comb: Option<usize>,
         turn: u16,
@@ -309,8 +310,8 @@ impl<T: 'static> LabelEditor<T> {
         if plain {
             self.fit();
         }
-        if let Look::Field { multiline, .. } = self.look {
-            self.pad_field(at, px, multiline);
+        if matches!(self.look, Look::Field { .. }) {
+            self.pad_field(px);
             self.comb();
         }
     }
@@ -324,19 +325,53 @@ impl<T: 'static> LabelEditor<T> {
     }
 
     /// A field's text as the page sets it in its box: 2 pt in from either side and, on one line,
-    /// down the middle, on several from 1 pt below the top (`accent_core::pdf`'s appearances).
-    fn pad_field(&self, at: Rect, px: f64, multiline: bool) {
+    /// on its baseline ([`line`](Self::line)), on several from 1 pt below the top
+    /// (`accent_core::pdf`'s appearances).
+    fn pad_field(&self, px: f64) {
         let scale = px / self.font_size.get().max(1.0);
         let across = (2.0 * scale).round() as i32;
         self.view.set_left_margin(across);
         self.view.set_right_margin(across);
-        let line = f64::from(self.view.create_pango_layout(Some("Ag")).pixel_size().1);
-        let top = match multiline {
-            true => scale,
-            false => ((at.h - line) / 2.0).max(0.0),
-        };
+        let top = self.line(px).map_or(scale, |(_, top)| top);
         self.view.set_top_margin(top.round() as i32);
         self.view.set_bottom_margin(0);
+    }
+
+    /// How tall the line of a field of one is at `px`, and how far below the top of the box it
+    /// starts, so its letters stand on the field's baseline: as tall as the face lays it out, or
+    /// as the box has room for round that baseline, so a line taller than its box does not push
+    /// the editor out of it.
+    fn line(&self, px: f64) -> Option<(f64, f64)> {
+        let Look::Field {
+            multiline: false,
+            baseline,
+            turn,
+            ..
+        } = self.look
+        else {
+            return None;
+        };
+        let (place, scale) = (self.place.get(), px / self.font_size.get().max(1.0));
+        let tall = if turn % 180 == 0 { place.h } else { place.w };
+        let (tall, at) = ((tall * scale).floor(), baseline * scale);
+        let (ascent, descent) = self.reach(px)?;
+        let line = (ascent + descent)
+            .min(2.0 * at - ascent + descent)
+            .min(2.0 * (tall - at) + ascent - descent)
+            .floor()
+            .max(1.0);
+        // What the line is shorter than the face is taken off half above it (`line-height`).
+        let top = at - ascent - (line - ascent - descent) / 2.0;
+        Some((line, top.clamp(0.0, (tall - line).max(0.0))))
+    }
+
+    /// How far above and below its baseline [`FACE`] is laid out at `px`.
+    fn reach(&self, px: f64) -> Option<(f64, f64)> {
+        let mut face = pango::FontDescription::from_string(FACE);
+        face.set_absolute_size(px * f64::from(pango::SCALE));
+        let metrics = self.view.pango_context().load_font(&face)?.metrics(None);
+        let pixels = |units: i32| f64::from(units) / f64::from(pango::SCALE);
+        Some((pixels(metrics.ascent()), pixels(metrics.descent())))
     }
 
     /// A comb field's letters each in the middle of its cell, as its appearance sets them, the
@@ -453,17 +488,8 @@ impl<T: 'static> LabelEditor<T> {
         // Each line's baseline where the page sets it, BASELINE sizes below the top of its line.
         // A face is laid out by its own ascent and descent, half the leading left over above
         // them (`line-height`), so the text goes down by what that leaves short, its box as tall.
-        let mut face = pango::FontDescription::from_string(FACE);
-        face.set_absolute_size(px * f64::from(pango::SCALE));
-        let metrics = self
-            .view
-            .pango_context()
-            .load_font(&face)
-            .map(|f| f.metrics(None));
-        let laid = metrics.map_or(f64::from(BASELINE) * px, |m| {
-            let (ascent, descent) = (f64::from(m.ascent()), f64::from(m.descent()));
-            let scale = f64::from(pango::SCALE);
-            (leading - (ascent + descent) / scale) / 2.0 + ascent / scale
+        let laid = (self.reach(px)).map_or(f64::from(BASELINE) * px, |(ascent, descent)| {
+            (leading - (ascent + descent)) / 2.0 + ascent
         });
         let down = (f64::from(BASELINE) * px - laid).clamp(-pad, pad);
         let margin = |by: f64| by.round() as i32;
@@ -488,7 +514,8 @@ impl<T: 'static> LabelEditor<T> {
         editor::refont(&self.view);
     }
 
-    /// A field's face at `px`, `ink` on `paper`, its lines as the face lays them out.
+    /// A field's face at `px`, `ink` on `paper`, its lines as the face lays them out, but for one
+    /// its box is too short for ([`line`](Self::line)).
     fn field_font(&self, px: f64, ink: [u8; 3], paper: [u8; 3]) {
         // The rule below and the refont after it need a display.
         if gdk::Display::default().is_none() {
@@ -496,9 +523,10 @@ impl<T: 'static> LabelEditor<T> {
         }
         let rgb = |[r, g, b]: [u8; 3]| format!("rgb({r}, {g}, {b})");
         let name = self.view.widget_name();
+        let height = (self.line(px)).map_or("normal".to_string(), |(line, _)| format!("{line}px"));
         let css = format!(
-            "#{name} {{ font-family: {FACE}; font-size: {px}px; color: {}; }} \
-             #{name} > text {{ background-color: {}; }}",
+            "#{name} {{ font-family: {FACE}; font-size: {px}px; line-height: {height}; \
+             color: {}; }} #{name} > text {{ background-color: {}; }}",
             rgb(ink),
             rgb(paper)
         );

@@ -523,6 +523,64 @@ fn text_fields_lay_their_values_out_as_pdf_js_does() {
     );
 }
 
+/// A text field says where a fill sets its line: in Helvetica, in a font that says how far its
+/// glyphs reach, in a box shorter than its line and at a size fitted to the box, the letters
+/// pdfium draws of the fill stand on that baseline.
+#[test]
+fn a_text_field_says_where_a_fill_sets_its_line() {
+    let text = |at: usize, da: &str, [bottom, top]: [u32; 2]| {
+        format!(
+            "<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/FT/Tx/T(f{at})/DA({da})\
+             /Rect[10 {bottom} 190 {top}]>>"
+        )
+    };
+    let file = pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R/AcroForm 3 0 R>>".to_string(),
+        "<</Type/Pages/Kids[4 0 R]/Count 1>>".to_string(),
+        "<</Fields[5 0 R 6 0 R 7 0 R 8 0 R]/DR<</Font<</Helv 9 0 R/Own 10 0 R>>>>>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Annots[5 0 R 6 0 R 7 0 R 8 0 R]>>"
+            .to_string(),
+        text(0, "/Helv 12 Tf 0 0 1 rg", [160, 190]),
+        text(1, "/Own 12 Tf 0 0 1 rg", [120, 150]),
+        text(2, "/Helv 12 Tf 0 0 1 rg", [90, 101]),
+        text(3, "/Helv 0 Tf 0 0 1 rg", [40, 70]),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+        "<</Type/Font/Subtype/Type1/BaseFont/Times-Roman/Encoding/WinAnsiEncoding\
+         /FontDescriptor<</Type/FontDescriptor/FontName/Times-Roman/Flags 34\
+         /Ascent 683/Descent -217>>>>"
+            .to_string(),
+    ]);
+    let Some((_dir, mut doc)) = open_pdf(&file) else {
+        return;
+    };
+    let baselines = |doc: &PdfDoc| -> Vec<f32> {
+        (doc.fields(0).unwrap().iter())
+            .map(|f| match f.kind {
+                FieldKind::Text { baseline, .. } => baseline,
+                _ => panic!("{f:?}"),
+            })
+            .collect()
+    };
+    for f in doc.fields(0).unwrap() {
+        doc.fill(f.field, &FieldValue::Text("HEH".into())).unwrap();
+    }
+    let said = baselines(&doc);
+    // Half the box and then (ascent - descent) / 2 of the size: 1 and 0.35 where the font says
+    // nothing, the size being 28 / 1.35 where the box fits it.
+    for (at, want) in [18.9, 17.796, 9.4, 21.737].iter().enumerate() {
+        assert!((said[at] - want).abs() < 0.01, "f{at}: {said:?}");
+    }
+    let image = doc.render_page(0, 4.0, Theme::Plain).unwrap();
+    let px = image.data.as_chunks::<4>().0;
+    for (f, baseline) in doc.fields(0).unwrap().iter().zip(&said) {
+        let row = |y: f32| (y * 4.0) as usize * image.width as usize;
+        let ink = (row(f.rect.top)..row(f.rect.bottom)).rev();
+        let last = ink.into_iter().find(|&i| blue(px[i])).unwrap() / image.width as usize;
+        let on = (last + 1) as f32 / 4.0 - f.rect.top;
+        assert!((on - baseline).abs() <= 0.5, "{}: {on} {baseline}", f.name);
+    }
+}
+
 /// A value the field's font cannot set is written as UTF-16, the widgets' appearances taken
 /// off and the form made to say `NeedAppearances` (user decision 2): the value reads back, and
 /// pdfium draws the field from it without the characters it has no glyph for. Undo puts the

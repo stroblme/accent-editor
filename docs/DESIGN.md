@@ -1824,6 +1824,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The pointer is the I-beam over a text field and the hand over a box, a list or a push button that does something, and a field's name for the reader (`/TU`) is its tooltip.
 - A click on a check box ticks or unticks it and a click on a radio button turns it on, and off again only where its group allows it.
   A click on a text field opens the Text tool's editor over it, in the field's face, size and colour as the page shows them, and `Return` on one line, `Ctrl+Return`, a click elsewhere or the keyboard going elsewhere fills the field in, while `Escape` leaves it as it was.
+  On one line the letters stand on the baseline the fill gives them, in a field with a font of its own too, and the editor keeps to a box shorter than its line.
   A comb field's letters stand in their cells while they are typed, as the fill sets them, each spaced by the room its cell leaves it.
   The editor stays over the page until a tile shows the value, as a text typed onto the page does.
 - A field on a page turned by `/Rotate`, or shown from a box whose corner is not 0 0, is tinted, pointed at and clicked where the page draws it, and its editor turns as its appearance does, by the page's turn less the widget's own `/MK /R`, as pdf.js turns its fields with the page.

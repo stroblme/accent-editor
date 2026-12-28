@@ -96,7 +96,8 @@ impl Reset {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldKind {
     /// A text field: its value, how it is laid out, and the font, size and colour `/DA` sets it
-    /// in, a size of 0 being one fitted to the box.
+    /// in, a size of 0 being one fitted to the box. `baseline` is how far below the top of the
+    /// box ([`FormField::text_box`]) a fill sets its value on one line, in points.
     Text {
         value: String,
         multiline: bool,
@@ -105,6 +106,7 @@ pub enum FieldKind {
         max_len: Option<usize>,
         align: u8,
         da: Da,
+        baseline: f32,
     },
     /// A check box, `on` being the state its appearance draws when checked.
     Check {
@@ -245,10 +247,21 @@ impl PdfDoc {
     /// The widgets of `page` with their fields, in `/Annots` order.
     pub fn fields(&self, page: usize) -> Result<Vec<FormField>> {
         let at = self.cos.page(page)?;
-        self.placed(page, self.reading(|doc| doc.fields(at))?)
+        let widgets = self.reading(|doc| doc.fields(at))?;
+        let resources = self.cos.form_resources().unwrap_or(Object::Null);
+        let baselines: Vec<f32> = (widgets.iter())
+            .map(|w| self.cos.baseline(w, &resources))
+            .collect();
+        let mut fields = self.placed(page, widgets)?;
+        for (field, at) in fields.iter_mut().zip(baselines) {
+            if let FieldKind::Text { baseline, .. } = &mut field.kind {
+                *baseline = at;
+            }
+        }
+        Ok(fields)
     }
 
-    /// `widgets` as the fields of `page` they are.
+    /// `widgets` as the fields of `page` they are, a text field's baseline left 0.
     fn placed(&self, page: usize, widgets: Vec<Widget>) -> Result<Vec<FormField>> {
         let space = self.space(page)?;
         let top_of = |page, top| self.top_of(page, top);
@@ -674,19 +687,60 @@ impl Objects {
         self.appearance(w, |set| appearance::text(w, value, set, multiline, comb))
     }
 
-    /// `w`'s appearance as `draw` sets it: in its `/DA`'s font where that has a code for each
-    /// character it sets, else in Helvetica, which every reader has; `None` where neither does.
+    /// `w`'s appearance as `draw` sets it ([`set_in`](Self::set_in)).
     fn appearance(
         &self,
         w: &Widget,
         draw: impl Fn(&Setting) -> Option<Vec<u8>>,
     ) -> Result<Option<accent_pdf::Stream>> {
+        let set = self.set_in(w, &self.form_resources()?, draw)?;
+        Ok(set.map(|(content, font)| {
+            let mut stream = form(appearance::bbox(w), content, dict([(b"Font", font)]));
+            if let Some(m) = appearance::turned(w) {
+                stream.dict.set(b"Matrix", reals(m));
+            }
+            stream
+        }))
+    }
+
+    /// Where a fill sets the value of `w`, a text field's, on one line ([`FieldKind::Text`]): as
+    /// Helvetica sets a line where no font has a code for each character of it, 0 for any other
+    /// field. `resources` are the form's ([`form_resources`](Self::form_resources)).
+    fn baseline(&self, w: &Widget, resources: &Object) -> f32 {
+        let value = match &w.value {
+            _ if w.kind != b"Tx" => return 0.0,
+            Object::String(s) => text_string(s),
+            _ => String::new(),
+        };
+        let set = self.set_in(w, resources, |set| appearance::baseline(w, &value, set));
+        let own = set.ok().flatten().map(|(at, _)| at);
+        let plain = || {
+            let set = Setting {
+                name: HELV,
+                font: &SimpleFont::helvetica(),
+                size: Da::parse(&w.da).map_or(0.0, |da| da.size),
+                rgb: [0; 3],
+            };
+            appearance::baseline(w, "", &set)
+        };
+        own.or_else(plain).unwrap_or_default()
+    }
+
+    /// What `draw` makes of `w` and the font resources it takes: in its `/DA`'s font where that
+    /// has a code for each character it sets, else in Helvetica, which every reader has; `None`
+    /// where neither does.
+    fn set_in<T>(
+        &self,
+        w: &Widget,
+        resources: &Object,
+        draw: impl Fn(&Setting) -> Option<T>,
+    ) -> Result<Option<(T, Object)>> {
         let da = Da::parse(&w.da).unwrap_or(Da {
             font: HELV.to_vec(),
             size: 0.0,
             rgb: [0; 3],
         });
-        let found = self.field_font(w.widget, &da.font)?;
+        let found = self.field_font(w.widget, &da.font, resources)?;
         let own = (found.as_ref()).and_then(|(_, font)| {
             SimpleFont::of(font, |o| match o {
                 Some(o) => self.resolve(o).unwrap_or(Object::Null),
@@ -707,23 +761,23 @@ impl Objects {
                 size: da.size,
                 rgb: da.rgb,
             };
-            let Some(content) = draw(&set) else {
-                continue;
-            };
-            let fonts = Object::Dict(Dict(vec![(name.to_vec(), entry)]));
-            let mut stream = form(appearance::bbox(w), content, dict([(b"Font", fonts)]));
-            if let Some(m) = appearance::turned(w) {
-                stream.dict.set(b"Matrix", reals(m));
+            if let Some(drawn) = draw(&set) {
+                let fonts = Object::Dict(Dict(vec![(name.to_vec(), entry)]));
+                return Ok(Some((drawn, fonts)));
             }
-            return Ok(Some(stream));
         }
         Ok(None)
     }
 
     /// The font the resources call `name` where a field's appearance finds it: in the widget's
-    /// own `/DR`, the resources of the appearance it has, or the form's `/DR`, as pdf.js looks
-    /// for it. What names it there, and its dictionary.
-    fn field_font(&self, widget: Ref, name: &[u8]) -> Result<Option<(Object, Dict)>> {
+    /// own `/DR`, the resources of the appearance it has, or `form`, the form's `/DR`, as pdf.js
+    /// looks for it. What names it there, and its dictionary.
+    fn field_font(
+        &self,
+        widget: Ref,
+        name: &[u8],
+        form: &Object,
+    ) -> Result<Option<(Object, Dict)>> {
         let annot = self.dict(widget)?;
         let follow = |d: &Dict, key: &[u8]| -> Result<Object> {
             match d.get(key) {
@@ -738,10 +792,7 @@ impl Objects {
                 places.push(follow(n, b"Resources")?);
             }
         }
-        if let Some(form) = self.acro_form()?.1 {
-            places.push(follow(&form, b"DR")?);
-        }
-        for resources in places {
+        for resources in places.iter().chain([form]) {
             let Some(resources) = resources.as_dict() else {
                 continue;
             };
@@ -754,6 +805,14 @@ impl Objects {
             }
         }
         Ok(None)
+    }
+
+    /// The form's `/DR`, null where it has none. Read once for a page's fields: the form names
+    /// every field it has, so reading it is no small thing.
+    fn form_resources(&self) -> Result<Object> {
+        let form = self.acro_form()?.1.unwrap_or_default();
+        form.get(b"DR")
+            .map_or(Ok(Object::Null), |o| self.resolve(o))
     }
 
     /// The form dictionary: the object it is, `None` where the catalog holds it, and what it
@@ -885,6 +944,7 @@ fn field_of(
                     size: 0.0,
                     rgb: [0; 3],
                 }),
+                baseline: 0.0,
             }
         }
         b"Btn" if flag(PUSH_BUTTON) => FieldKind::Button,

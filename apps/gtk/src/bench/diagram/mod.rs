@@ -169,7 +169,7 @@ pub(super) fn shoot(widget: &gtk::Widget, path: &Path) -> bool {
 }
 
 /// `widget` as it is on screen, painted by its window's renderer.
-fn picture(widget: &gtk::Widget) -> Option<gdk::Texture> {
+pub(super) fn picture(widget: &gtk::Widget) -> Option<gdk::Texture> {
     let (w, h) = (f64::from(widget.width()), f64::from(widget.height()));
     let paintable = gtk::WidgetPaintable::new(Some(widget));
     let snapshot = gtk::Snapshot::new();

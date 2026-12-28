@@ -2,8 +2,9 @@
 //! it writes into the vault and takes away again: `ACCENT_BENCH_PDF=comb`, comb fields typed into
 //! at the least zoom, at 100 % and at 400 %, each letter in its cell, pictured being typed into and
 //! filled in as `form-comb-typing-<zoom>.png` and `form-comb-<zoom>.png` under
-//! `ACCENT_BENCH_SHOTS=<dir>`; and `ACCENT_BENCH_PDF=found`, what a field says found by the find
-//! bar and the Search pane.
+//! `ACCENT_BENCH_SHOTS=<dir>`; `ACCENT_BENCH_PDF=baseline`, how far the letters typed into a field
+//! of one line stand from where the filled-in field has them; and `ACCENT_BENCH_PDF=found`, what a
+//! field says found by the find bar and the Search pane.
 
 use super::pdf::{opened, written};
 use super::pdf_form::{click_field, filed, shot};
@@ -101,6 +102,110 @@ pub(super) async fn combs(app: &Rc<App>) {
         shot(&view, &format!("form-comb-{zoom}.png"));
     }
     println!("bench comb filled {}", filed(&path));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A page of one-line fields: Helvetica, a font of its own that says how far its glyphs reach, a
+/// box shorter than its line, and a text fitted to its box.
+fn line_objects() -> Vec<String> {
+    let field = |name: &str, da: &str, [bottom, top]: [u32; 2]| {
+        format!(
+            "<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/FT/Tx/T({name})/DA({da} 0 g)\
+             /Rect[20 {bottom} 120 {top}]>>"
+        )
+    };
+    vec![
+        "<</Type/Catalog/Pages 2 0 R/AcroForm 3 0 R>>".to_string(),
+        "<</Type/Pages/Kids[4 0 R]/Count 1>>".to_string(),
+        "<</Fields[5 0 R 6 0 R 7 0 R 8 0 R]/DR<</Font<</Helv 9 0 R/Own 10 0 R>>>>>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 140 130]/Annots[5 0 R 6 0 R 7 0 R 8 0 R]>>"
+            .to_string(),
+        field("plain", "/Helv 12 Tf", [100, 120]),
+        field("own", "/Own 12 Tf", [70, 90]),
+        field("short", "/Helv 12 Tf", [48, 59]),
+        field("fitted", "/Helv 0 Tf", [15, 35]),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+        "<</Type/Font/Subtype/Type1/BaseFont/Times-Roman/Encoding/WinAnsiEncoding\
+         /FontDescriptor<</Type/FontDescriptor/FontName/Times-Roman/Flags 34\
+         /Ascent 683/Descent -217>>>>"
+            .to_string(),
+    ]
+}
+
+/// One-line fields typed into at 100 % and at 400 %: how far below the top of its box the lowest
+/// ink of the first letter is while it is typed and once it is filled in, in pixels, one line a
+/// field, then whether the two are within a pixel of each other, and whether the editor keeps to
+/// its box. Pictured as `form-baseline-typing-<field>-<zoom>.png` and `form-baseline-<zoom>.png`.
+pub(super) async fn baselines(app: &Rc<App>) {
+    let rel = "form-baseline.pdf";
+    let path = app.root().join(rel);
+    let file = accent_pdf::fixtures::document_of(&line_objects());
+    if let Err(e) = std::fs::write(&path, file) {
+        return println!("bench baseline wrote=false {e}");
+    }
+    let Some(pdf) = opened(app, rel).await else {
+        return println!("bench baseline no_tab");
+    };
+    let view = pdf.views()[0].clone();
+    let Some(reader) = view.downcast_ref::<pdfview::PdfView>().cloned() else {
+        return;
+    };
+    let Some(fields) = until("fields", "line fields", 10_000, || pdf.fields_heard(0)).await else {
+        return println!("bench baseline no_fields");
+    };
+    // The row under the lowest ink of the first letter, from the top of `f`'s box.
+    let lowest = |f: &FormField| {
+        let overlay = view.parent()?.parent()?;
+        let r = reader.widget_rect(0, &f.rect)?;
+        let corner = graphene::Point::new(r.x() as f32, r.y() as f32);
+        let corner = reader.compute_point(&overlay, &corner)?;
+        let mut downloader = gtk::gdk::TextureDownloader::new(&super::diagram::picture(&overlay)?);
+        downloader.set_format(gtk::gdk::MemoryFormat::R8g8b8a8);
+        let (bytes, stride) = downloader.download_bytes();
+        let scale = reader.pixels_per_point();
+        // Its left half: the caret stands past the last letter.
+        let columns = (2.0 * scale) as usize..(5.0 * scale) as usize;
+        let ink = |row: usize| {
+            columns.clone().any(|x| {
+                let i = (corner.y() as usize + row) * stride + (corner.x() as usize + x) * 4;
+                bytes[i..i + 3].iter().all(|&v| v < 128)
+            })
+        };
+        let row = (0..r.height() as usize).rev().find(|&row| ink(row))?;
+        Some(row + 1)
+    };
+    for (zoom, scale) in [("100", 1.0), ("400", 4.0)] {
+        pdf.set_zoom(pdfview::PdfZoom::Scale(scale));
+        glib::timeout_future(Duration::from_secs(1)).await;
+        let mut typed = Vec::new();
+        for f in &fields {
+            click_field(app, &reader, 0, f).await;
+            super::git::xtest("key ctrl+a; type HEH; sleep 0.3").await;
+            let kept = (pdf.filling_at().zip(reader.widget_rect(0, &f.rect)))
+                .is_some_and(|((at, ..), r)| at.h <= f64::from(r.height()));
+            typed.push((lowest(f), kept));
+            shot(
+                &view,
+                &format!("form-baseline-typing-{}-{zoom}.png", f.name),
+            );
+            super::git::xtest("key Return; sleep 0.2").await;
+        }
+        pdf.flush();
+        written(app).await;
+        glib::timeout_future(Duration::from_millis(500)).await;
+        shot(&view, &format!("form-baseline-{zoom}.png"));
+        let mut said = Vec::new();
+        for (f, (typed, kept)) in fields.iter().zip(typed) {
+            let filled = lowest(f);
+            println!(
+                "bench baseline_at zoom={zoom} {} {typed:?} {filled:?}",
+                f.name
+            );
+            let same = typed.zip(filled).is_some_and(|(a, b)| a.abs_diff(b) <= 1);
+            said.push(format!("{}={same},{kept}", f.name));
+        }
+        println!("bench baseline zoom={zoom} same,in_box {}", said.join(" "));
+    }
     let _ = std::fs::remove_file(&path);
 }
 

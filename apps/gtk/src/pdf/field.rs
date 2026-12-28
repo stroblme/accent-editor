@@ -498,6 +498,7 @@ impl PdfTab {
             max_len,
             align,
             da,
+            baseline,
             ..
         } = &field.kind
         else {
@@ -519,6 +520,7 @@ impl PdfTab {
                 _ => gtk::Justification::Left,
             },
             multiline: *multiline,
+            baseline: f64::from(*baseline),
             max_len: *max_len,
             comb: max_len.filter(|_| *comb),
             turn: field.turn,
