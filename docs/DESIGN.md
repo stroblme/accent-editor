@@ -1413,6 +1413,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Over a graph none is shown, the query filtering the graph instead (Graph).
   A long PDF's pages are searched in the background, so its count grows ("1 of 3", then "1 of 57"), and until its first match lands the readout says "Searching…", where "No results" would be said too soon.
   A page edit, or a field filled in, searches the PDF again without moving the reader, and the next step goes from the page being read.
+  A search still on its way to its first match goes on to it all the same, and what is being typed into a field is filled in before a search, which so finds it.
 - Enter steps to the next match and Shift+Enter to the previous, in every bar.
 - With the bar put away F3 and Shift+F3 step on from the match it left shown, over a PDF, a diagram and the graph as in a buffer.
   Closing takes the marks and leaves the matches, so a step shows only the one it lands on, as a buffer shows its match as the selection, while a PDF's matches go on being found in the background and the graph stays whole.

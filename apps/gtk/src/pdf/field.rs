@@ -642,9 +642,9 @@ impl PdfTab {
         self.page_takes_keys();
     }
 
-    /// Fill the field in at once and close its editor, as a copy of the document asks: the
-    /// copy comes after the fill.
-    pub(super) fn fill_now(&self) {
+    /// Fill the field in at once and close its editor, as a copy of the document and a search ask:
+    /// they come after the fill.
+    pub fn fill_now(&self) {
         let Some(editor) = self.filling.borrow_mut().take() else {
             return;
         };

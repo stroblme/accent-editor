@@ -118,7 +118,11 @@ impl App {
         // matches rather than letting the bar count them.
         if let Some(pdf) = self.pdf_of(pane) {
             match op {
-                find::PreviewOp::Find(text, options) => pdf.find(&text, options, true),
+                find::PreviewOp::Find(text, options) => {
+                    // What is being typed into a field is found too: the search comes after it.
+                    pdf.fill_now();
+                    pdf.find(&text, options, true)
+                }
                 find::PreviewOp::Next => pdf.step_match(true),
                 find::PreviewOp::Previous => pdf.step_match(false),
                 find::PreviewOp::Clear => pdf.find_clear(),

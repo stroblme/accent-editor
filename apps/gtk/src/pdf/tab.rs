@@ -1127,11 +1127,13 @@ impl PdfTab {
     }
 
     /// Search again for what was searched for last, the document having changed under its matches:
-    /// none is the current one, and the view stays where it is.
+    /// none is the current one, and the view stays where it is. A search that has not come to its
+    /// first match yet still goes there.
     pub(super) fn find_again(self: &Rc<Self>) {
         let (searched, options) = self.searched.borrow().clone();
         if !searched.is_empty() {
-            self.find(&searched, options, false);
+            let jump = self.walking.get() && self.jump.get();
+            self.find(&searched, options, jump);
         }
     }
 
