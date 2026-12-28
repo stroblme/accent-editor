@@ -787,6 +787,31 @@ fn explore_reads_a_word_in_capitals_as_a_word() {
     c.close();
 }
 
+/// A word is the name of a declaration spelt as it is alone: `Kotlin` beside names leaves the
+/// constant `KOTLIN` out, and a type's name in a sentence with a name written as code is one too.
+#[test]
+fn explore_takes_a_name_as_it_is_spelt() {
+    let scratch = Scratch::new("spelt");
+    let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
+    write("code.rs", "const KOTLIN: &str = \"kt\";\n").unwrap();
+    write("Tabs.kt", "fun TabsPage() {\n    SwipeBox()\n}\n").unwrap();
+    write("Recents.kt", "object Recents {\n    val all = 0\n}\n").unwrap();
+    let lists = "/// The list of known vaults, to forget or remove a vault from.\nfn row() {}\n";
+    write("start.rs", lists).unwrap();
+    let mut c = Client::start(&scratch, &[]);
+    c.initialize();
+    let mut first = |query: &str| {
+        let answer = c.call("explore", json!({ "query": query })).0.remove(0);
+        let cards = answer.lines().filter(|l| l.starts_with("### "));
+        let names = cards.map(|l| l.split('`').nth(1).unwrap().to_string());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(first("SwipeBox TabsPage Kotlin"), ["Tabs.kt"]);
+    let cards = first("a list of known vaults, forget or remove a vault, Recents, TabsPage");
+    assert_eq!(cards, ["Recents.kt", "Tabs.kt", "start.rs"]);
+    c.close();
+}
+
 /// Who calls a name, a plain word among them, is answered by the callers' code after the
 /// declaration's, a test's last, and a file that only writes the word gets no card.
 #[test]

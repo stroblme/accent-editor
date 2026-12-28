@@ -351,7 +351,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A question in plain words is answered by the places that hold the most of it together, its rarer words weighing more, be that a few lines in a row or a declaration with the doc comment above it, its name counting twice and a long body less.
   Where it asks how, when or who, a function goes before a type that holds as much.
   The outline of a long file names the declarations or the sections nearest the question instead of its first ones.
-  So one common word never leads the answer, and a capitalised word of a sentence (`Open`), which may be a name as well, counts as the word it is.
+  So one common word never leads the answer, and a capitalised word of a sentence (`Open`), which may be a name as well, counts as the word it is, but for one alone between two commas beside a name written as code.
+  A capitalised word that is declared only in another case (`Kotlin` for a constant `KOTLIN`) is a word too.
   The best declarations that hold half of such a question are followed one step, to what calls them and what they call, but for one whose name is a plain word (`end`), which is written everywhere.
   A test or a drill counts half of what the code it tests does, unless the question asks for a test, a drill or a bench.
   A file that holds much less of the question than the best one is pointed at in the closing list and gets no card, so an answer that has shown what was asked ends short.

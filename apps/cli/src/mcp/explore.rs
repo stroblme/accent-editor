@@ -491,7 +491,8 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
     }
     // A few words with nothing to say between them may be names, however they are written, and one
     // alone is; beside a phrase only the capitalised may, the others saying what it is. In a list
-    // with a name written as code in it, a capitalised word is one too.
+    // with a name written as code in it, a capitalised word is one too, as it is alone between two
+    // commas of a longer question.
     let said = |t: &str| tokens.len() == 1 || !STOP.contains(&t.to_lowercase().as_str());
     let words = tokens.iter().filter(|t| said(t) && !USES.contains(t));
     let words = words.count();
@@ -555,6 +556,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         let strong = code
             || used
             || words == 1
+            || !short && coded && capital && query.split(',').any(|item| item.trim() == token)
             || !short && listed && coded && (capital || few_words)
             || !short && few_words && !listed && i > 0 && capital;
         let name = (token.chars()).all(|c| c.is_alphanumeric() || "_:.".contains(c))
@@ -567,7 +569,9 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
             match names::find(s, token, code)? {
                 // A word that only another case of it is declared as is a word.
                 Named::Declared(found)
-                    if used && !code && found.iter().all(|c| c.name != token) => {}
+                    if (used || capital && words > 1)
+                        && !code
+                        && found.iter().all(|c| c.name != token) => {}
                 Named::Declared(mut found) => {
                     let of = found.iter().any(|c| is_kind(c.kind, before));
                     if kind && of {
