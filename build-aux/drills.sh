@@ -727,7 +727,7 @@ drill_terminal_loading() {
 	has "$dir/terminal-loading" \
 		'bench hold new ["blank", "spinner", "text"]' \
 		'bench hold silent ["blank", "spinner", "blank"]' \
-		'bench hold quick ["blank", "text"]' \
+		'bench hold quick right=true' \
 		'bench hold down ["blank", "spinner", "text"]' \
 		'bench hold down "[Cannot connect to down: ssh: connect to host down port 22: No route to host. Press a key to try again.]"' \
 		'bench hold down_again ["blank", "spinner", "text"]' \

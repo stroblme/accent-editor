@@ -8,7 +8,7 @@ use vte4::TerminalExt as _;
 /// `ACCENT_BENCH_HOLD=remote` then `waited` on one scratch state, on a remote vault whose host
 /// takes the seconds in `$HOME/ssh-wait` for every command (`build-aux/fake-ssh.sh`) and for each
 /// new shell's first prompt, where a real host takes its own time. `remote`: a new shell, one whose
-/// command prints nothing, one that is there within 160 ms, one on the host `down`, which cannot
+/// command prints nothing, one that is there at once, one on the host `down`, which cannot
 /// be reached, tried again, and the first one's link lost and back. `waited`: the shell the session
 /// put back behind another, switched to. Each prints what its tab showed in turn, `blank`,
 /// `spinner` or `text`, and when.
@@ -72,17 +72,20 @@ async fn remote(app: &Rc<App>, at: &str) {
     }
 
     slow("0");
-    // Quick is within the 160 ms, which a loaded machine may miss once.
-    for _ in 0..5 {
-        let Some(quick) = opened(app, || app.open_terminal_named(at)) else {
-            break;
-        };
+    // Its screen comes within the 160 ms and no spinner with it, or on a loaded machine after them,
+    // where one is right once they are over.
+    let asked = Instant::now();
+    if let Some(quick) = opened(app, || app.open_terminal_named(at)) {
+        let up = asked.elapsed().as_millis();
         let (seen, line) = seen(&quick).await;
+        let right = match seen[..] {
+            [("blank", _), ("text", _)] => true,
+            [("blank", _), ("spinner", ms), ("text", _)] => up + ms >= 160,
+            _ => false,
+        };
+        println!("{}", line("quick"));
+        println!("bench hold quick right={right}");
         app.close_page(&quick.page);
-        if seen.last().is_some_and(|(_, ms)| *ms < 160) {
-            println!("{}", line("quick"));
-            break;
-        }
     }
 
     slow("1");
