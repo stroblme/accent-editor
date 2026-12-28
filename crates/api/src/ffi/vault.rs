@@ -20,6 +20,8 @@ use crate::ffi::convert::{
 use crate::ffi::error::{AccentError, Answer};
 use crate::ffi::event::{self, Event};
 use crate::ffi::fuzzy::Names;
+use crate::local::Local;
+use crate::vault::Backend;
 
 #[derive(uniffi::Object)]
 pub struct Vault {
@@ -241,8 +243,8 @@ impl Vault {
     /// Every tag in the vault with how many files carry it, most used first.
     pub fn tags(&self) -> Answer<Vec<TagCount>> {
         Ok(self
-            .inner
-            .tags()?
+            .local()
+            .browse_tags()?
             .into_iter()
             .map(|(name, count)| TagCount { name, count })
             .collect())
@@ -275,7 +277,8 @@ impl Vault {
     /// The switcher's names as the index has them, with the ignored and the missing notes `last`
     /// held, which [`Vault::names_on_disk`] reads anew.
     pub fn names(&self, last: Option<Arc<Names>>) -> Answer<Arc<Names>> {
-        let (files, aliases) = (self.inner.file_paths(false)?, self.inner.note_aliases()?);
+        let local = self.local();
+        let (files, aliases) = (local.switcher_files()?, local.switcher_aliases()?);
         let (ignored, missing) = last.map(|l| l.rest()).unwrap_or_default();
         Ok(Arc::new(Names::new(files, ignored, missing, aliases)))
     }
@@ -283,8 +286,7 @@ impl Vault {
     /// `names` with the notes in the folders git ignores, walked again when `fresh`, and the ones
     /// linked to and not created yet; `None` when it holds them already. Reads the disk.
     pub fn names_on_disk(&self, names: Arc<Names>, fresh: bool) -> Answer<Option<Arc<Names>>> {
-        let ignored = self.inner.ignored_notes(fresh)?;
-        let missing = self.inner.missing_notes()?;
+        let (ignored, missing) = self.local().switcher_rest(fresh)?;
         let now = names.with(ignored, missing);
         Ok((now != *names).then(|| Arc::new(now)))
     }
@@ -363,6 +365,15 @@ impl Vault {
     pub fn template_raw_target(&self, template: String) -> Answer<Option<String>> {
         let (text, _) = self.inner.read(&template)?;
         Ok(accent_core::template::parse(&text).target)
+    }
+}
+
+impl Vault {
+    fn local(&self) -> &Local {
+        match &self.inner.backend {
+            Backend::Local(local) => local,
+            Backend::Remote(_) => unreachable!("a phone opens no remote vault"),
+        }
     }
 }
 

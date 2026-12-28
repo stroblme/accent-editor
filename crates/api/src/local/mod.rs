@@ -42,7 +42,8 @@ pub(crate) struct Local {
     /// the mutex needed by main-thread `list_dir` and `backlinks`.
     search: Mutex<Index>,
     /// The Graph tab's reader, so a whole vault's graph holds up neither a search nor the
-    /// main thread's `list_dir` and `backlinks`.
+    /// main thread's `list_dir` and `backlinks`. The phone's lists of the whole vault are read on
+    /// it for the same reason (`Local::switcher_files`).
     graph: Mutex<Index>,
     /// The Search pane's turn on `search`: how many of its queries have been asked, and whether
     /// one of them is running there now ([`Local::supersede`]).

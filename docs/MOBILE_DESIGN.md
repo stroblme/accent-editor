@@ -295,6 +295,7 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **Later starts**: offer Browse as soon as the index an earlier walk left lists the vault's root, with this start's walk going on behind it.
   A row may be stale until that walk reaches it, and opening a file gone since says so.
   Files shows the index's names first, and the notes in ignored folders and the ones not created yet follow, as telling those apart reads the disk.
+- **Lists of the whole vault have a connection of their own**: the switcher's names and the tags are read on the graph's connection to the index, so a folder or a note opens while they are being read.
 - **Foreground indexing**: hold an `IndexingService` of type `dataSync` while walking, with a quiet, ongoing progress notification that returns to the app when tapped.
   Stop the service when the walk ends or pauses; no notification permission is required for the service to run.
 - **PDF rules**: use the shared core for highlights, links and annotation data; Compose handles gestures and drawing.

@@ -348,11 +348,7 @@ impl Local {
     /// `(name, file)` for every other name Go to File finds a file by: each frontmatter alias of a
     /// note, and each second path to a file (`Index::aliases`), which links name it by too.
     pub fn note_aliases(&self) -> Result<Vec<(String, String)>> {
-        let index = self.index();
-        let mut names = index.note_aliases()?;
-        let aliases = index.aliases()?.into_iter();
-        names.extend(aliases.map(|(row, alias)| (alias, row)));
-        Ok(names)
+        note_aliases(&self.index())
     }
 
     /// `(original, conflict copy)` for every `*.sync-conflict-*` file whose original still exists.
@@ -369,6 +365,43 @@ impl Local {
             .map(|(_, copy)| copy)
             .collect())
     }
+}
+
+/// What the phone lists of the whole vault, read on the graph's connection: on a large one whose
+/// pages are not in memory it takes seconds, which a folder or a note opened meanwhile would wait.
+#[cfg(feature = "android")]
+impl Local {
+    /// [`file_paths`](Self::file_paths) without the ignored.
+    pub(crate) fn switcher_files(&self) -> Result<Vec<String>> {
+        Ok(self.grapher().file_paths(false)?)
+    }
+
+    /// See [`note_aliases`](Self::note_aliases).
+    pub(crate) fn switcher_aliases(&self) -> Result<Vec<(String, String)>> {
+        note_aliases(&self.grapher())
+    }
+
+    /// What the switcher lists behind the files, which takes the disk to tell: the ignored notes,
+    /// walked again when `fresh`, and the missing ones.
+    pub(crate) fn switcher_rest(&self, fresh: bool) -> Result<(Vec<String>, Vec<String>)> {
+        let ignored = self.lang.ignored.listing(fresh);
+        let mut missing = self.grapher().missing_notes()?;
+        missing.retain(|rel| ignored.resolve(rel).is_none());
+        Ok((ignored.notes().cloned().collect(), missing))
+    }
+
+    /// [`tags`](Self::tags), asked at every opening of Browse.
+    pub(crate) fn browse_tags(&self) -> Result<Vec<(String, i64)>> {
+        Ok(self.grapher().tags()?)
+    }
+}
+
+/// See [`Local::note_aliases`].
+fn note_aliases(index: &Index) -> Result<Vec<(String, String)>> {
+    let mut names = index.note_aliases()?;
+    let aliases = index.aliases()?.into_iter();
+    names.extend(aliases.map(|(row, alias)| (alias, row)));
+    Ok(names)
 }
 
 /// The rows of a grep of the files a walk of `root` under `opts` reaches, at most `limit`, each
