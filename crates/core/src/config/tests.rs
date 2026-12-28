@@ -739,7 +739,9 @@ fn session_roundtrips_as_json() {
         kernels: BTreeMap::from([("r.ipynb".to_string(), "ir".to_string())]),
         graph: GraphView {
             all: true,
-            spread: crate::graph::layout::Spread(2.5),
+            // The default once, kept where it was chosen since.
+            spread: crate::graph::layout::Spread(1.0),
+            spread_set: true,
             arrows: true,
             roots: vec!["a.md".to_string(), "#rust".to_string()],
             ..GraphView::default()
@@ -817,6 +819,17 @@ fn session_from_another_version_loads() {
         // No layout was written then, so every tab comes back into one pane.
         assert_eq!(back.layout, None);
         assert_eq!(back.panes(), Some(pane(&["a.md"], None)));
+
+        // A graph's spread of 1 was the default then, so it is today's now, and any other is kept,
+        // a save with no graph open between or not.
+        for (kept, spread) in [("1.0", 2.5), ("0.75", 0.75)] {
+            std::fs::write(&path, format!(r#"{{"graph":{{"spread":{kept}}}}}"#)).unwrap();
+            for _ in 0..2 {
+                let back = Session::load(&vault);
+                assert_eq!(back.graph.spread.0, spread);
+                back.save(&vault).unwrap();
+            }
+        }
     });
 }
 

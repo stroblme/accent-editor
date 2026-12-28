@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::graph::GraphTab;
+use accent_core::config::Theme;
 
 /// `ACCENT_BENCH_GRAPH=check:<rel>` opens `rel`, then Show Graph, and prints whether it shows the
 /// whole vault, the zoom, the nodes, a ghost's key ending in `?`, and the links once laid out
@@ -46,7 +47,8 @@ use crate::graph::GraphTab;
 /// showed no places between where the nodes were placed and the settled layout (`still`); then
 /// closes it and prints whether the layout's threads ended with it (`closed`), and shows it again,
 /// printing whether it opened on the whole vault, the file in front and the zoom (`reopened`).
-/// `drill_graph` writes the notes into a scratch vault. `time` is described at [`time`].
+/// `drill_graph` writes the notes into a scratch vault. `time` is described at [`time`] and
+/// `look:<rel>` at [`look`].
 pub(super) fn bench_graph(app: &Rc<App>, arg: &str) {
     let app = app.clone();
     let arg = arg.to_string();
@@ -56,10 +58,51 @@ pub(super) fn bench_graph(app: &Rc<App>, arg: &str) {
             Some(("check", rel)) => check(&app, rel).await,
             None if arg == "restored" => restored(&app).await,
             None if arg == "time" => time(&app).await,
-            _ => eprintln!("ACCENT_BENCH_GRAPH=check:<rel>, restored or time"),
+            Some(("look", rel)) => look(&app, rel).await,
+            _ => eprintln!("ACCENT_BENCH_GRAPH=check:<rel>, look:<rel>, restored or time"),
         }
         bench_quit(&app);
     });
+}
+
+/// `look:<rel>` opens `rel`, then the graph, and once it has settled writes the window as
+/// `graph-<theme>-vault.png` and, with Show Whole Vault unchecked, `graph-<theme>-local.png` into
+/// the working directory. It prints the zoom each is fitted at and the zooms a step out and a step
+/// in take it to.
+async fn look(app: &Rc<App>, rel: &str) {
+    app.open_path(rel);
+    until("graph", "opened", 10_000, || app.tab_for(rel).is_some()).await;
+    let _ = WidgetExt::activate_action(&app.window, "win.graph", None);
+    for what in ["vault", "local"] {
+        if what == "local" {
+            command(app, "win.graph-all");
+        }
+        let Some(graph) = laid_out(app).await else {
+            return;
+        };
+        for theme in [Theme::Light, Theme::Dark] {
+            crate::theme::apply(theme);
+            // The crossfade to the new colours, and the names placed at rest.
+            glib::timeout_future(Duration::from_millis(700)).await;
+            let name = format!("graph-{}-{what}.png", format!("{theme:?}").to_lowercase());
+            let saved = super::minimap::window_png(&app.window, Path::new(&name));
+            println!("bench graph look {name} saved={saved}");
+        }
+        let zooms = [true, false].map(|out| {
+            graph.zoom_step(out);
+            let stepped = graph.middle().1;
+            command(app, "win.zoom-reset");
+            stepped
+        });
+        println!(
+            "bench graph look {what} nodes={} spread={} fit={:.3} out={:.3} in={:.3}",
+            graph.nodes().len(),
+            graph.saved().spread.0,
+            graph.middle().1,
+            zooms[0],
+            zooms[1]
+        );
+    }
 }
 
 async fn check(app: &Rc<App>, rel: &str) {
@@ -216,7 +259,9 @@ async fn check(app: &Rc<App>, rel: &str) {
         graph.questions() - asked,
         graph.nodes() == before
     );
-    // Show Arrows asks the vault nothing, and its picture has the heads.
+    // Show Arrows asks the vault nothing, and its picture has the heads, against one of the same
+    // places: the toggles left the layout moving.
+    until("graph", "still", 10_000, || graph.laid_out()).await;
     let (inked, asked, serial) = (graph.inked(), graph.questions(), graph.serials().0);
     command(app, "win.graph-arrows");
     until("graph", "arrows drawn", 10_000, || {

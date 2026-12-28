@@ -567,6 +567,8 @@ use user_commands::bench_commands;
 ///   its nodes opening beside it, its menu, the vault's changes, find and the keys, and the tab
 ///   back with the session (`graph::bench_graph`). Writes into the vault, a scratch one. `time`:
 ///   the graph's first paint, settle, paints and main-loop stalls on the generated vault.
+///   `look:<rel>`: pictures of the whole vault's graph and of `rel`'s, and the zooms about their
+///   fit.
 /// - `ACCENT_BENCH_RETYPE=1`: an open tab following a rename to another extension
 ///   (`retype::bench_retype`). Saves: a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_UNFOLD=<rel>,<rel>,…`: folder expansion; `race:<dir>`,

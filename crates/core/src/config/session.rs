@@ -3,6 +3,7 @@
 use super::file::{replace, state_dir, state_path, unreadable};
 use crate::Result;
 use crate::git::Comparison;
+use crate::graph::layout::Spread;
 use crate::order::Sort;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -128,7 +129,10 @@ pub struct GraphView {
     /// takes it back: Show Graph opens one on the whole vault.
     pub all: bool,
     pub shown: crate::graph::Shown,
-    pub spread: crate::graph::layout::Spread,
+    pub spread: Spread,
+    /// Whether a graph saved `spread` since [`Spread::default`] is 2.5. It was 1 before, so a 1
+    /// saved without this was never chosen ([`Session::load`]).
+    pub spread_set: bool,
     /// Each link drawn with an arrow's head at the file it links to.
     pub arrows: bool,
     /// The files the graph is around: the one it started from and each clicked since.
@@ -371,10 +375,14 @@ impl Session {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Session::default();
         };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
+        let mut session: Session = serde_json::from_str(&text).unwrap_or_else(|e| {
             tracing::warn!("{}: {e}, opening empty", path.display());
             Session::default()
-        })
+        });
+        if session.graph.spread == Spread(1.0) && !session.graph.spread_set {
+            session.graph.spread = Spread::default();
+        }
+        session
     }
 
     pub fn save(&self, root: &Path) -> Result<()> {

@@ -633,7 +633,7 @@ mod tests {
     /// the threads end with the sender.
     #[test]
     fn the_thread_steps_draws_settles_and_ends() {
-        let worker = Worker::start(Spread::default());
+        let worker = Worker::start(Spread(1.0));
         worker.send(change(1, 3, 3, true));
         let first = frame(&worker);
         assert_eq!((first.generation, first.at.len()), (1, 3));

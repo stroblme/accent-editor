@@ -1011,9 +1011,16 @@ impl GraphView {
         );
     }
 
+    /// At `zoom`, canvas point `at` staying where it is. A large graph's fit is below the smallest
+    /// zoom, and is the smallest one then, so a step out from there never zooms in.
     fn zoom_to(&self, zoom: f64, at: [f64; 2]) {
+        let least = crate::zoom::MIN_SCALE;
+        let zoom = match zoom < least {
+            true => zoom.max(self.fitted().zoom.min(least)),
+            false => crate::zoom::clamp_scale(zoom),
+        };
         let mut camera = self.camera();
-        camera.zoom_at(crate::zoom::clamp_scale(zoom), at);
+        camera.zoom_at(zoom, at);
         self.set_camera(camera);
     }
 

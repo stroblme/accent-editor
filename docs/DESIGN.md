@@ -2212,11 +2212,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **The layout is a live force layout** worked out off the main loop (user decision 2026-11-21), so the nodes settle as they are watched, a dragged node pulls its neighbours along and what a click adds slides out of the node clicked.
   A dragged node is held only while the pointer holds it, and settles back with the rest once let go, however long it was held.
   With animations off the settled layout shows at once, and a drag moves the one node until it is let go.
-- **Spread sets how far apart the nodes settle**, one slider from half d3's spacing to three times it in quarter steps, marked at d3's own (user decision 2026-11-22).
+- **Spread sets how far apart the nodes settle**, one slider from half d3's spacing to three times it in quarter steps (user decision 2026-11-22).
+  It is marked at its default, two and a half times d3's, which a vault left at d3's own while that was the default takes too (user decision 2026-12-28).
   A link's length grows with it and the push between nodes with its square, so the layout keeps its shape and only the room between its nodes changes, and the nodes move to the new spacing as the slider moves.
 - Dragging the background or with the middle button pans, and so do the wheel and the touchpad, while `Ctrl+scroll`, a pinch and the zoom chords zoom as over a diagram (Zoom).
   Until the reader pans or zooms, the graph is kept fitted as it settles, never past 100 %, and the readout says Fit as an image's does.
   `Ctrl+0` fits it again at once.
+  A large graph's fit can be below the 10 % a diagram stops at, and is then as far as the graph zooms out.
   A fit keeps on the canvas the names the graph would show with nothing lit, so a name right of a node near the right edge reaches the canvas's edge but not past it, as long as the graph keeps at least half the zoom its nodes alone would fit at, and past that the nodes keep to the left and those names are cut at the right (user decision 2026-11-25).
   Which names those are follows only the graph and the canvas, so the pointer, the keyboard and a change of the file in front leave a fitted graph as it is.
   A fitted graph is fitted again to a canvas of a new size, and one the reader moved keeps what was in its middle in the middle at its zoom, both before the canvas is drawn at that size (user decision 2026-11-25).

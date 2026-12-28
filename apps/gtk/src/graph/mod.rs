@@ -44,7 +44,7 @@ const REFRESH: Duration = Duration::from_millis(300);
 const GRACE: Duration = Duration::from_millis(300);
 
 /// The spread slider's ends, from half d3's spacing to three times it, and the step it moves in,
-/// which keeps each value exact, the default's 1 among them.
+/// which keeps each value exact, the default among them.
 const SPREAD: (f64, f64, f64) = (0.5, 3.0, 0.25);
 
 pub(crate) fn is_key(key: &str) -> bool {
@@ -334,6 +334,7 @@ impl GraphTab {
             all: self.all.get(),
             shown: self.shown.get(),
             spread: Spread(self.spread.value() as f32),
+            spread_set: true,
             arrows: self.view.arrows(),
             roots: match self.started.get() {
                 true => self.view.graph().roots.clone(),

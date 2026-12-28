@@ -48,7 +48,7 @@ pub struct Spread(pub f32);
 
 impl Default for Spread {
     fn default() -> Self {
-        Spread(1.0)
+        Spread(2.5)
     }
 }
 
