@@ -13,6 +13,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::kernel::{host_root, on_host};
 use crate::{Error, Result};
 use serde_json::{Value, json};
 
@@ -521,10 +522,9 @@ impl External {
         if Path::new(&rel).is_absolute() {
             locked(&self.named).insert(rel.clone());
         }
-        let text = self
-            .text_of(&rel)
-            .ok()
-            .or_else(|| std::fs::read_to_string(&path).ok());
+        let text = self.text_of(&rel).ok().or_else(|| {
+            std::fs::read_to_string(on_host(host_root(), &path.to_string_lossy())).ok()
+        });
         Some(Location {
             range: match &text {
                 Some(text) => self.encoding.char_range(text, range),
