@@ -148,6 +148,7 @@ mod tests {
         assert_eq!(double(2), four());
     }
 
+    #[apply(traced!)]
     fn helper() {}
 
     mod slow {
@@ -168,6 +169,9 @@ mod tests {
 
     #[rstest]
     fn alone() {}
+
+    #[apply(shared::sizes)]
+    fn applied(size: usize) {}
 }
 "##;
     let at = |of: &str| {
@@ -195,9 +199,10 @@ mod tests {
         assert_eq!(at(line).as_deref(), Some("tests::valued"), "{line}");
     }
     assert_eq!(at("fn alone").as_deref(), Some("tests::alone"));
+    assert_eq!(at("fn applied").as_deref(), Some("tests::applied"));
     let tests = rust_tests(text).into_iter();
     let cases: Vec<String> = tests.filter(|t| t.cases).map(|t| t.path).collect();
-    assert_eq!(cases, ["tests::placed", "tests::valued"]);
+    assert_eq!(cases, ["tests::placed", "tests::valued", "tests::applied"]);
 }
 
 #[test]

@@ -209,7 +209,8 @@ pub struct RustTest {
 /// The tests of a Rust file, in their order.
 pub fn rust_tests(text: &str) -> Vec<RustTest> {
     static CASES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"#\[(?:[\w:]+::)?(?:case|values|files)\b").expect("a valid regex")
+        Regex::new(r"#\[(?:[\w:]+::)?(?:(?:case|values|files)\b|apply\([\w:]+\))")
+            .expect("a valid regex")
     });
     let masked = plain_attributes(&mask(Lang::Rust, text));
     let decls = decls(Lang::Rust, &masked, text);
@@ -888,9 +889,11 @@ fn one_line(header: &str) -> String {
     line
 }
 
-/// The attribute that makes a Rust function a test: `#[test]`, `#[tokio::test]`, `#[rstest]`.
-static RUST_TEST: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"#\[(?:[\w:]+::)?(?:test|rstest)\b").expect("a valid regex"));
+/// The attribute that makes a Rust function a test: `#[test]`, `#[tokio::test]`, `#[rstest]`, or
+/// rstest_reuse's `#[apply(shared)]`, which brings the cases of a template.
+static RUST_TEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"#\[(?:[\w:]+::)?(?:(?:test|rstest)\b|apply\([\w:]+\))").expect("a valid regex")
+});
 
 /// Whether the attributes or annotations before a declaration mark it a test.
 fn test_attr(lang: Lang, head: &str) -> bool {
