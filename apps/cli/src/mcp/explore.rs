@@ -156,6 +156,8 @@ struct Query {
     callers: bool,
     /// Whether it has words beside those names.
     plain: bool,
+    /// Whether it is a list of words and no sentence.
+    listed: bool,
     /// What stands above the answer: names that name nothing, and other files of a name.
     said: Vec<String>,
 }
@@ -185,8 +187,8 @@ struct Found {
     brief: usize,
     /// Byte offsets of the headings holding one.
     headings: Vec<usize>,
-    /// That of the first holding each of them.
-    titled: Option<usize>,
+    /// Those of the sections to show whole in a file the question names, in their order.
+    titled: Vec<usize>,
     /// Number of top files linked to or from this file, when at least two.
     near: usize,
     /// Whether the question names it beside other words, which are then asked of it first.
@@ -660,6 +662,7 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         q.names.iter_mut().for_each(|n| n.weak = false);
     }
     q.plain = plain;
+    q.listed = listed;
     let used = tokens.iter().any(|t| USES.contains(t));
     let alone = q.names.len() <= 2 && !plain && files.is_empty() && q.quoted.is_empty();
     let alone = alone && q.pins.is_empty() && q.tags.is_empty();
@@ -790,6 +793,16 @@ fn stem(word: &str) -> &str {
         .unwrap_or(word)
 }
 
+/// How many words `heading` has that a question asks with, `None` where it has any other.
+fn named_words(heading: &str, words: &[String]) -> Option<usize> {
+    let heading = heading.to_lowercase();
+    let mut said = (heading.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty() && !STOP.contains(w));
+    let asked = |w: &str| words.iter().any(|q| q == stem(w));
+    said.try_fold(0, |n, w| asked(w).then_some(n + 1))
+        .filter(|&n| n > 0)
+}
+
 /// Whether a term has code syntax, such as `links_from`, `Index::backlinks`, or `camelCase`; an
 /// abbreviation, `HTML`, has none.
 fn codey(token: &str) -> bool {
@@ -825,6 +838,17 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
                 let named = declared.iter().filter(|c| c.name.to_lowercase() == *word);
                 e.symbols.extend(named.cloned());
             }
+        }
+        if e.asked && q.listed && outlined(rel) {
+            // Its sections every word of whose heading is one of them, the longest named first. A
+            // sentence has such words by the way (`how does a note share a PDF`).
+            let text = s.text(rel).map(|t| t.text).unwrap_or_default();
+            let headings = Syntax::of(rel).analyze(&text).headings.into_iter();
+            let mut named: Vec<(usize, usize)> = headings
+                .filter_map(|h| Some((named_words(&h.text, &q.words)?, h.range.start)))
+                .collect();
+            named.sort_by_key(|(words, _)| std::cmp::Reverse(*words));
+            e.titled = named.into_iter().map(|(_, start)| start).collect();
         }
     }
     // A declaration named comes right after a file named.
@@ -938,8 +962,8 @@ fn rank(s: &Shared, q: &Query) -> Result<(Ranked, Vec<Seed>), String> {
                 let e = found.entry(h.rel_path).or_default();
                 e.score += 0.5 * h.words as f64 / q.words.len() as f64;
                 e.headings.push(h.byte_start as usize);
-                if h.words >= q.words.len() {
-                    e.titled = e.titled.or(Some(h.byte_start as usize));
+                if h.words >= q.words.len() && e.titled.is_empty() {
+                    e.titled.push(h.byte_start as usize);
                 }
             }
         }
@@ -1326,8 +1350,18 @@ fn card(
     } else {
         ranked.truncate(f.brief);
     }
-    let lines: BTreeSet<usize> = ranked.iter().copied().collect();
     let all: Vec<&str> = text.lines().collect();
+    // The sections asked of a file by their headings come before its passages.
+    let titled: Vec<RangeInclusive<usize>> = (f.titled.iter().filter(|_| f.asked))
+        .map(|&byte| {
+            let start = line_of(byte);
+            let next = heads.iter().find(|&&h| h > start);
+            start..=next.map_or(all.len(), |h| h - 1)
+        })
+        .collect();
+    let lines: BTreeSet<usize> = (titled.iter().cloned().flatten())
+        .chain(ranked.iter().copied())
+        .collect();
     let fence = "`".repeat(longest_tick_run(&text).max(2) + 1);
     let cut = |at: usize| {
         let of = all.len();
@@ -1364,15 +1398,6 @@ fn card(
             let ranges = match none {
                 true if f.brief > 0 => entry(&heads, &ranked),
                 true => {
-                    // The section asked of a file by its heading comes before its passages.
-                    let start = f.titled.filter(|_| f.asked).map(line_of);
-                    let end = |start| {
-                        heads
-                            .iter()
-                            .find(|&&h| h > start)
-                            .map_or(all.len(), |h| h - 1)
-                    };
-                    let titled = start.map(|start| start..=end(start));
                     let others = shown_lines(&all, &heads, &ranked);
                     titled.into_iter().chain(others).collect()
                 }

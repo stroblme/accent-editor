@@ -591,6 +591,15 @@ fn explore_asks_the_words_of_the_file_named_first() {
         section("a glaze runs in the kiln at cone nine")
     );
     write("note.md", &note).unwrap();
+    let rules: String = (0..60)
+        .map(|i| format!("a rule {i} of gestures\n"))
+        .collect();
+    let screen = "The start screen has a kiln in its table.\n\n".repeat(40);
+    let rules = format!("# Rules\n\n## Gestures\n{rules}\n## Kiln and screen\n{screen}");
+    write("rules.md", &rules).unwrap();
+    let long = format!("# Long\n\n## Preview\n{}", "It scrolls.\n\n".repeat(900));
+    let long = format!("{long}\n## Other\nWhy the preview fires the kiln at cone nine.\n");
+    write("long.md", &long).unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
     let mut said = |query: &str| c.call("explore", json!({ "query": query })).0.remove(0);
@@ -608,6 +617,14 @@ fn explore_asks_the_words_of_the_file_named_first() {
         answer.contains("\ta glaze runs in the kiln at cone nine\n"),
         "{answer}"
     );
+    // The sections it names come whole, however little of the question each holds.
+    let answer = said("rules.md start screen kiln gestures table");
+    let rows: Vec<&str> = answer.lines().filter(|l| l.contains("a rule")).collect();
+    assert_eq!(rows.len(), 60, "{answer}");
+    assert!(answer.contains("\n4\ta rule 0 of gestures\n"), "{answer}");
+    // A sentence has such words by the way, and its best passage comes before their sections.
+    let answer = said("long.md why does the preview fire the kiln at cone nine");
+    assert!(answer.contains("\tWhy the preview fires"), "{answer}");
     c.close();
 }
 
