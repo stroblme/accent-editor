@@ -501,11 +501,13 @@ methods! {
     /// [`rescan`](Vault::rescan) scans the whole vault.
     rescan_dir(dir: ref str) -> ();
     search(query: ref str, limit: val usize, include_ignored: val bool) -> Vec<SearchHit>;
-    /// [`search`](Vault::search) with the links the `hidden` files write counted by no
-    /// qualifier: MCP's, which shows no file a symlink brings in from outside.
-    search_hiding(
+    /// [`search`](Vault::search) a row a line, every line of a file with `whole`, and the links
+    /// the `hidden` files write counted by no qualifier: MCP's, which shows no file a symlink
+    /// brings in from outside (`Index::search_lines`).
+    search_lines(
         query: ref str,
         limit: val usize,
+        whole: val bool,
         include_ignored: val bool,
         hidden: ref [String],
     ) -> Vec<SearchHit>;

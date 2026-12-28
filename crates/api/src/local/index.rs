@@ -59,19 +59,19 @@ impl Local {
         Ok(self.supersede(|index| index.search(query, limit, include_ignored))?)
     }
 
-    /// [`search`](Self::search) with the links the `hidden` files write counted by no qualifier
-    /// ([`Index::search_hiding`]), waiting for the connection as [`saved_search`](Self::saved_search)
+    /// [`Index::search_lines`], waiting for the connection as [`saved_search`](Self::saved_search)
     /// does: an agent asks several at once and wants every answer.
-    pub fn search_hiding(
+    pub fn search_lines(
         &self,
         query: &str,
         limit: usize,
+        whole: bool,
         include_ignored: bool,
         hidden: &[String],
     ) -> Result<Vec<SearchHit>> {
         Ok(self
             .searcher()
-            .search_hiding(query, limit, include_ignored, hidden)?)
+            .search_lines(query, limit, whole, include_ignored, hidden)?)
     }
 
     /// See [`Index::qualifier_sources`].
@@ -218,7 +218,7 @@ impl Local {
     }
 
     /// Ranked as [`search`](Self::search) is, on the search connection, waiting for it as
-    /// [`search_hiding`](Self::search_hiding) does.
+    /// [`search_lines`](Self::search_lines) does.
     pub fn rank_files(
         &self,
         words: &[String],
@@ -696,7 +696,7 @@ mod tests {
                         "calls" => local
                             .mentions("ferris", accent_core::code::Lang::Rust, true, 5)
                             .map(drop),
-                        "text" => local.search_hiding("ferris", 5, false, &[]).map(drop),
+                        "text" => local.search_lines("ferris", 5, false, false, &[]).map(drop),
                         _ => local.search("ferris", 5, false).map(drop),
                     }
                 })

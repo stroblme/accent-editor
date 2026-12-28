@@ -31,7 +31,7 @@ struct SearchArgs {
     /// files, newest first, each with no line and an empty snippet. For files about several
     /// words in any order, use `explore`.
     query: String,
-    /// Maximum rows: 20 by default, up to 100. Each row is one occurrence.
+    /// Maximum rows: 20 by default, up to 100. Each row is one line holding the text.
     limit: Option<usize>,
     /// Include files ignored by Git.
     include_ignored: Option<bool>,
@@ -313,11 +313,12 @@ impl Server {
     }
 
     /// Full-text search over the vault's indexed files for one text, its files best first. Each
-    /// row is one occurrence of it: the file, its title, the 1-based line, and a snippet with the
-    /// occurrence marked between « and ». A PDF's rows are its pages instead, one a page holding a
-    /// match, with the 1-based `page` and no line. A file lists its first few, `more` on its last
-    /// row counting the others, and a second text says so where the limit left rows out. A
-    /// qualifier that cannot be read is an error saying what it takes.
+    /// row is one line holding it: the file, its title, the 1-based line, and a snippet with the
+    /// first occurrence there marked between « and ». A PDF's rows are its pages instead, one a
+    /// page holding a match, with the 1-based `page` and no line. A file lists its first few,
+    /// `more` on its last row counting the others, and every one where no other file holds the
+    /// text, and a second text says so where the limit left rows out. A qualifier that cannot be
+    /// read is an error saying what it takes.
     #[tool(annotations(read_only_hint = true))]
     async fn search_notes(
         &self,
@@ -336,11 +337,18 @@ impl Server {
                 .filter(|rel| !s.shown(rel))
                 .collect();
             // One more than is listed says whether the limit cut any.
-            let mut hits = s.first_shown(
-                limit + 1,
-                |n| s.vault.search_hiding(&a.query, n, ignored, &hidden).map_err(fail),
-                |h| &h.rel_path,
-            )?;
+            let rows = |whole| {
+                s.first_shown(
+                    limit + 1,
+                    |n| s.vault.search_lines(&a.query, n, whole, ignored, &hidden).map_err(fail),
+                    |h| &h.rel_path,
+                )
+            };
+            let mut hits = rows(false)?;
+            // The few rows a file has leave room for others, so one alone lists all it holds.
+            if hits.last().is_some_and(|h| h.more > 0 && h.rel_path == hits[0].rel_path) {
+                hits = rows(true)?;
+            }
             let cut = hits.len() > limit;
             hits.truncate(limit);
             let rows: Vec<Value> = hits

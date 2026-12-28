@@ -46,16 +46,32 @@ impl Index {
         limit: usize,
         include_ignored: bool,
     ) -> Result<Vec<SearchHit>> {
-        self.search_hiding(query, limit, include_ignored, &[])
+        self.rows(query, (limit, PER_FILE), false, include_ignored, &[])
     }
 
-    /// [`search`](Self::search) as a caller that shows only some files asks it: the links the
-    /// `hidden` files write count for no qualifier ([`qualifier_sources`](Self::qualifier_sources)
-    /// names those that would).
-    pub fn search_hiding(
+    /// [`search`](Self::search) as an agent asks it: a row is one line holding the text, whose
+    /// other occurrences there make no row of their own, and `whole` lists every line of a file
+    /// that `limit` leaves room for. The links the `hidden` files write, which it is not shown,
+    /// count for no qualifier ([`qualifier_sources`](Self::qualifier_sources) names those that
+    /// would).
+    pub fn search_lines(
         &self,
         query: &str,
         limit: usize,
+        whole: bool,
+        include_ignored: bool,
+        hidden: &[String],
+    ) -> Result<Vec<SearchHit>> {
+        let per_file = if whole { limit } else { PER_FILE };
+        self.rows(query, (limit, per_file), true, include_ignored, hidden)
+    }
+
+    /// The rows of both, at most `limit` and `per_file` of them a file.
+    fn rows(
+        &self,
+        query: &str,
+        (limit, per_file): (usize, usize),
+        by_line: bool,
         include_ignored: bool,
         hidden: &[String],
     ) -> Result<Vec<SearchHit>> {
@@ -78,7 +94,7 @@ impl Index {
                 if room == 0 {
                     return false;
                 }
-                let rows = phrase_hits(rel, title, body, &needle, 0, room.min(PER_FILE));
+                let rows = phrase_hits(rel, title, body, &needle, 0, room.min(per_file), by_line);
                 if !rows.is_empty() {
                     out.extend(rows);
                 } else if title.is_some_and(|t| needle.find(t, 0).is_some()) {
@@ -413,7 +429,7 @@ impl Index {
         // from the start of the note for every hit.
         let pdf = file_type(rel) == FileType::Pdf;
         let from = match pdf && from > 0 {
-            true => next_page(body, from),
+            true => past(body, from, '\x0c'),
             false => from,
         };
         let mut lines = Lines::new(body, pdf);
@@ -460,7 +476,7 @@ impl Index {
         cap: usize,
     ) -> Vec<SearchHit> {
         let needle = Needle::new(&query::free_text(query));
-        phrase_hits(rel, None, body, &needle, from, cap)
+        phrase_hits(rel, None, body, &needle, from, cap, false)
     }
 
     /// The files whose indexed body matches at all, in `rel_path` order: the bodies
@@ -603,8 +619,9 @@ impl<'a> Lines<'a> {
 
 /// Every occurrence of `needle` in `body` from byte `from` on as a hit of its own: the
 /// line it sits on, clipped the way an exact search clips one, with that occurrence marked in it.
-/// At most `cap` rows, the occurrences past that counted onto the last row. Empty where the body
-/// holds none, and the caller keeps a row for a title that holds it then.
+/// With `by_line` a line's first occurrence is the line's row, as a page's is in a PDF. At most
+/// `cap` rows, the occurrences past that counted onto the last row. Empty where the body holds
+/// none, and the caller keeps a row for a title that holds it then.
 ///
 /// A PDF's rows are its pages: the first occurrence on a page is its row, the next row is on a
 /// later page, and a `from` inside a page goes on from the next.
@@ -615,6 +632,7 @@ pub(super) fn phrase_hits(
     needle: &Needle,
     from: usize,
     cap: usize,
+    by_line: bool,
 ) -> Vec<SearchHit> {
     let mut out: Vec<SearchHit> = Vec::new();
     let pdf = file_type(rel) == FileType::Pdf;
@@ -625,12 +643,13 @@ pub(super) fn phrase_hits(
         from += 1;
     }
     if pdf && from > 0 {
-        from = next_page(body, from);
+        from = past(body, from, '\x0c');
     }
     // A zero-length match would never advance, so an empty query lists nothing rather than looping.
     while let Some((start, len)) = needle.find(body, from).filter(|&(_, len)| len > 0) {
         from = match pdf {
-            true => next_page(body, start),
+            true => past(body, start, '\x0c'),
+            false if by_line => past(body, start, '\n'),
             false => start + len,
         };
         if out.len() >= cap {
@@ -660,9 +679,10 @@ pub(super) fn phrase_hits(
     out
 }
 
-/// Where the page after the one holding byte `at` of a PDF's body starts, or the body's end.
-fn next_page(body: &str, at: usize) -> usize {
-    body[at..].find('\x0c').map_or(body.len(), |i| at + i + 1)
+/// Where what follows the next `end` at byte `at` of `body` or later starts, or the body's end: a
+/// PDF's next page by the form feed that ends one, a next line by its newline.
+fn past(body: &str, at: usize, end: char) -> usize {
+    body[at..].find(end).map_or(body.len(), |i| at + i + 1)
 }
 
 /// The slice of a matched line worth putting in a sidebar row, and where the match sits in it.

@@ -91,7 +91,7 @@ impl Index {
                 }
                 // On the first term the body holds, found as the check above found it.
                 let row = (needles.iter())
-                    .find_map(|needle| phrase_hits(&rel, None, &text, needle, 0, 1).pop());
+                    .find_map(|needle| phrase_hits(&rel, None, &text, needle, 0, 1, false).pop());
                 out.push(SearchHit {
                     title: title.clone(),
                     ..row.unwrap_or(SearchHit {

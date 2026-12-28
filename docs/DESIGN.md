@@ -329,7 +329,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Convert to Note writes the same note into the vault beside the book, with front matter (Ebook).
 - **MCP**: `accent-cli mcp` serves the shared core and index over stdio while the app is closed; writes reach an open window through the shared index.
   Its tools include `explore`, reads, `render_diagram` and etag-checked writes; `--read-only` omits mutation tools.
-  `search_notes` gives a PDF's rows a 1-based `page` and no line, one a page, and `accent-cli search` writes one as `paper.pdf#page=12`.
+  `search_notes` gives a row a line holding the text, the first few of each file and all of a file that alone holds it, up to the limit.
+  It gives a PDF's rows a 1-based `page` and no line, one a page, and `accent-cli search` writes one as `paper.pdf#page=12`.
   Both read the Search pane's query language (Architecture, A query is one text and qualifiers), its grammar in the tool's description, and a qualifier they cannot read is the tool's error. Qualifiers alone give rows with no line and an empty snippet.
   `search_notes` says in a second text when its `limit` left rows out, and a file's last row counts in `more` the occurrences past the few it lists, so an agent never takes a cut list for a whole one.
   `read_note` and `explore` read a PDF as the text the index holds of it, each page under a `--- page N ---` line (1-based), without an etag; a PDF it holds none of, scanned or not read yet, says so.

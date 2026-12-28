@@ -127,7 +127,7 @@ impl Index {
     /// The files besides its own rows whose links `query`'s qualifiers read: the note a
     /// `linked-from:` target names, and for `has:highlights` every file quoting a PDF's
     /// highlight. A caller that shows only some files passes those it does not to
-    /// [`search_hiding`](Self::search_hiding).
+    /// [`search_lines`](Self::search_lines).
     pub fn qualifier_sources(&self, query: &str) -> Result<Vec<String>> {
         let q = query::parse(query, &chrono::Local::now())?;
         let mut out: Vec<String> = Vec::new();

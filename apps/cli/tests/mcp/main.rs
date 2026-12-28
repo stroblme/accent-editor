@@ -881,18 +881,32 @@ fn search_qualifiers_read_only_the_links_of_files_it_shows() {
 fn an_answer_that_leaves_something_out_says_so() {
     let scratch = Scratch::new("cut");
     let write = |rel: &str, text: &str| std::fs::write(scratch.dir.join("vault").join(rel), text);
-    write("many.md", &"medlar\n".repeat(7)).unwrap();
+    write("many.md", &"medlar, medlar\n".repeat(7)).unwrap();
+    write("one.md", "a medlar\n").unwrap();
     write("twice.md", "# Notes\nfirst\n# Else\n# Notes\nsecond\n").unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
     let (said, _) = c.call("search_notes", json!({"query": "medlar"}));
-    let rows: Value = serde_json::from_str(&said[0]).unwrap();
-    assert_eq!(
-        (said.len(), &rows[0]["more"]),
-        (1, &Value::Null),
-        "{said:?}"
-    );
-    assert_eq!(rows.as_array().unwrap().last().unwrap()["more"], 2);
+    // The lines of each file listed, and how many more its last row says it has.
+    let rows = |said: &[String]| -> Vec<(String, Vec<u64>, Value)> {
+        let rows: Vec<Value> = serde_json::from_str(&said[0]).unwrap();
+        (rows.chunk_by(|a, b| a["path"] == b["path"]))
+            .map(|rows| {
+                let lines = rows.iter().map(|r| r["line"].as_u64().unwrap()).collect();
+                let path = rows[0]["path"].as_str().unwrap().to_string();
+                (path, lines, rows.last().unwrap()["more"].clone())
+            })
+            .collect()
+    };
+    let mut listed = rows(&said);
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    let many = ("many.md".to_string(), vec![1, 2, 3, 4, 5], json!(2));
+    let one = ("one.md".to_string(), vec![1], Value::Null);
+    assert_eq!((listed, said.len()), (vec![many, one], 1));
+    // One file alone has every row the limit leaves.
+    let (said, _) = c.call("search_notes", json!({"query": "medlar path:many"}));
+    let many = ("many.md".to_string(), (1..=7).collect(), Value::Null);
+    assert_eq!((rows(&said), said.len()), (vec![many], 1));
     let (said, _) = c.call("search_notes", json!({"query": "medlar", "limit": 2}));
     assert!(said[1].contains("the limit of 2 rows"), "{said:?}");
 
