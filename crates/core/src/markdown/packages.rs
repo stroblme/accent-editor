@@ -129,16 +129,19 @@ fn symbol(name: &str) -> Option<String> {
 
 /// The siunitx command `\name`: its numbers, one, a range's two or a list's, each before its unit
 /// where it takes one. Its options are read past, which set the same number and unit otherwise, but
-/// for those that say what is read: `sticky-per`, under which `\per` divides by all that follows,
-/// and `input-ignore` and its like.
+/// for `per-mode`, which sets the unit as [`divided`] does, and those that say what is read:
+/// `sticky-per`, under which `\per` divides by all that follows, and `input-ignore` and its like.
 fn quantity<'a>(name: &str, after: &'a str) -> Option<(String, &'a str)> {
     let (options, after) = optional(after).unwrap_or(("", after));
     if ["sticky-per", "input-"].iter().any(|o| options.contains(o)) {
         return None;
     }
+    let mut set = options.split(',').filter_map(|o| o.split_once('='));
+    let mode = set.rfind(|(key, _)| key.trim() == "per-mode");
+    let mode = mode.map_or("", |(_, mode)| mode.trim_matches([' ', '{', '}']));
     let (arg, mut rest) = argument(after)?;
     let (numbers, last) = match name {
-        "unit" | "si" => return Some((units(arg)?, rest)),
+        "unit" | "si" => return Some((units(arg, mode)?, rest)),
         "ang" => return Some((angle(arg)?, rest)),
         _ if name.ends_with("range") => {
             let (to, after) = argument(rest)?;
@@ -154,7 +157,12 @@ fn quantity<'a>(name: &str, after: &'a str) -> Option<(String, &'a str)> {
         rest = after;
         // siunitx sets an angle's units close.
         let close = ["\\degree", "\\arcminute", "\\arcsecond", "°"].contains(&arg.trim());
-        unit = format!("{}{}", if close { "" } else { "\\," }, units(arg)?);
+        let set = units(arg, mode)?;
+        unit = match set.strip_prefix("1\\mathord{/}") {
+            // `1.99/kg`, the number over the unit.
+            Some(under) => format!("\\mathord{{/}}{under}"),
+            None => format!("{}{set}", if close { "" } else { "\\," }),
+        };
     }
     let mut out = String::new();
     for (i, n) in numbers.iter().enumerate() {
@@ -282,10 +290,11 @@ static UNIT: LazyLock<Regex> = LazyLock::new(|| {
 /// A unit of siunitx's macros, as `\kilo\gram\per\second\squared`, what `\per` divides by as a
 /// negative power, or one written out, as `kg.m/s^2`, printed as it stands with each `.` and `~` a
 /// product. Two written side by side are not read: TeX drops the space of `kg m`, which would
-/// print kgm.
-fn units(arg: &str) -> Option<String> {
+/// print kgm. Macros alone are set by `mode`, siunitx's `per-mode`.
+fn units(arg: &str, mode: &str) -> Option<String> {
     let mut out = String::new();
     let (mut rest, mut open, mut macros) = (arg.trim(), 0, true);
+    let mut terms = Some(Vec::new());
     while !rest.is_empty() {
         let c = UNIT.captures(rest)?;
         rest = &rest[c[0].len()..];
@@ -306,10 +315,9 @@ fn units(arg: &str) -> Option<String> {
             true => symbol(part(&c, 8))?,
             false => format!("{}{}", part(&c, 7), part(&c, 9)),
         };
-        out += &format!(
-            "\\mathrm{{{}{name}}}",
-            listed(PREFIXES, part(&c, 6)).unwrap_or("")
-        );
+        let prefix = listed(PREFIXES, part(&c, 6)).unwrap_or("");
+        let unit = format!("\\mathrm{{{prefix}{name}}}");
+        out += &unit;
         let powers = [4, 5, 10, 11, 12].map(|i| match part(&c, i) {
             "\\square" | "\\squared" => "2",
             "\\cubic" | "\\cubed" => "3",
@@ -329,11 +337,45 @@ fn units(arg: &str) -> Option<String> {
         if !power.is_empty() {
             out += &format!("^{{{power}}}");
         }
+        let alone = is_macro && [1, 2, 13].iter().all(|&i| part(&c, i).is_empty());
+        terms = terms.filter(|_| alone).map(|mut terms| {
+            terms.push((unit, power));
+            terms
+        });
         out += part(&c, 13);
         open += part(&c, 2).len();
         open = open.checked_sub(part(&c, 13).len())?;
     }
-    (!out.is_empty() && open == 0).then_some(out)
+    if out.is_empty() || open > 0 {
+        return None;
+    }
+    Some(terms.and_then(|t| divided(&t, mode)).unwrap_or(out))
+}
+
+/// `terms`, units and their powers, with those to a negative one under a bar or after a slash, as
+/// the `per-mode` `mode` says: a slash for each, or one before them all, in brackets where they are
+/// several. `None` for any other, siunitx's default among them, which sets the powers as they are.
+fn divided(terms: &[(String, String)], mode: &str) -> Option<String> {
+    let (under, over): (Vec<_>, Vec<_>) = terms.iter().partition(|(_, n)| n.starts_with('-'));
+    let set = |terms: Vec<&(String, String)>| -> Vec<String> {
+        let power = |n: &str| match n.trim_start_matches('-') {
+            "" | "1" => String::new(),
+            n => format!("^{{{n}}}"),
+        };
+        let terms = terms.iter();
+        terms.map(|(unit, n)| unit.clone() + &power(n)).collect()
+    };
+    let (over, under) = (set(over).join("\\,"), set(under));
+    let over = if over.is_empty() { "1" } else { &over };
+    Some(match (mode, under.len()) {
+        (_, 0) => return None,
+        ("fraction", _) => format!("\\frac{{{over}}}{{{}}}", under.join("\\,")),
+        ("symbol", 2..) => format!("{over}\\mathord{{/}}({})", under.join("\\,")),
+        ("symbol" | "repeated-symbol", _) => {
+            format!("{over}\\mathord{{/}}{}", under.join("\\mathord{/}"))
+        }
+        _ => return None,
+    })
 }
 
 // mhchem
@@ -892,6 +934,44 @@ mod tests {
             (
                 r"\qtylist{1;2}{\volt}",
                 r"{1\,\mathrm{V}\text{ and }2\,\mathrm{V}}",
+            ),
+            // `per-mode`, by the examples of siunitx's manual, every positive power first.
+            (
+                r"\unit[per-mode = symbol]{\joule\per\mole\per\kelvin}",
+                r"{\mathrm{J}\mathord{/}(\mathrm{mol}\,\mathrm{K})}",
+            ),
+            (
+                r"\unit[per-mode=symbol]{\metre\per\second\squared}",
+                r"{\mathrm{m}\mathord{/}\mathrm{s}^{2}}",
+            ),
+            (
+                r"\unit[per-mode = repeated-symbol]{\joule\per\mole\per\kelvin}",
+                r"{\mathrm{J}\mathord{/}\mathrm{mol}\mathord{/}\mathrm{K}}",
+            ),
+            (
+                r"\unit[per-mode = {fraction}, sep = x]{\ampere\per\mole\second}",
+                r"{\frac{\mathrm{A}\,\mathrm{s}}{\mathrm{mol}}}",
+            ),
+            (
+                r"\unit[per-mode = symbol]{\per\second}",
+                r"{1\mathord{/}\mathrm{s}}",
+            ),
+            (
+                r"\qty[per-mode = symbol]{1.99}{\per\kilogram}",
+                r"{1.99\mathord{/}\mathrm{kg}}",
+            ),
+            (
+                r"\qty[per-mode = fraction]{5}{\per\second}",
+                r"{5\,\frac{1}{\mathrm{s}}}",
+            ),
+            (
+                r"\unit[per-mode = power]{\metre\per\second}",
+                r"{\mathrm{m}\,\mathrm{s}^{\mathord{−}1}}",
+            ),
+            // Written out it stands as it is.
+            (
+                r"\unit[per-mode = fraction]{m/s}",
+                r"{\mathrm{m}\mathord{/}\mathrm{s}}",
             ),
         ]);
         refuses(&[
