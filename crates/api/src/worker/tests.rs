@@ -1899,6 +1899,31 @@ fn a_watched_unindexed_folder_is_relisted_and_never_indexed() {
     worker.join().unwrap();
 }
 
+/// The index keeps an opened file the walk leaves out once its tab is closed, and has no row for its
+/// folder, where it reads as a symlink: that must not keep the folder watched.
+#[test]
+fn an_opened_file_s_folder_is_watched_only_while_it_is_asked_for() {
+    let vault = tempfile::tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    std::fs::write(root.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir(root.join("build")).unwrap();
+    std::fs::write(root.join("build/out.md"), "out\n").unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut index = Index::open(&cache.path().join("index.db")).unwrap();
+    index.keep_opened(&root, "build/out.md").unwrap();
+
+    let (tx, _rx) = channel();
+    let (mut watcher, mut links) = (None, Default::default());
+    let mut watched = |unindexed: &[&str]| {
+        let asked = unindexed.iter().map(|dir| dir.to_string()).collect();
+        super::watch(&mut watcher, &index, &root, &[], &asked, &mut links, &tx).unwrap();
+        let dirs = watcher.as_ref().unwrap().dirs();
+        dirs.contains(&root.join("build"))
+    };
+    assert!(watched(&["build"]));
+    assert!(!watched(&[]), "the closed file's folder is still watched");
+}
+
 /// Verify git events and exclusion replies are processed during the first
 /// large scan, avoiding a blocked caller's remote deadline. Queue both
 /// before the worker starts to ensure they arrive during scanning.

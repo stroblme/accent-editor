@@ -106,6 +106,8 @@ pub struct Tree {
     cache: Rc<RefCell<HashMap<String, gio::ListStore>>>,
     /// What keeps the listings the index does not walk fresh. See [`watch_unindexed`].
     watches: Watches,
+    /// See [`Hooks::on_unlisted`].
+    on_unlisted: Rc<dyn Fn(&str)>,
     asked: Asked,
     shape: Shaped,
     /// The root's [`Landed`](listing::Landed), which tells the empty page the host has answered.
@@ -295,6 +297,7 @@ impl Tree {
                 self.shape.clone(),
             );
             let (model, outside) = (self.model.clone(), self.outside.clone());
+            let on_unlisted = self.on_unlisted.clone();
             let dir = dir.clone();
             glib::spawn_future_local(async move {
                 let there = crate::work::off_thread("tree", {
@@ -323,8 +326,7 @@ impl Tree {
                     Some(Ok(false)) => {
                         cache.borrow_mut().remove(&dir);
                         if watches.borrow_mut().remove(&dir) {
-                            let dirs = vec![dir];
-                            gio::spawn_blocking(move || vault.unwatch_unindexed(&dirs));
+                            on_unlisted(&dir);
                         }
                     }
                     // No answer is not an answer that it is gone. A reconnect's reindex arrives
@@ -336,6 +338,11 @@ impl Tree {
                 }
             });
         }
+    }
+
+    /// Whether it lists `dir`, a folder the index does not walk, and so needs its watch.
+    pub fn watches(&self, dir: &str) -> bool {
+        self.watches.borrow().contains(dir)
     }
 
     /// The selected row.
@@ -888,6 +895,8 @@ pub struct Hooks {
     pub foreign: Rc<dyn Fn() -> bool>,
     /// Rows from another window's tree dropped: their paths, the folder and the move flag.
     pub on_carry: Rc<dyn Fn(Vec<String>, String, bool)>,
+    /// A folder the index does not walk is gone and listed no more, so its watch may go too.
+    pub on_unlisted: Rc<dyn Fn(&str)>,
 }
 
 /// A row opened: its kind, its file key and the double-click flag.
@@ -929,6 +938,7 @@ pub fn build(
         on_append: appends,
         foreign,
         on_carry,
+        on_unlisted,
     } = hooks;
     let carries = Carry {
         foreign,
@@ -1096,6 +1106,7 @@ pub fn build(
         sort,
         cache,
         watches,
+        on_unlisted,
         asked,
         shape,
         landed,

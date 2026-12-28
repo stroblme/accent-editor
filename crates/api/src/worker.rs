@@ -1611,9 +1611,15 @@ fn watch(
     // for it unless that folder is watched already under its vault name: a second name for one
     // folder would rename the first's news. The worker routes the news back ([`Worker::apply_linked`]).
     links.clear();
-    let linked = index.symlinked_files(root).unwrap_or_else(|e| {
+    let mut linked = index.symlinked_files(root).unwrap_or_else(|e| {
         tracing::warn!("listing the symlinked files to watch: {e:#}");
         Vec::new()
+    });
+    // An opened file the walk leaves out keeps its row once closed, and in a folder without one it
+    // reads as a symlink: heard of while that folder is watched, and no longer.
+    linked.retain(|(rel, _)| {
+        let dir = parent_dir(rel);
+        dir.is_empty() || unindexed.contains(dir) || !matches!(index.get_file(dir), Ok(None))
     });
     if !linked.is_empty() {
         let mut seen = index.dir_canonicals().unwrap_or_default();

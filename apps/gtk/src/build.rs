@@ -583,6 +583,11 @@ fn build_sidebar(app: &Rc<App>, rows: &gio::ListStore, vault: &Arc<Vault>) {
                     }
                 }
             )),
+            on_unlisted: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |dir: &str| app.unwatch_folder(dir)
+            )),
         },
     );
     // The tree owns its scroller now, wrapped in a box the context menu can parent itself to.

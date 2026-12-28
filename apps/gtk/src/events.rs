@@ -129,7 +129,8 @@ impl App {
     /// `key` although it may not walk there ([`Vault::keep_opened`](accent_api::Vault::keep_opened)).
     ///
     /// Gitignored and dependency files need [`Event::UnindexedChanged`] to follow external edits.
-    /// Indexed folders stay with the worker; one-level watches last for the window's lifetime.
+    /// Indexed folders stay with the worker; a one-level watch lasts until nothing needs it
+    /// ([`unwatch_folder`](Self::unwatch_folder)).
     pub(crate) fn watch_folder_of(&self, key: &str) {
         let Some(vault) = self.vault().cloned() else {
             return;
@@ -163,6 +164,7 @@ impl App {
         if doc::is_loose_key(key) || open(self, key) {
             return;
         }
+        self.unwatch_folder(parent_dir(key));
         let (weak, key) = (Rc::downgrade(self), key.to_string());
         glib::spawn_future_local(async move {
             let asked = key.clone();
@@ -173,6 +175,34 @@ impl App {
             // Opened again meanwhile, its new watch may be the one let go of.
             if let Some(app) = weak.upgrade().filter(|app| open(app, &key)) {
                 app.watch_folder_of(&key);
+            }
+        });
+    }
+
+    /// Let go of the watch on `dir`, which the index does not walk, once neither the file of a tab
+    /// is in it nor the tree lists it.
+    pub(crate) fn unwatch_folder(self: &Rc<Self>, dir: &str) {
+        let needed = |app: &App, dir: &str| {
+            let in_it = |key: String| !doc::is_loose_key(&key) && parent_dir(&key) == dir;
+            app.tree.get().is_some_and(|tree| tree.watches(dir))
+                || app.docs().iter().filter_map(Doc::file).any(in_it)
+        };
+        let Some(vault) = self.vault().cloned() else {
+            return;
+        };
+        if dir.is_empty() || needed(self, dir) {
+            return;
+        }
+        let (weak, dirs) = (Rc::downgrade(self), vec![dir.to_string()]);
+        glib::spawn_future_local(async move {
+            let (asked, on) = (dirs.clone(), vault.clone());
+            let unwatch = move || on.unwatch_unindexed(&asked);
+            if let Some(Err(e)) = crate::work::off_thread("letting go", unwatch).await {
+                tracing::debug!("letting go of a folder: {e:#}");
+            }
+            // Needed again meanwhile, its new watch may be the one let go of.
+            if weak.upgrade().is_some_and(|app| needed(&app, &dirs[0])) {
+                gio::spawn_blocking(move || vault.watch_unindexed(&dirs));
             }
         });
     }

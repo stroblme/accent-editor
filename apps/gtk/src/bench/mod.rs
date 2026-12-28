@@ -581,6 +581,7 @@ use user_commands::bench_commands;
 ///   (`retype::bench_retype`). Saves: a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_UNFOLD=<rel>,<rel>,…`: folder expansion; `race:<dir>`,
 ///   `renew:<dir>`, `again:<dir>` and `tab:<rel>`: external unindexed changes;
+///   `closed:<dir>`: whether the folder of closed tabs is still watched;
 ///   `down:<rel>`: a remote tab's file rewritten while the link is down.
 ///   Changing modes write files; use a scratch vault.
 /// - `ACCENT_BENCH_MOVE=<rel>,<rel>,…`: Move to… dialogs and refusal cases.

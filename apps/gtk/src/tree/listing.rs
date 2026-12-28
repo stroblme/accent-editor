@@ -276,8 +276,9 @@ pub(super) type Watches = Rc<RefCell<HashSet<String>>>;
 /// Watch unindexed `dir` while the tree retains its listing.
 ///
 /// Gitignored folders need one-level watches to show external build output without reopening.
-/// Child models and watches last with the window, even when collapsed. The vault watches
-/// where files live, including remote hosts; debounced
+/// Child models last with the window, even when collapsed, and so does their need of a watch, which
+/// a tab on a file in the folder may have too (`App::unwatch_folder`). The vault watches where files
+/// live, including remote hosts; debounced
 /// [`Event::UnindexedChanged`](accent_api::Event::UnindexedChanged) refreshes listings.
 /// Dependency trees such as node_modules remain unwatched to avoid huge watch sets.
 pub(super) fn watch_unindexed(watches: &Watches, vault: &Arc<Vault>, dir: &str) {

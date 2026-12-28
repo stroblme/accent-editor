@@ -989,6 +989,24 @@ drill_tasks() {
 	expect tasks tasks
 }
 
+# The watch on a gitignored folder ends with the last of the tabs and tree rows that need it, and
+# outlasts the folder itself while a tab does (DESIGN.md, Files).
+drill_unwatched() {
+	mkdir -p "$vault/build/deep"
+	echo 'build/' >"$vault/.gitignore"
+	echo a >"$vault/build/deep/a.txt"
+	echo b >"$vault/build/deep/b.txt"
+	launch 60 ACCENT_BENCH_UNFOLD=closed:build/deep >"$dir/unwatched"
+	has "$dir/unwatched" \
+		"bench unfold_closed before watched=false" \
+		"bench unfold_closed two_tabs watched=true" \
+		"bench unfold_closed one_tab watched=true" \
+		"bench unfold_closed again watched=true" \
+		"bench unfold_closed no_tab watched=false" \
+		"bench unfold_closed tree watched=true" \
+		"bench unfold_closed made_again watched=true"
+}
+
 # A notebook's and a diagram's saves and reloads, a fresh tab a case. An answer to the conflict
 # dialog holds the main loop for no write, so its `held_ms` stays under a second and is left out
 # of what is compared.

@@ -995,7 +995,8 @@ pub(super) fn bench_watch(app: &Rc<App>, arg: &str) {
 /// `ACCENT_BENCH_UNFOLD=<rel>,…` expands paths level by level and reports children.
 /// `race:<rel_ignored_dir>` opens a newly created child while indexing runs, then writes another
 /// file before its watch lands; report both after catching up. External writes occur on the host
-/// remotely. `reload:<rel_dir>` runs [`bench_unfold_reload`].
+/// remotely. `reload:<rel_dir>` runs [`bench_unfold_reload`], `closed:<rel_dir>`
+/// [`bench_unfold_closed`].
 pub(super) fn bench_unfold(app: &Rc<App>, arg: &str) {
     if arg.contains(':') {
         scratch_only(app, "ACCENT_BENCH_UNFOLD");
@@ -1017,6 +1018,9 @@ pub(super) fn bench_unfold(app: &Rc<App>, arg: &str) {
     }
     if let Some(dir) = arg.strip_prefix("reload:") {
         return bench_unfold_reload(app, dir);
+    }
+    if let Some(dir) = arg.strip_prefix("closed:") {
+        return bench_unfold_closed(app, dir);
     }
     let (app, dirs) = (
         app.clone(),
@@ -1117,6 +1121,68 @@ fn bench_unfold_again(app: &Rc<App>, dir: &str) {
         println!("bench unfold_again opened {:?}", listed(tree, &dir));
         bench_quit(&app);
     });
+}
+
+/// `=closed:<rel_dir>`: whether accent watches a folder the index does not walk, as the tabs on its
+/// `a.txt` and `b.txt` open and close, one of them closed and opened again at once, then with the
+/// tree listing it too, and last as it is removed and made again under a tab.
+fn bench_unfold_closed(app: &Rc<App>, dir: &str) {
+    let (app, dir) = (app.clone(), dir.to_string());
+    glib::spawn_future_local(async move {
+        until("unfold_closed", "reconciled", WAIT, || app.reconciled.get()).await;
+        let path = app.root().join(&dir);
+        let (a, b) = (format!("{dir}/a.txt"), format!("{dir}/b.txt"));
+        let close = |rel: &str| {
+            if let Some(doc) = app.doc_for(rel) {
+                app.close_page(doc.page());
+            }
+        };
+        let open = async |rel: &str| {
+            opened_tab(&app, "unfold_closed", rel, 10_000).await;
+        };
+        // Past the round trips a tab's opening and closing make, and the watcher's debounce.
+        let say = async |step: &str| {
+            glib::timeout_future(Duration::from_millis(1500)).await;
+            println!("bench unfold_closed {step} watched={}", watched(&path));
+        };
+        say("before").await;
+        open(&a).await;
+        open(&b).await;
+        say("two_tabs").await;
+        close(&a);
+        say("one_tab").await;
+        close(&b);
+        open(&b).await;
+        say("again").await;
+        close(&b);
+        say("no_tab").await;
+        open(&a).await;
+        unfold(app.tree.get().expect("a tree"), &dir).await;
+        close(&a);
+        say("tree").await;
+        open(&a).await;
+        let quoted = accent_api::ssh::quote(&dir);
+        scroll::in_vault(&app, &format!("rm -rf {quoted}"));
+        glib::timeout_future(Duration::from_secs(3)).await;
+        scroll::in_vault(&app, &format!("mkdir {quoted} && echo a > {quoted}/a.txt"));
+        glib::timeout_future(Duration::from_secs(3)).await;
+        say("made_again").await;
+        bench_quit(&app);
+    });
+}
+
+/// Whether this process has an inotify watch on `dir`, as the kernel lists them.
+fn watched(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(dir) = std::fs::metadata(dir) else {
+        return false;
+    };
+    let watch = format!(" ino:{:x} ", dir.ino());
+    std::fs::read_dir("/proc/self/fdinfo")
+        .into_iter()
+        .flatten()
+        .filter_map(|fd| std::fs::read_to_string(fd.ok()?.path()).ok())
+        .any(|info| (info.lines()).any(|l| l.starts_with("inotify ") && l.contains(&watch)))
 }
 
 /// `=tab:<rel_file>`: the file opened in a tab, rewritten from outside accent, and what the tab
