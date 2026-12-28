@@ -52,7 +52,11 @@ class HandoffTest {
         fun next(): Runnable = queue.poll(5, SECONDS) ?: error("nothing came back")
     }
 
-    /** Start acquiring [session], up to its hop off the caller's thread. */
+    /**
+     * Start acquiring [session], up to its hop off the caller's thread. Its [Session.go] opens only
+     * after this: a load that ends before the caller has let go comes back on its thread at once,
+     * with nothing left to dispatch.
+     */
     private fun Caller.acquire(session: Session) =
         CoroutineScope(this).launch { runCatching { PdfModel.acquire { session } } }
             .also { next().run() }
@@ -72,8 +76,9 @@ class HandoffTest {
     @Test
     fun `a model cancelled as it is handed back is closed`() {
         val caller = Caller()
-        val session = Session().apply { go.countDown() }
+        val session = Session()
         val job = caller.acquire(session)
+        session.go.countDown()
         // Loaded, and waiting for the caller's thread to take it.
         val back = caller.next()
         job.cancel()
@@ -84,8 +89,9 @@ class HandoffTest {
     @Test
     fun `a model that fails to load is closed`() {
         val caller = Caller()
-        val session = Session(fails = true).apply { go.countDown() }
+        val session = Session(fails = true)
         caller.acquire(session)
+        session.go.countDown()
         caller.next().run()
         session.assertClosed()
     }
