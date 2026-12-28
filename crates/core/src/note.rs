@@ -294,6 +294,8 @@ mod tests {
             "    indented\n\n    code\n",
             "- item\n- [ ] task\n\n  more of it\n\n- item\n",
             "1. one\n   ```\n   code\n   ```\n",
+            "- one\n  - deep\n- two\nlazily on\n- three\n  ---\n- four\n",
+            "7) seven\n8) eight\n\n   # in it\n9) nine\n",
             "> quote\nlazily on\n>\n> more\n",
             "| a | b |\n| --- | --- |\n| [label] | *c* |\n",
             "<!-- a comment\n\nover blocks -->\n",
@@ -418,5 +420,11 @@ mod tests {
         let kept = (at, text.len() - at);
         let (_, read) = both(Syntax::Markdown, &cuts, &text, at, kept).unwrap();
         assert!(read < 100, "{read} bytes");
+        // And of one that is a single list with its items.
+        let text = "- an item\n  of two lines\n".repeat(1000);
+        let cuts = Syntax::Markdown.analyze_cut(&text).1;
+        let kept = (at, text.len() - at);
+        let (_, read) = both(Syntax::Markdown, &cuts, &text, at, kept).unwrap();
+        assert!(read < 150, "{read} bytes");
     }
 }

@@ -972,8 +972,8 @@ impl Typed {
     /// Only the blocks around the line and the edits since the last pass are read ([`Cuts::part`]),
     /// with what the rest of the note gives them their meaning by, so a fence, a comment or the
     /// front matter the line is in is known, and only the line's own tags change.
-    // ponytail: a block as long as the note, one list say, is read whole on every key; reading an
-    // item of it alone is the way on if that shows.
+    // ponytail: a block as long as the note, one fence or one item's own list say, is read whole on
+    // every key; carrying the last pass's reading past the edit is the way on if that shows.
     pub fn apply_line(&self, buffer: &sourceview5::Buffer, line: i32, syntax: Syntax) {
         let Some(s) = buffer.iter_at_line(line) else {
             return;

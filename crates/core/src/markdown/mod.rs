@@ -243,7 +243,16 @@ pub(crate) fn analyze_cut(text: &str) -> (Analysis, Cuts) {
     for (ev, r) in events {
         match &ev {
             Event::Start(tag) => {
-                if depth == 0 && starts_alone(text, r.start, matches!(tag, Cm::Heading { .. })) {
+                let alone = match depth {
+                    0 => starts_alone(text, r.start, matches!(tag, Cm::Heading { .. })),
+                    // An item of a list in no other block reads as the first of one of its own.
+                    1 => {
+                        matches!(tag, Cm::Item)
+                            && line_start(text, r.start) > *starts.last().unwrap_or(&0)
+                    }
+                    _ => false,
+                };
+                if alone {
                     starts.push(line_start(text, r.start));
                 }
                 if let Cm::FootnoteDefinition(label) = tag {
