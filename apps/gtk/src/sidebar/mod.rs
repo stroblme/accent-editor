@@ -896,6 +896,16 @@ impl Sidebar {
         }
     }
 
+    /// Out of sight, keep the rows of the document `key` alone, to be refilled in place once they
+    /// are on show again: another's, a closed one's say, go, and a thumbnail strip.
+    pub fn hold_outline(&self, key: Option<&str>) {
+        let held = self.outline_list.borrow().as_ref().map(|l| l.key.clone());
+        if held.is_none() || held.as_deref() != key {
+            self.outline_list.take();
+            self.outline_bin.set_child(gtk::Widget::NONE);
+        }
+    }
+
     /// Show `strip` alone, a PDF's thumbnails where it has no bookmarks and no comments to list
     /// over them (user decision 2026-11-22). A refill leaves one already shown alone be, since
     /// taking the strip out from under the pointer ends its hover.

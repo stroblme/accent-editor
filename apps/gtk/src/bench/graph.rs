@@ -135,6 +135,7 @@ async fn check(app: &Rc<App>, rel: &str) {
         graph.links()
     );
     // The graph in front of `a.md` in its one pane: Info and Outline speak for `a.md`.
+    app.show_pane("outline");
     until("graph", "outline", 10_000, || {
         spoken_for(app).1.is_some_and(|key| key == rel)
     })
@@ -657,6 +658,7 @@ async fn restored(app: &Rc<App>) {
     );
     // The graph brought to the front of its own pane, `a.md` in front of the other: Info and
     // Outline speak for `a.md` still.
+    app.show_pane("outline");
     app.reveal_page(&graph.page);
     until("graph", "graph in front", 10_000, || {
         matches!(app.active_doc(), Some(Doc::Graph(_)))

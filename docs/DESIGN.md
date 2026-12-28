@@ -634,6 +634,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A tab switched back to opens on its caret's section.
   The caret's row is put back when the pointer leaves.
   There is no toggle.
+- Out of sight the list does nothing, and it catches up as it comes on show.
+  A row is built once it is in view, since GTK makes, maps and measures up to 200 rows whatever the pane has room for.
 - On a PDF it follows the page being read the same way: the bookmark that page is under — the one starting on it or last before it, the innermost of several starting on one page — is selected and scrolled to as the page being read changes, and above the first bookmark the list returns to its top.
   On a diagram the page shown is the selected row.
   A page edit refills the list in place, the thumbnail strip staying under it.

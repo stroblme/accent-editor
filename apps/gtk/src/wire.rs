@@ -638,7 +638,7 @@ pub fn wire_window(app: &Rc<App>) {
         move |_| {
             app.save_session_soon();
             // What follows the caret only while on screen catches up as the sidebar comes up.
-            app.follow_outline();
+            app.show_outline();
             app.follow_references();
             app.refresh_goals();
             if app.sidebar_column.is_visible() {

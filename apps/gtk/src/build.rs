@@ -1164,7 +1164,7 @@ fn adopt_sidebar(
         #[weak]
         app,
         move || {
-            app.follow_outline();
+            app.show_outline();
             app.follow_references();
             app.stat_details();
             app.sync_details();

@@ -2,7 +2,7 @@
 
 use crate::widgets::{factory, scroller, status_page};
 use adw::prelude::*;
-use gtk::{glib, pango};
+use gtk::{gdk, glib, pango};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -141,8 +141,10 @@ pub(super) struct List {
     /// the same.
     jump: Jump,
     number: Number,
-    /// The row widgets made so far, which a refill whose text left them unbound numbers again.
+    /// The rows built so far, which a refill whose text left them unbound numbers again.
     numbered: Numbered,
+    /// How tall a row's text is, for the rows not built yet.
+    height: Rc<Cell<i32>>,
     view: gtk::ListView,
     selection: gtk::SingleSelection,
     /// The row the caret is in, which the selection shows. Shared with the pointer-leave handler.
@@ -167,79 +169,74 @@ impl List {
         let followed = Rc::new(Cell::new(gtk::INVALID_LIST_POSITION));
         let drag = drag(key, &rows, dragging);
 
-        let factory = factory(
-            {
-                let numbered = numbered.clone();
-                move |item| {
-                    let lead = gtk::Label::builder()
-                        .xalign(0.0)
-                        .max_width_chars(16)
-                        .ellipsize(pango::EllipsizeMode::End)
-                        .css_classes(["dimmed"])
-                        .build();
-                    let text = gtk::Label::builder()
-                        .xalign(0.0)
-                        .hexpand(true)
-                        .ellipsize(pango::EllipsizeMode::End)
-                        .build();
-                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                    line.append(&lead);
-                    line.append(&text);
-                    // Laid over the end of the title, on a backing of the row's own tint, and
-                    // shown only while the pointer is on the row (`.accent-row-number`): the
-                    // title keeps its room, so nothing moves.
-                    let numeral = gtk::Label::builder()
-                        .css_classes(["caption", "dimmed", "numeric"])
-                        .build();
-                    let backing = gtk::Box::builder()
-                        .halign(gtk::Align::End)
-                        .can_target(false)
-                        .css_classes(["accent-row-number"])
-                        .build();
-                    backing.append(&numeral);
-                    let row = gtk::Overlay::builder().child(&line).build();
-                    row.add_overlay(&backing);
-                    numbered
-                        .borrow_mut()
-                        .push((item.downgrade(), numeral.downgrade()));
-                    if let Some(drag) = &drag {
-                        drag.attach(&row, item);
-                    }
-                    row
+        // GTK makes, maps and measures up to 200 rows whatever the pane has room for, then takes the
+        // ones out of sight off show as it lays the list out. So a row is only as tall as its text
+        // ([`List::fill`]) at first, and is built once it is on show after a layout.
+        let height: Rc<Cell<i32>> = Rc::default();
+        let put = {
+            let (rows, number) = (rows.clone(), number.clone());
+            Rc::new(move |row: &gtk::Overlay, item: &gtk::ListItem| {
+                let position = item.position();
+                let number = number.borrow().clone()(position);
+                if let Some(line) = rows.borrow().get(position as usize) {
+                    show(row, line, number);
                 }
+            })
+        };
+        let mapped: Rc<RefCell<Vec<(gtk::Overlay, gtk::ListItem)>>> = Rc::default();
+        let build_shown = {
+            let (mapped, numbered, put) = (mapped.clone(), numbered.clone(), put.clone());
+            Rc::new(move || {
+                for (row, item) in mapped.take() {
+                    if !row.is_mapped() || row.child().is_some() {
+                        continue;
+                    }
+                    let numeral = build(&row);
+                    (numbered.borrow_mut()).push((item.downgrade(), numeral.downgrade()));
+                    if let Some(drag) = &drag {
+                        drag.attach(&row, &item);
+                    }
+                    put(&row, &item);
+                }
+            })
+        };
+        let factory = factory(
+            move |item| {
+                let row = gtk::Overlay::new();
+                let (mapped, build_shown) = (mapped.clone(), build_shown.clone());
+                row.connect_map(glib::clone!(
+                    #[weak]
+                    item,
+                    move |row| {
+                        if row.child().is_some() {
+                            return;
+                        }
+                        mapped.borrow_mut().push((row.clone(), item));
+                        if let (1, Some(clock)) = (mapped.borrow().len(), row.frame_clock()) {
+                            after_layout(&clock, build_shown.clone());
+                        }
+                    }
+                ));
+                row
             },
             {
-                let (rows, number) = (rows.clone(), number.clone());
+                let (rows, height) = (rows.clone(), height.clone());
                 move |row: &gtk::Overlay, item| {
-                    let label = |w: Option<gtk::Widget>| w.and_downcast::<gtk::Label>();
-                    let content = row.child();
-                    let (Some(lead), Some(text), Some(numeral)) = (
-                        label(content.as_ref().and_then(|c| c.first_child())),
-                        label(content.as_ref().and_then(|c| c.last_child())),
-                        label(row.last_child().and_then(|b| b.first_child())),
-                    ) else {
-                        return;
-                    };
-                    let number_of = number.borrow().clone();
-                    show_number(&numeral, number_of(item.position()));
                     let rows = rows.borrow();
                     let Some(line) = rows.get(item.position() as usize) else {
                         return;
                     };
-                    text.set_text(&line.text);
-                    lead.set_text(&line.lead);
-                    lead.set_visible(!line.lead.is_empty());
-                    row.set_margin_start(INDENT * i32::from(line.level.saturating_sub(1)));
-                    // A recycled row may have been a heading, so every row sets all four. A
+                    // A recycled row may have been a heading, so every row sets all of these. A
                     // heading starts a group, so it stands off the rows above it.
                     let heading = line.level == 0;
                     item.set_activatable(!heading);
                     item.set_selectable(!heading);
+                    item.set_accessible_label(&line.text);
                     row.set_margin_top(if heading { 12 } else { 0 });
-                    text.set_css_classes(match heading {
-                        true => &["heading", "dimmed"],
-                        false => &[],
-                    });
+                    row.set_height_request(height.get());
+                    if row.child().is_some() {
+                        put(row, item);
+                    }
                 }
             },
         );
@@ -289,6 +286,7 @@ impl List {
             jump,
             number,
             numbered,
+            height,
             view,
             selection,
             followed,
@@ -348,6 +346,8 @@ impl List {
             let targets = targets.clone();
             Rc::new(move |row: u32| targets.get(row as usize).copied().and_then(&number_of))
         };
+        let text = self.view.create_pango_layout(Some("X"));
+        self.height.set(text.pixel_size().1);
         // Before the splice, because binding the new rows reads them from here.
         *self.rows.borrow_mut() = shown;
         *self.number.borrow_mut() = number.clone();
@@ -425,6 +425,74 @@ fn drag(
         }),
         dragging: dragging.clone(),
     })
+}
+
+/// Run `then` once the frame under way, or the next, is laid out and before it is painted: what it
+/// changes is laid out again first.
+fn after_layout(clock: &gdk::FrameClock, then: Rc<impl Fn() + 'static>) {
+    let handler: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
+    let once = handler.clone();
+    handler.set(Some(clock.connect_layout(move |clock| {
+        if let Some(handler) = once.take() {
+            clock.disconnect(handler);
+            then();
+        }
+    })));
+    clock.request_phase(gdk::FrameClockPhase::LAYOUT);
+}
+
+/// Give `row` what it shows a line in, its number's label to number again.
+fn build(row: &gtk::Overlay) -> gtk::Label {
+    let lead = gtk::Label::builder()
+        .xalign(0.0)
+        .max_width_chars(16)
+        .ellipsize(pango::EllipsizeMode::End)
+        .css_classes(["dimmed"])
+        .build();
+    let text = gtk::Label::builder()
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(pango::EllipsizeMode::End)
+        .build();
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    line.append(&lead);
+    line.append(&text);
+    // Laid over the end of the title, on a backing of the row's own tint, and shown only while the
+    // pointer is on the row (`.accent-row-number`): the title keeps its room, so nothing moves.
+    let numeral = gtk::Label::builder()
+        .css_classes(["caption", "dimmed", "numeric"])
+        .build();
+    let backing = gtk::Box::builder()
+        .halign(gtk::Align::End)
+        .can_target(false)
+        .css_classes(["accent-row-number"])
+        .build();
+    backing.append(&numeral);
+    row.set_child(Some(&line));
+    row.add_overlay(&backing);
+    numeral
+}
+
+/// Show `line` in the `row` that [`build`] built, numbered `number`.
+fn show(row: &gtk::Overlay, line: &Line, number: Option<usize>) {
+    let label = |w: Option<gtk::Widget>| w.and_downcast::<gtk::Label>();
+    let content = row.child();
+    let (Some(lead), Some(text), Some(numeral)) = (
+        label(content.as_ref().and_then(|c| c.first_child())),
+        label(content.as_ref().and_then(|c| c.last_child())),
+        label(row.last_child().and_then(|b| b.first_child())),
+    ) else {
+        return;
+    };
+    show_number(&numeral, number);
+    text.set_text(&line.text);
+    lead.set_text(&line.lead);
+    lead.set_visible(!line.lead.is_empty());
+    row.set_margin_start(INDENT * i32::from(line.level.saturating_sub(1)));
+    text.set_css_classes(match line.level {
+        0 => &["heading", "dimmed"],
+        _ => &[],
+    });
 }
 
 /// Show `number` on a row's number label, or hide the label and its backing where there is none.

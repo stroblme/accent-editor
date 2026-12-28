@@ -18,10 +18,28 @@ impl App {
         sidebar.sync_info(&key, file, shell, note);
     }
 
+    /// The sidebar, while its Outline pane is on show.
+    fn outline_shown(&self) -> Option<&sidebar::Sidebar> {
+        let shown = |s: &&sidebar::Sidebar| s.is_showing("outline");
+        (self.sidebar.get()).filter(|s| self.sidebar_column.is_visible() && shown(s))
+    }
+
+    /// Bring the Outline pane, which does nothing while it is out of sight, up to the active tab
+    /// and its caret as it comes on show.
+    pub(crate) fn show_outline(self: &Rc<Self>) {
+        if self.outline_shown().is_some() {
+            self.sync_outline();
+            self.follow_outline();
+        }
+    }
+
     /// Fill the Outline pane from the active tab: a note's headings, or a sentence saying why
-    /// there are none.
+    /// there are none. Skip hidden Outline; showing it catches up ([`App::show_outline`]).
     pub(crate) fn sync_outline(self: &Rc<Self>) {
-        let Some(sidebar) = self.sidebar.get() else {
+        let Some(sidebar) = self.outline_shown() else {
+            if let Some(sidebar) = self.sidebar.get() {
+                sidebar.hold_outline(self.side_doc().map(|doc| doc.key()).as_deref());
+            }
             return;
         };
         let Some(doc) = self.side_doc() else {
@@ -194,21 +212,15 @@ impl App {
     /// Whether Outline already shows No Language Server for `tab`, so Go to Definition
     /// can avoid a duplicate message. Match [`App::sync_outline`]'s empty/missing-server state.
     pub(crate) fn outline_says_missing(&self, tab: &Rc<Tab>) -> bool {
-        self.sidebar_column.is_visible()
-            && self.sidebar.get().is_some_and(|s| s.is_showing("outline"))
-            && self.is_active(tab)
-            && tab.lang.outline().is_empty()
+        self.outline_shown().is_some() && self.is_active(tab) && tab.lang.outline().is_empty()
     }
 
     /// Follow the caret's heading/symbol, PDF bookmark, diagram page or notebook heading and
     /// scroll it into view. Skip hidden Outline; showing it catches up.
     pub(crate) fn follow_outline(&self) {
-        let Some(sidebar) = self.sidebar.get() else {
+        let Some(sidebar) = self.outline_shown() else {
             return;
         };
-        if !self.sidebar_column.is_visible() || !sidebar.is_showing("outline") {
-            return;
-        }
         let tab = match self.side_doc() {
             Some(Doc::Text(tab)) => tab,
             // Above the first bookmark the list goes back to its top, as above a note's first
