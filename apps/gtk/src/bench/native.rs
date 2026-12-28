@@ -102,7 +102,10 @@ async fn preamble(app: &Rc<App>) {
     const NOTE: &str = "preamble-drill.md";
     use accent_core::markdown::PREAMBLE;
     let path = app.root().join(PREAMBLE);
-    if let Err(e) = std::fs::write(app.root().join(NOTE), "# Preamble\n\n$\\R^n$ and $x$\n") {
+    if let Err(e) = std::fs::write(
+        app.root().join(NOTE),
+        "**Of** $\\R^n$ and $x$\n\n**Below**\n",
+    ) {
         return println!("bench preview preamble wrote=false {e}");
     }
     // Once the index has it.
@@ -149,6 +152,11 @@ async fn preamble(app: &Rc<App>) {
     drawn("deleted", 1).await;
     let _ = std::fs::write(&path, "\\newcommand{\\R}{\\mathbb{R}}\n");
     drawn("created", 2).await;
+    // The paragraph written again above another that starts in bold.
+    if let Some(preview) = rendered.preview().as_ref() {
+        let strong = tagged(&preview.buffer(), |n| n == "strong");
+        println!("bench preview preamble strong={strong:?}");
+    }
 }
 
 async fn saved(app: &Rc<App>) {

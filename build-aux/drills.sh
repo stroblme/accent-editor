@@ -1111,7 +1111,8 @@ drill_preamble() {
 		"bench preview preamble step=saved drawn=1 warned=1" \
 		"bench preview preamble step=written drawn=2 warned=0" \
 		"bench preview preamble step=deleted drawn=1 warned=1" \
-		"bench preview preamble step=created drawn=2 warned=0"
+		"bench preview preamble step=created drawn=2 warned=0" \
+		'bench preview preamble strong=["Of", "Below"]'
 }
 
 # Every text of a window with a note and its preview, a code file, a notebook and a comparison

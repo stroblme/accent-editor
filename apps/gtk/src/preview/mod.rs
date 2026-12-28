@@ -1088,6 +1088,14 @@ impl Page {
         for gone in shown.drain(prefix..old) {
             self.buffer.delete_mark(&gone.mark);
         }
+        // Written above a line without tags, taken out again below: GTK gives what is put in
+        // between two runs of a tag that tag, so a line's bold start above a block that starts in
+        // bold too would go on over the whole line.
+        let from = start.offset();
+        self.buffer.insert(&mut start, "\n");
+        self.buffer
+            .remove_all_tags(&self.buffer.iter_at_offset(from), &start);
+        start.backward_char();
         let written = new.len() - suffix - prefix;
         let mut new = new.into_iter().skip(prefix);
         let added: Vec<Shown> = new
@@ -1095,6 +1103,9 @@ impl Page {
             .take(written)
             .map(|laid| self.write(&mut start, laid, source))
             .collect();
+        let mut under = start;
+        under.forward_char();
+        self.buffer.delete(&mut start, &mut under);
         shown.splice(prefix..prefix, added);
         let next = shown.get(prefix + written);
         let end = self.buffer.end_iter();
