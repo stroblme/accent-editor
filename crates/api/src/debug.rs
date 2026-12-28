@@ -33,12 +33,14 @@ use session::Session;
 /// What to debug: `program` in `language` (a GtkSourceView id), or the Rust `test` of it that
 /// [`accent_core::code::rust_test`] names, stopping at `breakpoints`, each a file and its own, and
 /// at the `exceptions` switched on, as the window last had them; one the window has not seen is as
-/// the adapter defaults it.
+/// the adapter defaults it. The program is given `args`, and a `test` none: its harness would read
+/// them as its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Launch {
     pub program: String,
     pub language: String,
     pub test: Option<String>,
+    pub args: Vec<String>,
     pub breakpoints: Vec<(String, Vec<Breakpoint>)>,
     pub exceptions: Vec<ExceptionFilter>,
 }
@@ -272,13 +274,15 @@ pub(crate) fn interpreter(root: &Path, program: &Path, configured: &[String]) ->
     vec!["python3".to_string()]
 }
 
-/// `program` run in the interpreter a session would run it in, from the folder a session runs in.
-fn command(root: &Path, program: &Path, configured: &[String]) -> Command {
-    let mut args = interpreter(root, program, configured);
-    args.push(program.to_string_lossy().into_owned());
+/// `program` run with `args` in the interpreter a session would run it in, from the folder a
+/// session runs in.
+fn command(root: &Path, program: &Path, configured: &[String], args: Vec<String>) -> Command {
+    let mut line = interpreter(root, program, configured);
+    line.push(program.to_string_lossy().into_owned());
+    line.extend(args);
     let cwd = session_root(root, program, &[]);
     Command {
-        args,
+        args: line,
         cwd: cwd.to_string_lossy().into_owned(),
     }
 }
@@ -319,8 +323,14 @@ impl Debugs {
     }
 
     /// Build the Rust program `file` belongs to, or its `test`, what cargo says of it told as
-    /// output: the arguments of its launch.
-    async fn build(&self, id: u64, file: PathBuf, test: Option<String>) -> Result<Value> {
+    /// output: the arguments of its launch, which gives a program `args`.
+    async fn build(
+        &self,
+        id: u64,
+        file: PathBuf,
+        test: Option<String>,
+        args: Vec<String>,
+    ) -> Result<Value> {
         let events = self.events.clone();
         let emit = move |news| {
             let _ = events.send(Event::Debug { session: id, news });
@@ -332,7 +342,7 @@ impl Debugs {
                 text: format!("{line}\n"),
             })
         };
-        let build = Task::spawn(cargo::build(file, test, said));
+        let build = Task::spawn(cargo::build(file, test, args, said));
         if !self.builds.register(id, &Arc::new(build.abort_handle())) {
             return Err(accent_core::Error::Cancelled.into());
         }
@@ -455,21 +465,22 @@ sessions! {
 /// The calls the macro does not write: starting reads the vault's config, as running a program
 /// without its debugger does, and stopping a session already over is no error.
 impl Vault {
-    /// How `program`, vault-relative and in `language`, or the Rust `test` of it, runs without its
-    /// debugger: in the interpreter and the folder [`debug_start`](Self::debug_start) would run it
+    /// How `program`, vault-relative and in `language`, given `args`, or the Rust `test` of it, runs
+    /// without its debugger: in the interpreter and the folder [`debug_start`](Self::debug_start) would run it
     /// in, or by cargo, on the host for a remote vault.
     pub fn debug_command(
         &self,
         program: &str,
         language: &str,
         test: Option<&str>,
+        args: &[String],
     ) -> Task<Command> {
         match &self.backend {
-            Backend::Local(v) => v.debug_command(program, language, test),
+            Backend::Local(v) => v.debug_command(program, language, test, args),
             Backend::Remote(r) => remote_task_then(
                 r.clone(),
                 "debug_command",
-                json!([program, language, test]),
+                json!([program, language, test, args]),
                 crate::rpc::DEADLINE,
                 |_, answer| Ok(answer),
             ),
@@ -528,15 +539,19 @@ impl Local {
         program: &str,
         language: &str,
         test: Option<&str>,
+        args: &[String],
     ) -> Task<Command> {
         let (root, python) = (self.root().to_path_buf(), self.config().debug.python);
+        let args = args.to_vec();
         if language == "rust" {
             let program = root.canonicalize().unwrap_or(root).join(program);
             let test = test.map(String::from);
-            return Task::spawn(async move { cargo::command(&program, test.as_deref()).await });
+            return Task::spawn(
+                async move { cargo::command(&program, test.as_deref(), args).await },
+            );
         }
         let program = root.join(program);
-        Task::blocking(move || Ok(command(&root, &program, &python)))
+        Task::blocking(move || Ok(command(&root, &program, &python, args)))
     }
 
     pub fn debug_start(&self, session: u64, launch: &Launch) -> Task<()> {
@@ -606,6 +621,7 @@ mod tests {
             program: "demo.py".to_string(),
             language: "python3".to_string(),
             test: None,
+            args: Vec::new(),
             breakpoints: Vec::new(),
             exceptions: Vec::new(),
         };
@@ -659,6 +675,7 @@ mod tests {
             program: "demo.py".to_string(),
             language: "python3".to_string(),
             test: None,
+            args: ["--size", "a b"].map(String::from).to_vec(),
             breakpoints: vec![("demo.py".to_string(), vec![Breakpoint::at(1)])],
             exceptions: Vec::new(),
         };
@@ -683,6 +700,7 @@ mod tests {
         else {
             unreachable!()
         };
+        assert!(args.ends_with(&launch.args), "{args:?}");
         let mut program = Command::new(&args[0])
             .args(&args[1..])
             .current_dir(cwd)

@@ -75,10 +75,11 @@ pub(super) async fn start(
     let program = root.join(&launch.program);
     let cwd = session_root(&root, &program, &[]);
     let mut arguments = match native {
-        true => debugs.build(id, program, launch.test).await?,
+        true => debugs.build(id, program, launch.test, launch.args).await?,
         false => json!({
             "name": "accent",
             "program": program,
+            "args": launch.args,
             "cwd": cwd,
             "console": "integratedTerminal",
             "justMyCode": true,

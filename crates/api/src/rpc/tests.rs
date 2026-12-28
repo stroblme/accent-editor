@@ -1226,10 +1226,14 @@ fn a_program_runs_without_its_debugger_as_the_host_finds_it() {
     });
     let run: crate::debug::Command = w
         .client
-        .call("debug_command", json!(["sub/demo.py", "python3", null]))
+        .call(
+            "debug_command",
+            json!(["sub/demo.py", "python3", null, ["--size", "a b"]]),
+        )
         .unwrap();
     assert!(run.args[0].ends_with("sub/.venv/bin/python"), "{run:?}");
     assert!(run.args[1].ends_with("sub/demo.py"), "{run:?}");
+    assert_eq!(run.args[2..], ["--size", "a b"]);
     assert!(run.cwd.ends_with("sub"), "{run:?}");
 }
 
@@ -1266,6 +1270,7 @@ fn a_debug_session_crosses_the_wire() {
         program: "demo.py".to_string(),
         language: "python3".to_string(),
         test: None,
+        args: ["--size", "a b"].map(String::from).to_vec(),
         breakpoints: vec![("demo.py".to_string(), vec![held.clone()])],
         exceptions: Vec::new(),
     };
@@ -1286,6 +1291,7 @@ fn a_debug_session_crosses_the_wire() {
         else {
             unreachable!()
         };
+        assert!(args.ends_with(&["--size", "a b"].map(String::from)));
         let mut program = std::process::Command::new(&args[0])
             .args(&args[1..])
             .current_dir(cwd)
@@ -1570,6 +1576,7 @@ fn the_window_gone_ends_a_debug_session(quiet: bool) {
         program: "demo.py".to_string(),
         language: "python3".to_string(),
         test: None,
+        args: Vec::new(),
         breakpoints: Vec::new(),
         exceptions: Vec::new(),
     };

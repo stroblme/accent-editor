@@ -238,9 +238,13 @@ async fn programs(file: &Path, test: Option<&str>) -> Result<Vec<Program>> {
     Ok(named.collect())
 }
 
-/// How `file`'s program, or its `test`, runs without its debugger, and from where: cargo builds it
-/// first.
-pub(super) async fn command(file: &Path, test: Option<&str>) -> Result<super::Command> {
+/// How `file`'s program given `rest`, or its `test`, runs without its debugger, and from where:
+/// cargo builds it first.
+pub(super) async fn command(
+    file: &Path,
+    test: Option<&str>,
+    rest: Vec<String>,
+) -> Result<super::Command> {
     let programs = programs(file, test).await?;
     let Some(program) = programs.first() else {
         return Err(no_test(test));
@@ -261,6 +265,9 @@ pub(super) async fn command(file: &Path, test: Option<&str>) -> Result<super::Co
         }
         let how = ONE.into_iter().filter(|flag| !cases || *flag != "--exact");
         args.extend(how.map(String::from));
+    } else if !rest.is_empty() {
+        args.push("--".to_string());
+        args.extend(rest);
     }
     Ok(super::Command {
         args,
@@ -331,10 +338,11 @@ impl Program {
 }
 
 /// Build the program `file` belongs to, or the one with its `test`, each line cargo says of it to
-/// `said`: the arguments lldb-dap is to launch it with.
+/// `said`: the arguments lldb-dap is to launch it with, a program's own being `rest`.
 pub(super) async fn build(
     file: PathBuf,
     test: Option<String>,
+    rest: Vec<String>,
     mut said: impl FnMut(String),
 ) -> Result<Value> {
     let mut found = None;
@@ -342,7 +350,7 @@ pub(super) async fn build(
         let executable = program.build(&mut said).await?;
         let mut args = match test {
             Some(_) => program.named().await?,
-            None => Vec::new(),
+            None => rest.clone(),
         };
         if test.is_none() || !args.is_empty() {
             args.extend(test.iter().flat_map(|_| ONE).map(String::from));
@@ -478,29 +486,50 @@ mod tests {
         assert!(none.contains("has no program"), "{none}");
     }
 
-    /// Without rstest, whose `#[case]` is all that is read of it here.
+    /// Without rstest, whose `#[case]` is all that is read of it here. The program is given its
+    /// arguments, and so is a test file run whole, whose harness they are for, but never one test,
+    /// whose harness would refuse them.
     #[test]
-    fn a_test_run_without_its_debugger_is_named_with_its_cases() {
+    fn what_runs_without_its_debugger_is_told_its_cases_and_its_arguments() {
         let root = tempfile::tempdir().unwrap();
-        let manifest = "[package]\nname = \"demo\"\nedition = \"2024\"\n[workspace]\n";
-        std::fs::write(root.path().join("Cargo.toml"), manifest).unwrap();
-        std::fs::create_dir(root.path().join("src")).unwrap();
-        let file = root.path().join("src/lib.rs");
-        let source = "mod tests {\n    #[rstest]\n    #[case(1)]\n    fn cased(#[case] n: i32) {}\n\n    #[rstest]\n    fn alone() {}\n}\n";
-        std::fs::write(&file, source).unwrap();
-        let told = |test: &str| {
-            let command = accent_lsp::runtime().block_on(command(&file, Some(test)));
-            let args = command.unwrap().args;
-            let at = args.iter().position(|arg| arg == "--").unwrap();
-            args[at + 1..].join(" ")
+        let write = |rel: &str, text: &str| {
+            let path = root.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         };
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nedition = \"2024\"\n[workspace]\n",
+        );
+        write(
+            "src/main.rs",
+            "fn main() {}\nmod tests {\n    #[rstest]\n    #[case(1)]\n    fn cased(#[case] n: i32) {}\n\n    #[rstest]\n    fn alone() {}\n}\n",
+        );
+        write("tests/wire.rs", "");
+        let told = |file: &str, test: Option<&str>, rest: &[&str]| {
+            let rest = rest.iter().map(|arg| arg.to_string()).collect();
+            let file = root.path().join(file);
+            let command = accent_lsp::runtime().block_on(command(&file, test, rest));
+            let args = command.unwrap().args;
+            args[1..].join(" ")
+        };
+        let main = "src/main.rs";
         assert_eq!(
-            told("tests::cased"),
-            "tests::cased:: --include-ignored --nocapture"
+            told(main, Some("tests::cased"), &["--size"]),
+            "test --package demo --bin demo -- tests::cased:: --include-ignored --nocapture"
         );
         assert_eq!(
-            told("tests::alone"),
-            "tests::alone --exact --include-ignored --nocapture"
+            told(main, Some("tests::alone"), &[]),
+            "test --package demo --bin demo -- tests::alone --exact --include-ignored --nocapture"
+        );
+        assert_eq!(told(main, None, &[]), "run --package demo --bin demo");
+        assert_eq!(
+            told(main, None, &["--size", "3"]),
+            "run --package demo --bin demo -- --size 3"
+        );
+        assert_eq!(
+            told("tests/wire.rs", None, &["one"]),
+            "test --package demo --test wire -- one"
         );
     }
 
@@ -529,6 +558,8 @@ mod tests {
         let version = ("CARGO_PKG_VERSION".to_string(), "1.2.3".to_string());
         assert!(env.contains(&version), "{env:?}");
         assert!(cwd.ends_with("/demo"), "{cwd}");
+        let last = args.last().map(String::as_str);
+        assert_eq!(last, Some(if id == 1 { "a b" } else { "--nocapture" }));
         let program = std::process::Command::new(&args[0])
             .args(&args[1..])
             .current_dir(cwd)
@@ -593,6 +624,7 @@ mod tests {
                 program: "demo/src/main.rs".to_string(),
                 language: "rust".to_string(),
                 test: None,
+                args: vec!["a b".to_string()],
                 breakpoints: vec![("demo/src/main.rs".to_string(), vec![Breakpoint::at(1)])],
                 exceptions: Vec::new(),
             };

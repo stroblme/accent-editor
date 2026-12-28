@@ -1206,6 +1206,7 @@ pub(crate) fn dispatch(vault: &Local, method: &str, p: &Value) -> Result<Value> 
             &arg::<String>(p, 0)?,
             &arg::<String>(p, 1)?,
             arg::<Option<String>>(p, 2)?.as_deref(),
+            &arg::<Vec<String>>(p, 3)?,
         ))),
         "debug_kernel" => answer(block(
             vault.debug_kernel(arg(p, 0)?, &arg::<crate::debug::Attach>(p, 1)?),

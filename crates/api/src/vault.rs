@@ -884,6 +884,7 @@ mod tests {
                         program: "demo.py".to_string(),
                         language: "python3".to_string(),
                         test: None,
+                        args: Vec::new(),
                         breakpoints: Vec::new(),
                         exceptions: Vec::new(),
                     },

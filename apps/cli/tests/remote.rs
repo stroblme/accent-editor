@@ -644,6 +644,7 @@ fn a_remote_vault_connects_indexes_and_answers() {
             program: "demo.py".to_string(),
             language: "python3".to_string(),
             test: None,
+            args: Vec::new(),
             breakpoints: vec![("demo.py".to_string(), vec![Breakpoint::at(1)])],
             exceptions: Vec::new(),
         };

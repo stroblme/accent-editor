@@ -109,7 +109,7 @@ impl App {
         };
         self.save_vault_tabs();
         let test = self.code_test();
-        let asked = vault.debug_command(&program, &language, test.as_deref());
+        let asked = vault.debug_command(&program, &language, test.as_deref(), &[]);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(app) = weak.upgrade() else {
@@ -196,6 +196,7 @@ impl App {
             program: program.clone(),
             language: language.clone(),
             test: test.clone(),
+            args: Vec::new(),
             breakpoints: self.debugger.files(self, &language),
             exceptions: self.debugger.exceptions_in(&language),
         };
