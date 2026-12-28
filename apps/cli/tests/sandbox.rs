@@ -3,6 +3,7 @@
 //! not run, as on a host whose user namespaces are off. What it refuses, and what `attach` runs
 //! sandboxed, plainly or not at all, is held everywhere.
 
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -17,17 +18,29 @@ fn home(dir: &Path) -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir.file_name().unwrap())
 }
 
+/// Where that home folder is once it is a link ([`Scratch::behind_links`]).
+fn real_home(dir: &Path) -> PathBuf {
+    home(dir).with_extension("real")
+}
+
+/// Delete the scratch at `dir` and its home folder, a link or not.
+fn gone(dir: &Path) {
+    let _ = std::fs::remove_file(home(dir));
+    for d in [dir, &home(dir), &real_home(dir)] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+fn write_in(base: &Path, rel: &str, text: &str) {
+    let path = base.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
 impl Scratch {
     fn new(name: &str, dirs: Option<&str>) -> Scratch {
         let dir = PathBuf::from(format!("/tmp/accent-sbx-{}-{name}", std::process::id()));
-        for d in [&dir, &home(&dir)] {
-            let _ = std::fs::remove_dir_all(d);
-        }
-        let write_in = |base: &Path, rel: &str, text: &str| {
-            let path = base.join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
+        gone(&dir);
         let write = |rel: &str, text: &str| write_in(&dir, rel, text);
         write("vault/Public/p.md", "shown\n");
         write("vault/Private/s.md", "hidden\n");
@@ -54,6 +67,25 @@ impl Scratch {
         };
         write("config/accent/config.toml", &config);
         Scratch(dir)
+    }
+
+    /// The same scratch as a dotfile manager and a full disk make it: the home folder and the
+    /// vault's repository, moved above it, behind links, and `config.toml` one into the home folder.
+    fn behind_links(self) -> Scratch {
+        let h = home(&self.0);
+        std::fs::rename(&h, real_home(&self.0)).unwrap();
+        symlink(real_home(&self.0), &h).unwrap();
+        self.keep_config_at(&h.join("config.toml"));
+        write_in(&h, "repo/HEAD", "ref: refs/heads/main\n");
+        symlink(h.join("repo"), self.0.join(".git")).unwrap();
+        self
+    }
+
+    /// `config.toml` at `kept`, and a link to it in accent's config folder.
+    fn keep_config_at(&self, kept: &Path) {
+        std::fs::copy(self.config(), kept).unwrap();
+        std::fs::remove_file(self.config()).unwrap();
+        symlink(kept, self.config()).unwrap();
     }
 
     /// `accent-cli sandbox` running `argv` on the vault.
@@ -110,6 +142,16 @@ impl Scratch {
         (out.status.code(), ran.exists(), said)
     }
 
+    /// The scope is not the agent's to widen: `config.toml` reads as it is, and is not written.
+    fn cannot_widen(&self) {
+        let config = self.config();
+        let widen = format!("echo 'agent_dirs = []' > {}", config.display());
+        assert!(!self.run(&["/bin/sh", "-c", &widen]).status.success());
+        let read = self.sh(&format!("cat {}", config.display()));
+        assert!(read.contains("Public"), "{read}");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), read);
+    }
+
     /// What `sh -c line` prints in the sandbox, failing the test if it fails.
     fn sh(&self, line: &str) -> String {
         let out = self.run(&["/bin/sh", "-c", line]);
@@ -122,8 +164,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-        let _ = std::fs::remove_dir_all(home(&self.0));
+        gone(&self.0);
     }
 }
 
@@ -152,7 +193,39 @@ fn a_sandbox_shows_the_scope_alone() {
     if !bwrap_runs() {
         return;
     }
-    let s = Scratch::new("scope", Some(r#"["Public"]"#));
+    shows_the_scope_alone(&Scratch::new("scope", Some(r#"["Public"]"#)));
+}
+
+/// bubblewrap follows an absolute link outside its new root, so each mask goes over what a link
+/// leads to, and `config.toml` is read-only wherever it is.
+#[test]
+fn a_sandbox_masks_what_is_behind_links() {
+    if !bwrap_runs() {
+        return;
+    }
+    let s = Scratch::new("links", Some(r#"["Public"]"#)).behind_links();
+    shows_the_scope_alone(&s);
+    let repo = home(&s.0).join("repo/HEAD");
+    assert!(
+        !s.run(&["/bin/cat", repo.to_str().unwrap()])
+            .status
+            .success()
+    );
+}
+
+/// A `config.toml` that is a link into a folder the agent is shown and may write.
+#[test]
+fn a_scope_kept_in_a_shown_folder_is_not_the_agents_to_widen() {
+    if !bwrap_runs() {
+        return;
+    }
+    let s = Scratch::new("shown", Some(r#"["Public"]"#));
+    s.keep_config_at(&s.0.join("vault/Public/config.toml"));
+    s.cannot_widen();
+    s.sh("echo made > Public/new.md");
+}
+
+fn shows_the_scope_alone(s: &Scratch) {
     let x = &s.0;
     assert_eq!(
         s.sh("pwd; ls -A"),
@@ -191,11 +264,7 @@ fn a_sandbox_shows_the_scope_alone() {
         .collect();
     assert_eq!(agent.len(), 1);
     assert!(agent[0].path().join("agent.db").exists());
-    // The scope is not the agent's to widen.
-    let config = x.join("config/accent/config.toml");
-    let widen = format!("echo 'agent_dirs = []' > {}", config.display());
-    assert!(!s.run(&["/bin/sh", "-c", &widen]).status.success());
-    assert!(std::fs::read_to_string(&config).unwrap().contains("Public"));
+    s.cannot_widen();
 
     // Inside, MCP serves jobs, the files showing nothing more than the scope.
     let mcp = s.run(&[

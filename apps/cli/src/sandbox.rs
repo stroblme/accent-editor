@@ -16,7 +16,7 @@ use anyhow::{Context as _, Result, anyhow};
 /// The Flatpak's data folder under the home folder, as the app's id names it.
 const FLATPAK_DATA: &str = ".var/app/io.github.stroblme.Accent";
 
-/// What the sandbox hides or swaps, outside the vault.
+/// What the sandbox hides or swaps, outside the vault, each where it really is ([`real`]).
 struct Places {
     /// Temporary folders, a held terminal's socket and an ssh link's among what they hold.
     tmp: Vec<PathBuf>,
@@ -32,10 +32,18 @@ struct Places {
     /// Where the Flatpak has run, its own index, sessions and merl cache: the app keeps them in its
     /// folder, while its shells, and so this sandbox, run on the host.
     flatpak: Vec<PathBuf>,
-    /// accent's config, the scope among it, which the agent must not widen.
-    config: PathBuf,
+    /// accent's config folder, with what `config.toml` leads to where that is a link out of it,
+    /// as a dotfile manager makes it: the scope is in it, which the agent must not widen.
+    config: Vec<PathBuf>,
     /// Repositories above the vault root, a `.git` folder or file each.
     gits: Vec<PathBuf>,
+}
+
+/// `path` with no link on the way: bubblewrap follows an absolute one out of its new root and
+/// fails, and a mask over what a link leads to hides it through the link as well.
+fn real(path: impl AsRef<Path>) -> Result<PathBuf> {
+    let path = path.as_ref();
+    (path.canonicalize()).with_context(|| format!("cannot find {}", path.display()))
 }
 
 impl Places {
@@ -43,10 +51,6 @@ impl Places {
     /// would show through the sandbox's view of `/`.
     fn here(root: &Path) -> Result<Places> {
         let tmp_dir = std::env::temp_dir();
-        let mut tmp = vec![PathBuf::from("/tmp")];
-        if !tmp_dir.starts_with("/tmp") {
-            tmp.push(tmp_dir);
-        }
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute() && p.is_dir());
@@ -62,33 +66,37 @@ impl Places {
                     .map(|f| d.join(f))
                     .to_vec()
             });
-        for dir in [&state, &agent, &ghost].into_iter().chain(&flatpak) {
+        for dir in [&tmp_dir, &state, &agent, &ghost]
+            .into_iter()
+            .chain(&flatpak)
+        {
             std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(dir)
                 .with_context(|| format!("cannot make {}", dir.display()))?;
         }
-        let config = config_path()
-            .parent()
-            .context("config.toml has no folder")?
-            .to_path_buf();
+        let mut tmp = vec![real("/tmp")?, real(tmp_dir)?];
+        tmp.dedup_by(|own, shared| own.starts_with(shared));
+        let config = config_path();
+        let folder = config.parent().context("config.toml has no folder")?;
+        let mut config = vec![real(folder)?, real(&config)?];
+        config.dedup_by(|file, folder| file.starts_with(folder));
         let gits = root
             .ancestors()
             .skip(1)
             .map(|a| a.join(".git"))
-            .filter(|g| g.symlink_metadata().is_ok())
-            .collect();
+            .filter(|g| g.symlink_metadata().is_ok());
         Ok(Places {
             tmp,
-            runtime,
-            state,
-            cache,
-            agent,
-            ghost,
-            flatpak,
+            runtime: runtime.map(real).transpose()?,
+            state: real(state)?,
+            cache: real(cache)?,
+            agent: real(agent)?,
+            ghost: real(ghost)?,
+            flatpak: flatpak.into_iter().map(real).collect::<Result<_>>()?,
             config,
-            gits,
+            gits: gits.map(real).collect::<Result<_>>()?,
         })
     }
 }
@@ -110,39 +118,39 @@ fn shown(root: &Path, scope: &Scope) -> Vec<PathBuf> {
 /// bubblewrap's arguments: the system as it is, with its own processes, the places masked, the
 /// vault an empty folder with the shown folders bound in, and the command at its root.
 fn argv(root: &Path, dirs: &[PathBuf], places: &Places, command: &[OsString]) -> Vec<OsString> {
-    let mut argv: Vec<OsString> = Vec::new();
-    let mut add = |args: &[&OsStr]| argv.extend(args.iter().map(|a| a.to_os_string()));
     let s = |s: &'static str| OsStr::new(s);
-    add(&[s("--dev-bind"), s("/"), s("/"), s("--unshare-pid")]);
-    add(&[s("--proc"), s("/proc")]);
-    for dir in places
-        .tmp
-        .iter()
+    // Each as what goes over a place, then the place.
+    let hidden = (places.tmp.iter())
         .chain(&places.runtime)
         .chain([&places.state, &places.ghost])
         .chain(&places.flatpak)
-    {
-        add(&[s("--tmpfs"), dir.as_os_str()]);
-    }
-    add(&[
-        s("--bind"),
-        places.agent.as_os_str(),
-        places.cache.as_os_str(),
-    ]);
-    add(&[
-        s("--ro-bind"),
-        places.config.as_os_str(),
-        places.config.as_os_str(),
-    ]);
-    for git in &places.gits {
-        match git.is_dir() {
-            true => add(&[s("--tmpfs"), git.as_os_str()]),
-            false => add(&[s("--ro-bind"), s("/dev/null"), git.as_os_str()]),
-        }
+        .map(|at| (vec![s("--tmpfs")], at));
+    let swapped = (vec![s("--bind"), places.agent.as_os_str()], &places.cache);
+    let kept = (places.config.iter()).map(|at| (vec![s("--ro-bind"), at.as_os_str()], at));
+    let gits = places.gits.iter().map(|git| match git.is_dir() {
+        true => (vec![s("--tmpfs")], git),
+        false => (vec![s("--ro-bind"), s("/dev/null")], git),
+    });
+    let masks: Vec<_> = hidden.chain([swapped]).chain(kept).chain(gits).collect();
+
+    let mut argv: Vec<OsString> = Vec::new();
+    let mut add = |args: &[&OsStr]| argv.extend(args.iter().map(|a| a.to_os_string()));
+    add(&[s("--dev-bind"), s("/"), s("/"), s("--unshare-pid")]);
+    add(&[s("--proc"), s("/proc")]);
+    for (over, at) in &masks {
+        add(over);
+        add(&[at.as_os_str()]);
     }
     add(&[s("--tmpfs"), root.as_os_str()]);
     for dir in dirs {
         add(&[s("--bind"), dir.as_os_str(), dir.as_os_str()]);
+    }
+    // A place in a shown folder came back with it.
+    for (over, at) in &masks {
+        if dirs.iter().any(|dir| at.starts_with(dir)) {
+            add(over);
+            add(&[at.as_os_str()]);
+        }
     }
     add(&[s("--chdir"), root.as_os_str(), s("--")]);
     argv.extend(command.iter().cloned());
@@ -167,7 +175,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_vault_is_masked_after_everything_else_and_its_folders_bound_last() {
+    fn the_vault_is_masked_after_everything_else_and_a_place_it_shows_again() {
         let places = Places {
             tmp: vec!["/tmp".into(), "/var/tmp/me".into()],
             runtime: Some("/run/user/1".into()),
@@ -179,7 +187,7 @@ mod tests {
                 "/h/f/cache/accent".into(),
                 "/h/f/.local/state/accent".into(),
             ],
-            config: "/h/.config/accent".into(),
+            config: vec!["/h/.config/accent".into(), "/h/v/A/config.toml".into()],
             gits: vec!["/h/.git".into()],
         };
         let dirs = ["/h/v/A".into(), "/h/v/B/c".into()];
@@ -195,8 +203,10 @@ mod tests {
              --tmpfs /run/user/1 --tmpfs /h/.local/state/accent --tmpfs /h/.cache/merl \
              --tmpfs /h/f/cache/accent --tmpfs /h/f/.local/state/accent \
              --bind /h/.cache/accent/agent/ab /h/.cache/accent \
-             --ro-bind /h/.config/accent /h/.config/accent --ro-bind /dev/null /h/.git \
-             --tmpfs /h/v --bind /h/v/A /h/v/A --bind /h/v/B/c /h/v/B/c --chdir /h/v -- claude"
+             --ro-bind /h/.config/accent /h/.config/accent \
+             --ro-bind /h/v/A/config.toml /h/v/A/config.toml --ro-bind /dev/null /h/.git \
+             --tmpfs /h/v --bind /h/v/A /h/v/A --bind /h/v/B/c /h/v/B/c \
+             --ro-bind /h/v/A/config.toml /h/v/A/config.toml --chdir /h/v -- claude"
         );
     }
 
