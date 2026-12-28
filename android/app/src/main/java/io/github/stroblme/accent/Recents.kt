@@ -28,6 +28,11 @@ class Recents(private val context: Context) {
         if (of.grants) release(listOf(value))
     }
 
+    /** Put [value] back at [at], the place it had before [drop] took it off. */
+    fun putBack(of: Kind, value: String, at: Int) {
+        prefs.edit().putString(of.key, returned(list(of), value, at).joinToString("\n")).apply()
+    }
+
     /**
      * Let go of the grants the files that left a list were kept by ([reopenable]), unless the
      * other list still holds them: a file opened again since the move is in both.
@@ -68,6 +73,10 @@ class Recents(private val context: Context) {
 /** [list] with each of [values] moved to its front in turn, so the last is first, kept to [cap]. */
 internal fun fronted(list: List<String>, values: List<String>, cap: Int): List<String> =
     (values.asReversed() + list).distinct().take(cap)
+
+/** [list] with [value] at [at], the rest around it in their order. */
+internal fun returned(list: List<String>, value: String, at: Int): List<String> =
+    list.take(at) + value + list.drop(at)
 
 /** Whether an entry of [Recents.Kind.Vaults] is a vault, kept by its path, or an old file's URI. */
 internal fun isVault(entry: String): Boolean = entry.startsWith('/')

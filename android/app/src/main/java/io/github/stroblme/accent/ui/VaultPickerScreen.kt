@@ -8,6 +8,11 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,6 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -44,8 +52,9 @@ fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(hasAllFiles()) }
     // Last used first; the entries the vaults' list kept for files before [Recents.Kind.Files] are
-    // left out.
-    val vaults = remember { model.recents.list(Recents.Kind.Vaults).filter(::isVault) }
+    // left out. [vaults] are those still listed of the ones it was built with ([rows]).
+    val rows = remember { model.recents.list(Recents.Kind.Vaults).filter(::isVault) }
+    var vaults by remember { mutableStateOf(rows.toSet()) }
     // The files opened in any vault and from other apps, those whose path or grant is gone left out.
     var recent by remember { mutableStateOf(model.recents.list(Recents.Kind.Files)) }
     val files by produceState(emptyList<RecentRow>(), recent) {
@@ -89,19 +98,40 @@ fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
         uri?.let { model.open(pathOf(it)) }
     }
 
-    // A folder that could not be opened comes back here, and this is where it says why.
+    // A folder that could not be opened comes back here, and this is where it says why, at once
+    // rather than after an Undo on offer.
     val snackbar = remember { SnackbarHostState() }
     val message = model.state.collectAsState().value.message
     message?.let {
         LaunchedEffect(it) {
+            snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(it)
             model.said(null)
         }
     }
 
+    /**
+     * Take [root] off Vaults, and offer Undo for the one taken off last. Its files, its index and
+     * its tabs stay as they are, for whenever its folder is chosen again.
+     */
+    fun remove(root: String) {
+        val at = model.recents.list(Recents.Kind.Vaults).indexOf(root)
+        if (at < 0) return
+        model.recents.drop(Recents.Kind.Vaults, root)
+        vaults -= root
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val name = File(root).name
+            val answer = snackbar.showSnackbar("Removed $name from Vaults", "Undo", duration = SnackbarDuration.Long)
+            if (answer != SnackbarResult.ActionPerformed) return@launch
+            model.recents.putBack(Recents.Kind.Vaults, root, at)
+            vaults += root
+        }
+    }
+
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         // The margin is each part's own, so the strip of files can run to the screen's edges.
-        val margin = Modifier.padding(horizontal = 24.dp)
+        val margin = Modifier.padding(horizontal = Margin)
         Column(
             Modifier.fillMaxSize().padding(padding),
             verticalArrangement = Arrangement.Center,
@@ -133,28 +163,18 @@ fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
                 Button(onClick = { pick.launch(null) }, enabled = true) { Text("Choose folder") }
             }
 
-            if (vaults.isNotEmpty()) {
-                Spacer(Modifier.height(32.dp))
-                Caption("Vaults", margin)
-                // Measured after the files below, so a long list scrolls rather than pushing
-                // them off the screen.
-                LazyColumn(margin.weight(1f, fill = false)) {
-                    items(vaults, key = { it }) { root ->
-                        ListItem(
-                            headlineContent = { Text(File(root).name) },
-                            supportingContent = {
-                                Text(root, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            },
-                            leadingContent = {
-                                Icon(
-                                    painterResource(R.drawable.ic_folder),
-                                    contentDescription = "Vault",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            colors = flatRow(),
-                            modifier = Modifier.row { model.open(root) },
-                        )
+            // Measured after the files below, so a long list scrolls rather than pushing them off
+            // the screen.
+            Listed(vaults.isNotEmpty(), Modifier.weight(1f, fill = false)) {
+                Column {
+                    Spacer(Modifier.height(32.dp))
+                    Caption("Vaults", margin)
+                    LazyColumn {
+                        items(rows, key = { it }) { root ->
+                            Listed(root in vaults) {
+                                VaultRow(root, onOpen = { model.open(root) }, onRemove = { remove(root) })
+                            }
+                        }
                     }
                 }
             }
@@ -162,7 +182,7 @@ fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
             if (files.isNotEmpty()) {
                 Spacer(Modifier.height(24.dp))
                 Caption("Recent files", margin)
-                LazyRow(contentPadding = PaddingValues(horizontal = 24.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = Margin)) {
                     items(files, key = { it.entry }) { row ->
                         ListItem(
                             headlineContent = {
@@ -185,6 +205,47 @@ fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
         onPauseOrDispose {}
     }
 }
+
+/** A part of a list, making and giving up its room as it comes and goes. */
+@Composable
+private fun Listed(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(arriving()) + expandVertically(arriving()),
+        exit = fadeOut(leaving()) + shrinkVertically(leaving()),
+    ) {
+        content()
+    }
+
+/**
+ * A vault by its folder's name and path: a tap opens it, and a swipe sideways takes it off the
+ * list, as an action of the row's does for accessibility services.
+ */
+@Composable
+private fun VaultRow(root: String, onOpen: () -> Unit, onRemove: () -> Unit) {
+    SwipeToDismissBox(rememberSwipeToDismissBoxState(), backgroundContent = {}, onDismiss = { onRemove() }) {
+        ListItem(
+            headlineContent = { Text(File(root).name) },
+            supportingContent = { Text(root, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
+            leadingContent = {
+                Icon(
+                    painterResource(R.drawable.ic_folder),
+                    contentDescription = "Vault",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            colors = flatRow(),
+            // The margin goes with the row, which would otherwise stop short of the screen's edge.
+            modifier = Modifier.padding(horizontal = Margin).row(onOpen).semantics {
+                customActions = listOf(CustomAccessibilityAction("Remove from Vaults") { onRemove(); true })
+            },
+        )
+    }
+}
+
+/** The start screen's margin at its sides. */
+private val Margin = 24.dp
 
 /** A recent file's width in its row: about two words of a name, so the next one shows it is there. */
 private val FileWidth = 160.dp

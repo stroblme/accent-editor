@@ -17,6 +17,8 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 
 - A centred column: the name, one line of explanation, the permission if it is missing, one button, then Vaults as plain rows and Recent files under them as one row that scrolls sideways.
   Vaults lists the vaults last used first, each with a folder before its name and its path below it.
+  A swipe sideways takes a vault off the list at once, and the `Snackbar` offers Undo, which puts it back in its old place (user decision 2026-12-28).
+  The vault only leaves the list, while its files, its index and its tabs stay on the phone, so all of it is back once its folder is chosen again or one of its recent files is opened.
   Recent files lists the ten files opened last, in any vault or sent by another app, each by its name with its vault's name below it, or the folder it is in, so a file opens without its vault being opened first.
   They are plain text in the vault rows' style without a card or an icon, because a flat page has no tiles.
   A file from another app is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep.
@@ -25,6 +27,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A tap on a vault's file opens the vault and then the file as a tab in front of the ones the vault was left with, and a tap on another app's file opens it as one sent by that app, with Back returning here.
   When it cannot be opened the `Snackbar` says why, and the entry goes only once the file is gone from its path or its grant was taken back, so a provider that is offline keeps it.
 - A start from the launcher skips this screen for the vault opened last, straight onto its tabs, even when it was closed before the app was left, and Close Vault comes back to it.
+  Once that vault is taken off the list, a start opens the one used before it, and this screen when none is left.
 - A pick leaves it on the next frame, for the vault's own screen reading "Opening vault…" over the indeterminate bar while the core is still opening the index; a folder that cannot be opened comes back here and says why in a `Snackbar`.
   A picker that stays put after a tap reads as a tap that was lost.
 
@@ -203,6 +206,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 | Tap another reader's comment on a page | Shows it with its author in a dialog | The mark pdfium paints |
 | Back on a tag's notes | Returns to the tags | The tag's heading |
 | Swipe a tab's row sideways | Closes that tab | ✕ at the row's end |
+| Swipe a vault's row sideways | Takes it off the start screen's Vaults, with Undo in the `Snackbar` | — (user decision 2026-12-28), and Remove from Vaults among the row's actions in TalkBack |
 | Tap a tag in a note | Opens Browse on that tag's notes | The tag, in the accent |
 | Tap a task's box in a note | Opens a done box and ticks an open or in-progress one | The box |
 | Long press on a PDF page | Selects the word under the finger; a drag grows it, and the handles move either end | The handles and the floating toolbar it raises |

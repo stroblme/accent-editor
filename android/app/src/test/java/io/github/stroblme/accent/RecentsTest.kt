@@ -18,6 +18,18 @@ class RecentsTest {
         assertEquals(listOf("new.md", "a.md"), fronted(listOf("a.md", "b.md"), listOf("new.md"), 2))
     }
 
+    /** Undo on the start screen, wherever in the list the vault was and whatever else it holds. */
+    @Test
+    fun `a vault taken off the list goes back to its old place`() {
+        val list = listOf("/a", "content://an.old/file", "/b", "/c")
+        for ((at, vault) in list.withIndex()) {
+            val left = list - vault
+            assertEquals(list.size - 1, left.size)
+            assertEquals(list, returned(left, vault, at))
+        }
+        assertEquals(listOf("/a"), returned(emptyList(), "/a", 0))
+    }
+
     /** The welcome screen's Recent files: a vault's files and other apps' in one list, by use. */
     @Test
     fun `files of vaults and of other apps share one list in the order they were used`() {
