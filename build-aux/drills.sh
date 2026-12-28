@@ -21,9 +21,10 @@ launch() {
 
 # expect <name> [<kind>]: the `bench <kind>` lines in the output file <name> are the ones in
 # apps/gtk/src/bench/<name>.expected. Written to a file first, so a run that crashes or times out
-# fails on its exit status as well.
+# fails on its exit status as well. What a failed one waited for in vain is shown whatever its kind.
 expect() {
-	grep "^bench ${2:+$2 }" "$dir/$1" | diff -u "$repo/apps/gtk/src/bench/$1.expected" -
+	grep "^bench ${2:+$2 }" "$dir/$1" | diff -u "$repo/apps/gtk/src/bench/$1.expected" - ||
+		{ grep '^bench .* timeout ' "$dir/$1"; return 1; }
 }
 
 # has <file> <line>…: each line is in the file as printed, or the file is shown.
