@@ -282,7 +282,13 @@ impl SavesModel for NotebookTab {
     fn reloaded(app: &Rc<App>, tab: &Rc<Self>, read: Self::Read) {
         match read {
             Ok((nb, etag, digest)) => {
+                let (set, moves) = tab.breakpoints_in(&nb);
                 tab.reload(nb, etag, digest);
+                tab.place_program_breakpoints(&set);
+                if let Some(sidebar) = app.sidebar.get() {
+                    sidebar.follow_breakpoint_rows(&tab.key(), &moves);
+                }
+                app.refill_breakpoints();
                 app.sync_status();
                 app.sync_history();
             }

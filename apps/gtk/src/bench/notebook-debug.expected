@@ -29,4 +29,13 @@ bench nbdebug reopened breakpoint cell 4:3 breakpoint
 bench nbdebug reopened row nbdebug.ipynb cell 1:2
 bench nbdebug reopened row nbdebug.ipynb cell 2:2 total is {total}
 bench nbdebug reopened row nbdebug.ipynb cell 4:3
-bench nbdebug typed row nbdebug.ipynb cell 2:3 total is {total}
+bench nbdebug reloaded open=true
+bench nbdebug reloaded breakpoint cell 2:2 breakpoint
+bench nbdebug reloaded breakpoint cell 3:2 logpoint
+bench nbdebug reloaded breakpoint cell 4:1 breakpoint
+bench nbdebug reloaded breakpoint cell 4:3 breakpoint-conditional
+bench nbdebug reloaded row nbdebug.ipynb cell 2:2
+bench nbdebug reloaded row nbdebug.ipynb cell 3:2 total is {total}
+bench nbdebug reloaded row nbdebug.ipynb cell 4:1
+bench nbdebug reloaded row nbdebug.ipynb cell 4:3 i > 2
+bench nbdebug typed row nbdebug.ipynb cell 3:3 total is {total}

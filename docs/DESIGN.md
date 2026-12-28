@@ -2483,6 +2483,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Taking a breakpoint off takes them with it.
 - They are kept in the session per file, with what is set beside each line, never in the vault: a file closed and opened again, or the vault reopened, has them back; a file renamed or moved takes them along, and a file deleted takes them with it.
   A notebook's cells' breakpoints are kept under the notebook's path as lines of its code cells joined, the program the language server reads (user decision 2026-11-19), so they come back on the cells they were on and a program's session is never told them.
+  They go along with their lines when the notebook is read again after a change on disk, as a file's do.
 - A breakpoint is a foreground symbolic glyph, never red, one size whatever its kind, as VS Code's: a dot, a dot with `=` for a condition or a hit count, a diamond for a log message, and each as an outline for one the program has not bound, its tooltip saying what is set and why it is not bound where the program said.
   The dot takes its line's cell from a diagnostic's icon, which GtkSourceView would draw under it rather than hide; the line's message and underline stay.
 - **Start Debugging** (`Ctrl+F5`) runs the Code pane's Python file — the one in front, else the last one in front (Code) — else the program last debugged in the window, which the window remembers for its life and never in the vault's session.

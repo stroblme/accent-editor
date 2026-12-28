@@ -29,6 +29,10 @@ const NOTEBOOK: &str = r#"{
 }
 "#;
 
+/// The cell another program puts first in [`NOTEBOOK`].
+const ABOVE: &str = r#"  {"cell_type": "code", "execution_count": null, "id": "d0", "metadata": {}, "outputs": [],
+   "source": ["import os\n", "os.getpid()"]},"#;
+
 /// `ACCENT_BENCH_NOTEBOOK_DEBUG=<rel>` writes [`NOTEBOOK`] at `<rel>` and debugs its cells: a
 /// breakpoint in the function's cell and a logpoint in the call's, set through its row, the
 /// function's cell debugged first, which starts the
@@ -36,8 +40,8 @@ const NOTEBOOK: &str = r#"{
 /// function's cell, its call, its locals and the Debug Console's answer, a step, the run going on
 /// to its end and the session with it, the kernel holding what the run left, the same cell
 /// debugged again, Stop Debugging while the slow loop is paused, which interrupts it, and the
-/// breakpoints back once the notebook is closed and opened again, one's row following a line typed
-/// above it. It prints `bench nbdebug …` lines as the window shows each, timings on `bench nbdebug_ms …`; a
+/// breakpoints back once the notebook is closed and opened again, along with their lines as another
+/// program puts a cell in above, and one's row following a line typed above it. It prints `bench nbdebug …` lines as the window shows each, timings on `bench nbdebug_ms …`; a
 /// step that never comes prints `bench nbdebug timeout <what>` and quits.
 pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
     scratch_only(app, "ACCENT_BENCH_NOTEBOOK_DEBUG");
@@ -296,14 +300,56 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         {
             println!("bench nbdebug reopened row {row}");
         }
+        // A cell put in above by another program takes them all along, what is being typed under
+        // the slow cell's row too, and one in a cell it took out goes to the line in its place.
+        if let Some(third) = tab.cell_at(3) {
+            app.toggle_cell_breakpoint(&tab, third, 0);
+        }
+        if let Some(sidebar) = app.sidebar.get() {
+            sidebar.type_in_breakpoint_row(&rel, 8, &[("Condition", "i > 2")]);
+        }
+        let kept = NOTEBOOK
+            .lines()
+            .filter(|line| !line.contains("\"d3\"") && !line.contains("[\"total\"]"));
+        let text = kept.collect::<Vec<_>>().join("\n") + "\n";
+        let text = text.replacen(" \"cells\": [", &format!(" \"cells\": [\n{ABOVE}"), 1);
+        std::fs::write(app.root().join(&rel), text).expect("write the notebook");
+        let read = || tab.bench_source(0).starts_with("import os").then_some(());
+        if until_or_stop_kernels(&app, "nbdebug", "read again", WAIT, read)
+            .await
+            .is_none()
+        {
+            return;
+        }
+        let open = app.sidebar.get().is_some_and(|s| s.enter_breakpoint_row());
+        println!("bench nbdebug reloaded open={open}");
+        let edited = || {
+            let rows = app.sidebar.get()?.breakpoint_rows();
+            rows.iter().any(|row| row.ends_with(" i > 2")).then_some(())
+        };
+        if until_or_stop_kernels(&app, "nbdebug", "condition", WAIT, edited)
+            .await
+            .is_none()
+        {
+            return;
+        }
+        print_marks(&tab, "reloaded ");
+        for row in app
+            .sidebar
+            .get()
+            .map(|s| s.breakpoint_rows())
+            .unwrap_or_default()
+        {
+            println!("bench nbdebug reloaded row {row}");
+        }
         // A line typed at the top of a cell takes its breakpoint's row along.
-        if let Some(view) = tab.bench_view(1) {
+        if let Some(view) = tab.bench_view(2) {
             let buffer = view.buffer();
             buffer.insert(&mut buffer.start_iter(), "# typed\n");
         }
         let followed = || {
             let rows = app.sidebar.get()?.breakpoint_rows();
-            rows.into_iter().find(|row| row.contains(" cell 2:3"))
+            rows.into_iter().find(|row| row.contains(" cell 3:3"))
         };
         let Some(row) = until_or_stop_kernels(&app, "nbdebug", "typed", WAIT, followed).await
         else {

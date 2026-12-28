@@ -6,13 +6,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use accent_api::debug::{Breakpoint, Evaluated, Placed};
-use accent_core::notebook::{CellId, Kind};
+use accent_core::notebook::{CellId, Kind, Notebook};
 use adw::prelude::*;
 use sourceview5::prelude::{BufferExt as _, ViewExt as _};
 
 use super::NotebookTab;
 use super::cell::{self, Editor, Marks};
 use crate::debug::breakpoints::{self, Gutter};
+use crate::diff;
 use crate::widgets::Hook;
 
 /// What a notebook holds for its debugger.
@@ -179,6 +180,36 @@ impl NotebookTab {
         for id in ids {
             self.place_breakpoints(id, cells.get(&id).map_or(&[][..], Vec::as_slice));
         }
+    }
+
+    /// Its cells' breakpoints as lines of the code cells of `next`, its file read again, joined:
+    /// each with its line's text, or on the line in its place where that is gone, as a file's go.
+    /// Then the line each was on and the one it is on now, those whose line is gone left out.
+    pub(super) fn breakpoints_in(&self, next: &Notebook) -> (Vec<Breakpoint>, Vec<(u32, u32)>) {
+        let mut set = self.program_breakpoints();
+        if set.is_empty() {
+            return Default::default();
+        }
+        let (old, new) = (self.model.borrow().program().text, next.program().text);
+        // Past the indent, which other lines share.
+        let start_of = |b: &Breakpoint| {
+            let before = old.split_inclusive('\n').take(b.line as usize);
+            let start: usize = before.map(|line| line.chars().count()).sum();
+            let indent = |c: &char| matches!(c, ' ' | '\t');
+            (start + old.chars().skip(start).take_while(indent).count()) as i32
+        };
+        let places: Vec<i32> = set.iter().map(start_of).collect();
+        let stretches = accent_core::diff::replaced(&old, &new);
+        let gone = diff::gone(&old, &stretches, &places);
+        let to = diff::follow(&old, &stretches, &places);
+        let mut moves = Vec::new();
+        for (b, (at, gone)) in set.iter_mut().zip(to.into_iter().zip(gone)) {
+            let now = new.chars().take(at as usize).filter(|c| *c == '\n').count() as u32;
+            let was = std::mem::replace(&mut b.line, now);
+            moves.extend((!gone).then_some((was, now)));
+        }
+        set.dedup_by_key(|b| b.line);
+        (set, moves)
     }
 
     /// The cell, from 1, and its line, from 0, that line `line` of its code cells joined is.
