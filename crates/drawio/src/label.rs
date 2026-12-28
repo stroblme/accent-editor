@@ -129,8 +129,8 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
 
 /// An HTML label (`html=1`) in a font of `size` as runs. `math` is the page's `math` switch.
 ///
-/// Bold, italic, underline, the monospace face, colour and size come from the tags and inline styles that set them;
-/// `<br>` and the edges of blocks break lines, and a list, a paragraph, a heading and a block with
+/// Bold, italic, underline, the monospace face, colour and size come from the tags and inline
+/// styles that set them; `<br>` and the edges of blocks break lines, and a list, a paragraph, a heading and a block with
 /// a margin or an alignment of its own start a [`Block`]. Everything else (font family, links,
 /// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
 /// `white-space: normal` has it, and there is no break at either end. A table is a [`Block`], but

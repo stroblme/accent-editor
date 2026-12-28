@@ -40,7 +40,7 @@ fn offered(convert: Option<Convert>, formats: &gdk::ContentFormats) -> Option<Co
 
 /// A diagram label's formatted paste: the Markdown its editor keeps (`accent_drawio::label`),
 /// bold, italic, underline, bullets and line breaks. `None`, for the plain text, where the copy
-/// marks none of those, or holds a table or code, whose cells and lines a label runs together.
+/// marks none of those, or holds a table or code, which that Markdown has no form for.
 pub(crate) fn label_markdown(html: &str) -> Option<String> {
     use accent_drawio::label::{Run, html_to_runs, runs_to_markdown};
     let copied = accent_core::markdown::formatted(html)?;
