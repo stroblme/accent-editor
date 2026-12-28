@@ -1547,8 +1547,11 @@ fn watch(
     {
         return Ok(());
     }
-    // Dropped first: two registrations on one tree would double every event.
-    *watcher = None;
+    // Dropped first: two registrations on one tree would double every event. What it still held
+    // goes with it, which only a walk makes up for.
+    if watcher.take().is_some() {
+        let _ = tx.send(Msg::Fs(VaultEvent::Rescan));
+    }
     let tx = tx.clone();
     *watcher = Some(Watcher::new(root, &dirs, move |events| {
         let _ = tx.send(Msg::Watched(events));

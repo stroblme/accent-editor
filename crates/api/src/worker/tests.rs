@@ -1707,8 +1707,35 @@ fn a_write_just_before_the_watch_set_changes_is_still_indexed() {
             .contains(&"late.md".to_string())
     };
     assert!(poll_until(indexed, BUDGET), "the write was lost");
+    if std::env::var_os(STARVED).is_some() {
+        let polled = |e: &Event| matches!(e, Event::Error(why) if why.contains("max_user_watches"));
+        assert!(event_rx.try_iter().any(|e| polled(&e)), "not polled");
+    }
     tx.send(Msg::Shutdown).unwrap();
     worker.join().unwrap();
+}
+
+/// Set where [`a_write_just_before_the_watch_budget_runs_out_is_still_indexed`] runs a test again.
+const STARVED: &str = "ACCENT_TEST_STARVED";
+
+/// The same where the new watches are more than inotify's budget has left, which turns the vault
+/// over to polling: run again in a user namespace of its own whose budget the root takes up;
+/// where none can be made (no `unshare`, user namespaces refused) there is nothing to run it in.
+#[test]
+fn a_write_just_before_the_watch_budget_runs_out_is_still_indexed() {
+    let script = "echo 2 > /proc/sys/user/max_inotify_watches || exit 77; exec \"$0\" --exact \
+        worker::tests::a_write_just_before_the_watch_set_changes_is_still_indexed";
+    let ran = std::process::Command::new("unshare")
+        .args(["-Ur", "sh", "-c", script])
+        .arg(std::env::current_exe().unwrap())
+        .env(STARVED, "1")
+        .status();
+    match ran.map(|s| s.code()) {
+        Ok(Some(0)) => {}
+        // What the test harness exits with when the test failed.
+        Ok(Some(101)) => panic!("failed in its own user namespace"),
+        other => eprintln!("no user namespace to spend the watch budget in ({other:?})"),
+    }
 }
 
 /// Verify unindexed-folder watches refresh direct-child listings without
