@@ -602,6 +602,8 @@ use user_commands::bench_commands;
 ///   applications, and XTEST drags of it the tree never takes as an import; moves the file.
 ///   `refer:1`: XTEST drags of rows into a note, a code file, a shell and a PDF, with and
 ///   without Shift (`refer::bench_refer`). Writes its files under `refer/`.
+///   `refused`: a row's and a tab's drag whose end nothing hears, then a click in the note
+///   under the drop sheets; requires a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_SCROLL=<rel_dir>`: list scroll retention during vault/git
 ///   changes. Creates a repository; requires a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_WHEEL=<rel>[,<rel>…]`: XTEST wheel notches, one Alt notch and a touchpad's
@@ -1199,6 +1201,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if let Some(arg) = arg.strip_prefix("refer:") {
                 return refer::bench_refer(&app, arg);
+            }
+            if arg == "refused" {
+                return refer::bench_refused(&app);
             }
             return bench_drop(&app, &arg);
         }

@@ -1400,6 +1400,7 @@ fn drag_source(
     source.connect_drag_begin(move |_, _| begin(true));
     let end = dragging.clone();
     source.connect_drag_end(move |_, _, _| end(false));
+    crate::widgets::end_lost_drags(&source);
     source
 }
 

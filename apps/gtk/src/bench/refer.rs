@@ -1,4 +1,5 @@
-//! Files rows dropped with Shift into what a pane shows (`ACCENT_BENCH_DROP=refer:`).
+//! Files rows dropped with Shift into what a pane shows (`ACCENT_BENCH_DROP=refer:`), and drags whose
+//! source never hears their end (`refused`).
 
 use super::files::WAIT;
 use super::*;
@@ -12,6 +13,7 @@ const IMAGE: &str = "refer/fig.png";
 const FOLDER: &str = "refer/sub";
 const PDF: &str = "refer/paper.pdf";
 const NOTEBOOK: &str = "refer/book.ipynb";
+const BESIDE: &str = "refer/beside.md";
 
 /// `ACCENT_BENCH_DROP=refer:1`: real XTEST drags of Files rows into the middle of the pane,
 /// Shift going down on the way or not at all, onto a note, a code file, a notebook's cells, a
@@ -60,23 +62,11 @@ pub(super) fn bench_refer(app: &Rc<App>, _arg: &str) {
         app.open_path(NOTE);
         until("refer", "note", WAIT, || app.tab_for(NOTE).is_some()).await;
         glib::timeout_future(Duration::from_millis(600)).await;
-        super::git::xtest("move 700 400; focus").await;
-        // Screen coordinates: the window at 0,0, its client-side shadow a margin in.
-        let (sx, sy) = app.window.surface_transform();
-        let screen = |p: graphene::Point| (f64::from(p.x()) + sx, f64::from(p.y()) + sy);
-        // A secondary press on the status bar, which does nothing: the first press the window
-        // gets under Xvfb starts no drag.
-        let bar = app.statusbar.widget();
-        let middle = graphene::Point::new(bar.width() as f32 / 2.0, bar.height() as f32 / 2.0);
-        if let Some((x, y)) = bar.compute_point(&app.window, &middle).map(screen) {
-            super::git::xtest(&format!("move {x} {y}; sleep 0.2; down 3; up 3")).await;
-        }
-        let pane = app.pane();
-        let column = pane.widget().clone();
-        let mid = graphene::Point::new(column.width() as f32 / 2.0, column.height() as f32 / 2.0);
-        let Some(to) = column.compute_point(&app.window, &mid).map(screen) else {
+        let Some(to) = over_pane(&app).await else {
             return bench_quit(&app);
         };
+        let (sx, sy) = app.window.surface_transform();
+        let screen = |p: graphene::Point| (f64::from(p.x()) + sx, f64::from(p.y()) + sy);
         let mut failed = false;
         let mut check = |what: &str, ok: bool| {
             println!("bench refer {what} {}", if ok { "ok" } else { "WRONG" });
@@ -272,6 +262,213 @@ pub(super) fn bench_refer(app: &Rc<App>, _arg: &str) {
         }
         bench_quit(&app);
     });
+}
+
+/// `ACCENT_BENCH_DROP=refused`: a Files row's, an Outline row's and a tab's drag, each over inside
+/// GDK as it begins or on its way and what dragged it never told, as Mutter leaves one asked for
+/// once the button is up again. The panes' drop sheets are up then, and a click in the note has to
+/// reach it all the same, not the sheet over it. The Files row is dragged once more in between and
+/// opens in the pane, and the file of the tab that went with its drag opens again, an edit in it
+/// kept. Run it on a scratch vault under `/tmp`.
+pub(super) fn bench_refused(app: &Rc<App>) {
+    scratch_only(app, "ACCENT_BENCH_DROP=refused");
+    let root = app.root();
+    std::fs::create_dir_all(root.join("refer")).expect("the drill's folder");
+    let note = format!("# Note\n\n{}", "Some text here.\n".repeat(60));
+    for (rel, text) in [(NOTE, note.as_str()), (ROW, "# Target\n"), (BESIDE, "")] {
+        std::fs::write(root.join(rel), text).expect("write a drill file");
+    }
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let Some(tree) = app.tree.get() else {
+            return bench_quit(&app);
+        };
+        until("refused", "revealed", WAIT, || {
+            app.reconciled.get() && tree.reveal(ROW)
+        })
+        .await;
+        app.open_path(NOTE);
+        let Some(tab) = until("refused", "note", WAIT, || app.tab_for(NOTE)).await else {
+            return bench_quit(&app);
+        };
+        glib::timeout_future(Duration::from_millis(600)).await;
+        let Some(to) = over_pane(&app).await else {
+            return bench_quit(&app);
+        };
+        let pane = app.pane();
+        let sheet = || pane.drop.widget().is_some_and(|sheet| sheet.can_target());
+        let dragged = || {
+            let shell = app.shell.upgrade();
+            shell.is_some_and(|shell| shell.tree_drag.borrow().is_some())
+        };
+        // Let go over the note's text, as a row let go on itself opens. Then a move the window hears,
+        // and another before the click: a press goes to what the last move found under the pointer.
+        let over =
+            |(x, y): (f64, f64)| format!("move {x} {y}; up; sleep 0.1; move {x} {}", y + 1.0);
+        let click = |(x, y): (f64, f64)| format!("move {x} {}; sleep 0.1; down; up", y + 2.0);
+        let caret = || tab.buffer.cursor_position();
+        for from in ["files", "outline"] {
+            app.show_pane(from);
+            glib::timeout_future(Duration::from_millis(800)).await;
+            let at = match from {
+                "files" => row_at(&app, ROW).await,
+                _ => until("refused", "row", WAIT, || label_at(&app, |t| t == "Note"))
+                    .await
+                    .unwrap_or_default(),
+            };
+            let Some(source) = source_at(&app, at) else {
+                println!("bench refused {from} no source");
+                continue;
+            };
+            // GTK listens to the drag only once this handler is through.
+            let once = Cell::new(true);
+            source.connect_drag_begin(move |_, drag| {
+                if once.take() {
+                    drag.emit_by_name::<()>("cancel", &[&gdk::DragCancelReason::Error]);
+                }
+            });
+            tab.buffer.place_cursor(&tab.buffer.start_iter());
+            super::git::xtest(&format!("{}; sleep 0.1", flick(at))).await;
+            println!(
+                "bench refused {from} begun sheet={} row={}",
+                sheet(),
+                dragged()
+            );
+            super::git::xtest(&over(to)).await;
+            super::git::xtest(&click(to)).await;
+            let (sheet, row, drag) = (sheet(), dragged(), source.drag().is_some());
+            let clicked = caret() > 0;
+            println!(
+                "bench refused {from} moved sheet={sheet} row={row} drag={drag} clicked={clicked}"
+            );
+        }
+        app.show_pane("files");
+        glib::timeout_future(Duration::from_millis(800)).await;
+        let seen = drag(&app, row_at(&app, ROW).await, to, false).await;
+        let front = app.doc_of(&pane).map(|d| d.key());
+        println!("bench refused again shade={} front={front:?}", seen.shade);
+
+        // The tab of what that opened, the note alone left in its pane, held over its sheet, with
+        // another pane beside it that the pointer goes over as well once the drag is over.
+        app.open_beside(&pane, Side::Right, BESIDE);
+        until("refused", "beside", WAIT, || app.panes.borrow().len() == 2).await;
+        glib::timeout_future(Duration::from_millis(600)).await;
+        let beside = middle(&app, app.pane().widget()).unwrap_or(to);
+        app.set_active_pane(&pane);
+        let to = middle(&app, pane.widget()).unwrap_or(to);
+        let Some(at) = super::menus::tab_point(&app, "target.md") else {
+            println!("bench refused tab missing");
+            return bench_quit(&app);
+        };
+        let mut xy = at.split(' ').filter_map(|v| v.parse().ok());
+        let at = (xy.next().unwrap_or(0.0), xy.next().unwrap_or(0.0));
+        let down =
+            [30.0, 60.0, 90.0, 120.0, 160.0].map(|by| format!("move {} {}", at.0, at.1 + by));
+        super::git::xtest(&format!(
+            "move {} {}; sleep 0.3; down; sleep 0.1; {}",
+            at.0,
+            at.1,
+            down.join("; sleep 0.05; ")
+        ))
+        .await;
+        let Some(held) = pane.drop.current_drop().and_then(|drop| drop.drag()) else {
+            println!("bench refused tab not held");
+            return bench_quit(&app);
+        };
+        forget_tab_drag(&held);
+        held.emit_by_name::<()>("cancel", &[&gdk::DragCancelReason::Error]);
+        // Over before any window heard of it, which this one had.
+        pane.drop.reject();
+        if let Some(lost) = app.tab_for(ROW) {
+            (lost.buffer).insert(&mut lost.buffer.end_iter(), "Unsaved.\n");
+        }
+        println!(
+            "bench refused tab begun sheet={} moving={}",
+            sheet(),
+            pane.tabs.is_transferring_page()
+        );
+        tab.buffer.place_cursor(&tab.buffer.start_iter());
+        super::git::xtest(&format!("{}; sleep 0.1; {}", over(beside), over(to))).await;
+        super::git::xtest(&click(to)).await;
+        println!(
+            "bench refused tab moved sheet={} clicked={}",
+            sheet(),
+            caret() > 0
+        );
+        // Its file is open again behind the note, and is what its row brings to the front.
+        until("refused", "tab back", WAIT, || pane.tabs.n_pages() == 2).await;
+        glib::timeout_future(Duration::from_millis(1200)).await;
+        let front = || app.doc_of(&pane).map(|d| d.key());
+        let behind = front();
+        app.open_path(ROW);
+        until("refused", "tab in front", WAIT, || {
+            front().as_deref() == Some(ROW)
+        })
+        .await;
+        let (front, tab) = (front(), app.tab_for(ROW));
+        let kept = tab.is_some_and(|tab| tab.text().contains("Unsaved."));
+        println!("bench refused tab back behind={behind:?} front={front:?} kept={kept}");
+        bench_quit(&app);
+    });
+}
+
+/// Take libadwaita's ears off a tab's `drag`: its tab bar's, which it leaves on the drag by name.
+fn forget_tab_drag(drag: &gdk::Drag) {
+    use glib::translate::ToGlibPtr;
+    let drag: *mut gdk::ffi::GdkDrag = drag.to_glib_none().0;
+    let drag = drag.cast::<glib::gobject_ffi::GObject>();
+    // SAFETY: a live drag of this process, asked for its data and its handlers on the main thread.
+    unsafe {
+        let bar = glib::gobject_ffi::g_object_get_data(drag, c"adw-tab-bar-drag-origin".as_ptr());
+        glib::gobject_ffi::g_signal_handlers_disconnect_matched(
+            drag,
+            glib::gobject_ffi::G_SIGNAL_MATCH_DATA,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            bar,
+        );
+    }
+}
+
+/// A press on `at` and a move past the drag threshold, the button held, as XTEST steps.
+fn flick((x, y): (f64, f64)) -> String {
+    let out = [10.0, 20.0, 30.0].map(|by| format!("; sleep 0.05; move {} {y}", x + by));
+    format!("move {x} {y}; sleep 0.3; down; sleep 0.1{}", out.concat())
+}
+
+/// The drag source under the screen point `(x, y)`, a row's.
+fn source_at(app: &Rc<App>, (x, y): (f64, f64)) -> Option<gtk::DragSource> {
+    let (sx, sy) = app.window.surface_transform();
+    let picked = app.window.pick(x - sx, y - sy, gtk::PickFlags::DEFAULT);
+    std::iter::successors(picked, |w| w.parent())
+        .flat_map(|w| {
+            w.observe_controllers()
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        })
+        .find_map(|c| c.downcast().ok())
+}
+
+/// Give the window the keyboard and its first press, which starts no drag under Xvfb: a secondary
+/// one on the status bar, which does nothing. The middle of the active pane on the screen, the
+/// window being at 0,0 there and its client-side shadow a margin in.
+async fn over_pane(app: &Rc<App>) -> Option<(f64, f64)> {
+    super::git::xtest("move 700 400; focus").await;
+    if let Some((x, y)) = middle(app, app.statusbar.widget().upcast_ref()) {
+        super::git::xtest(&format!("move {x} {y}; sleep 0.2; down 3; up 3")).await;
+    }
+    middle(app, app.pane().widget())
+}
+
+/// The middle of `widget` on the screen.
+fn middle(app: &Rc<App>, widget: &gtk::Widget) -> Option<(f64, f64)> {
+    let (sx, sy) = app.window.surface_transform();
+    let middle = graphene::Point::new(widget.width() as f32 / 2.0, widget.height() as f32 / 2.0);
+    let p = widget.compute_point(&app.window, &middle)?;
+    Some((f64::from(p.x()) + sx, f64::from(p.y()) + sy))
 }
 
 /// The middle of `rel`'s row on the screen, scrolled into view first: opening a file scrolls the

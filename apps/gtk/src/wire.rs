@@ -257,6 +257,28 @@ pub fn wire_pane(app: &Rc<App>, pane: &Rc<Pane>) {
         app,
         move |tabs| app.set_drop_active(tabs.is_transferring_page())
     ));
+    // A tab's drag that nothing ends (`widgets::end_lost_drags`) is libadwaita's own, with no way
+    // to end it from here. A pane the pointer moves over with nothing dragged is told instead.
+    let over = gtk::EventControllerMotion::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    over.connect_motion(glib::clone!(
+        #[weak]
+        app,
+        #[weak]
+        pane,
+        move |motion, _, _| {
+            let dragged = || pane.drop.current_drop().is_some();
+            if pane.tabs.is_transferring_page()
+                && crate::widgets::moved_let_go(motion)
+                && !dragged()
+                && pane.end_transfer()
+            {
+                shell::reopen_lost(&app);
+            }
+        }
+    ));
+    pane.area().add_controller(over);
     // A press on a pane's tab bar is the reader going to that pane, as VS Code's editor groups
     // have it: the pane becomes the active one and its document takes the keyboard, which a tab
     // picked there used to leave, with the typing, in the pane it was in. Capture phase, ahead of

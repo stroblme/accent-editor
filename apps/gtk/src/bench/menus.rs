@@ -407,7 +407,7 @@ fn outlined(tree: &tree::Tree) -> Vec<String> {
 }
 
 /// Where on the screen the active pane's tab titled `title` is, for `xtest`.
-fn tab_point(app: &App, title: &str) -> Option<String> {
+pub(super) fn tab_point(app: &App, title: &str) -> Option<String> {
     let bar = app.pane().bar.clone();
     let tab = find_widget(bar.upcast_ref(), &|w| {
         w.css_name() == "tab"

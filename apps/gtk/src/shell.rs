@@ -1102,6 +1102,15 @@ fn written_out(from: &Rc<App>, doc: &Doc) -> Result<PathBuf, String> {
     if !movable(from, doc) {
         return Err("This tab cannot be moved to another window".to_string());
     }
+    flushed(from, doc)?;
+    Ok(match doc::is_loose_key(&key) {
+        true => PathBuf::from(&key),
+        false => from.root().join(&key),
+    })
+}
+
+/// Write what `doc` holds and its file does not, before the file is opened again.
+fn flushed(from: &Rc<App>, doc: &Doc) -> Result<(), String> {
     if let Some(tab) = doc.tab().filter(|tab| tab.save.modified.get())
         && let Err(e) = from.flush_tab(tab)
     {
@@ -1120,10 +1129,44 @@ fn written_out(from: &Rc<App>, doc: &Doc) -> Result<PathBuf, String> {
             return Err(format!("Cannot save: {e}"));
         }
     }
-    Ok(match doc::is_loose_key(&key) {
-        true => PathBuf::from(&key),
-        false => from.root().join(&key),
-    })
+    Ok(())
+}
+
+/// Open again, behind the tab in front, each file whose tab a drag took and nothing brought back
+/// ([`Pane::end_transfer`]), as libadwaita brings back the tab of one that was cancelled. A
+/// comparison or a preview has no file to open and is only let go of, to be asked for again, while a
+/// shell runs on out of sight, as letting go of it would end it.
+pub fn reopen_lost(app: &Rc<App>) {
+    // One that another pane's motion had opened again meanwhile is no longer among the documents.
+    let lost = |app: &App, doc: &Doc| {
+        let page = doc.page();
+        let open = app.doc_for_page(page).is_some();
+        open && doc.terminal().is_none() && app.pane_of(page).is_none()
+    };
+    let docs = app.docs().into_iter();
+    let docs: Vec<Doc> = docs.filter(|doc| lost(app, doc)).collect();
+    // Asked again a second on, as a live drag's tab is in no pane either between its release and
+    // its drop.
+    let again = glib::clone!(
+        #[weak]
+        app,
+        move || for doc in docs.iter().filter(|doc| lost(&app, doc)) {
+            if let Err(why) = flushed(&app, doc) {
+                // Still open, so the window asks about its edits as it closes.
+                app.toast(&why);
+                continue;
+            }
+            let how = match app.is_pinned(doc.page()) {
+                true => Opened::Pinned,
+                false => Opened::Restored,
+            };
+            app.forget_page(doc.page());
+            if !doc.is_transient() {
+                app.open_as(&doc.key(), how);
+            }
+        }
+    );
+    glib::timeout_add_local_once(Duration::from_secs(1), again);
 }
 
 /// How a tab moved to another window opens there: a pinned tab pinned there too, as one moved

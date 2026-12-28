@@ -445,22 +445,10 @@ impl Organize {
             weak.upgrade().and_then(|o| o.place_on_strip(child))
         });
 
-        let source = self.wire_page_drag();
         let motion = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(self);
-        motion.connect_motion(move |motion, x, y| {
+        motion.connect_motion(move |_, x, y| {
             let Some(o) = weak.upgrade() else { return };
-            // A drag may never end: Mutter says nothing of one asked for once the button is up
-            // again (`data_device_start_drag`). A live one shows the strip motion too, with the
-            // button down as it begins, and with it up between the release and the drop, which only
-            // a drag some target has taken comes to. The motion GDK makes up after a layout has no
-            // time, and on Wayland the mouse's buttons under a pen's or a finger's drag.
-            let up = !(motion.current_event_state()).contains(gdk::ModifierType::BUTTON1_MASK);
-            let moved = up && motion.current_event_time() != gdk::CURRENT_TIME;
-            let untaken = |drag: gdk::Drag| drag.selected_action().is_empty();
-            if moved && source.drag().is_some_and(untaken) {
-                source.drag_cancel();
-            }
             // On one of the buttons, they stay where they are: the one on the gap reaches onto
             // the next page, which would otherwise take them from under the pointer.
             let on_button = (o.pane.pick(x, y, gtk::PickFlags::DEFAULT)).is_some_and(|w| {
@@ -502,6 +490,7 @@ impl Organize {
                 o.hover();
             }
         });
+        self.wire_page_drag();
     }
 
     /// Ease a wheel's notches over the strip, and scroll it by a wheel over the buttons too, as
@@ -528,9 +517,8 @@ impl Organize {
 
     /// Move the pages dropped into a strip gap: the page taken hold of, or the pages picked with
     /// it, as one block. Accept only this strip's drag because page numbers belong to its
-    /// document. Indicate no-op drops beside the original position during the drag. Returns the
-    /// source those drags begin at.
-    fn wire_page_drag(self: &Rc<Self>) -> gtk::DragSource {
+    /// document. Indicate no-op drops beside the original position during the drag.
+    fn wire_page_drag(self: &Rc<Self>) {
         let source = gtk::DragSource::builder()
             .actions(gdk::DragAction::MOVE)
             .build();
@@ -567,7 +555,8 @@ impl Organize {
                 o.hover();
             }
         });
-        self.canvas.add_controller(source.clone());
+        crate::widgets::end_lost_drags(&source);
+        self.canvas.add_controller(source);
 
         let target = gtk::DropTarget::new(u32::static_type(), gdk::DragAction::MOVE);
         let weak = Rc::downgrade(self);
@@ -607,7 +596,6 @@ impl Organize {
             true
         });
         self.canvas.add_controller(target);
-        source
     }
 
     /// Where the strip, its insert, copy and paste buttons and its thumbnails' middles are in

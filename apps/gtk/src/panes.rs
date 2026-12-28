@@ -857,6 +857,19 @@ impl Pane {
         }
     }
 
+    /// Give the documents the pointer back after a tab's drag that libadwaita never hears end: until
+    /// it does, it takes the pointer from what it wraps each document in, here and in every other
+    /// tab view. Whether the drop sheet was still up, as it is the first time.
+    pub fn end_transfer(&self) -> bool {
+        let first = self.hint.can_target();
+        self.set_drop_active(false);
+        self.transfer_order.take();
+        for bin in self.pages().iter().filter_map(|p| p.child().parent()) {
+            bin.set_can_target(true);
+        }
+        first
+    }
+
     /// Put the insertion caret at `at`, in the document area's coordinates, or take it away.
     pub fn show_caret(&self, at: Option<graphene::Rect>) {
         let Some(at) = at else {

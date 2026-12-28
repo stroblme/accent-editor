@@ -1,6 +1,6 @@
 //! Shared empty states, scrollers, label factories, fades, progress pulses, search debounces,
-//! handler slots, display CSS providers and the focus's selected text, keeping pane construction
-//! consistent.
+//! handler slots, display CSS providers, the end of a lost drag and the focus's selected text,
+//! keeping pane construction consistent.
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, pango};
@@ -1018,6 +1018,46 @@ pub(crate) fn cursor_from(size: i32, pixels: Vec<u8>) -> gdk::Cursor {
         size as usize * 4,
     );
     gdk::Cursor::from_texture(&texture, size / 2, size / 2, None)
+}
+
+/// End a drag of `source` that nothing else ends, once the pointer moves over its window with the
+/// button up: Mutter says nothing of a drag asked for once the button is up again
+/// (`data_device_start_drag`), and what the source takes back at `drag-end` would stay for good.
+pub(crate) fn end_lost_drags(source: &gtk::DragSource) {
+    let motion = gtk::EventControllerMotion::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    let weak = source.downgrade();
+    motion.connect_motion(move |motion, _, _| {
+        let Some(source) = weak.upgrade() else { return };
+        // The button is up between a live drag's release and its drop as well, which only one
+        // that some target has taken comes to.
+        let untaken = |drag: gdk::Drag| drag.selected_action().is_empty();
+        if moved_let_go(motion) && source.drag().is_some_and(untaken) {
+            source.drag_cancel();
+        }
+    });
+    // Heard by the window, as the pointer may be anywhere in it by then, and only during a drag.
+    let heard = motion.clone();
+    source.connect_drag_begin(move |source, _| {
+        let root = source.widget().and_then(|w| w.root());
+        if let (Some(root), None) = (root, heard.widget()) {
+            root.add_controller(heard.clone());
+        }
+    });
+    source.connect_drag_end(move |_, _, _| {
+        if let Some(root) = motion.widget() {
+            root.remove_controller(&motion);
+        }
+    });
+}
+
+/// Whether the pointer `motion` hears moved with the primary button up. The motion GDK makes up
+/// after a layout does not count: it has no time, and on Wayland the mouse's buttons under a pen's
+/// or a finger's drag.
+pub(crate) fn moved_let_go(motion: &gtk::EventControllerMotion) -> bool {
+    let down = (motion.current_event_state()).contains(gdk::ModifierType::BUTTON1_MASK);
+    !down && motion.current_event_time() != gdk::CURRENT_TIME
 }
 
 /// How far the press `controller` is handling may travel and still be a click: 3 px with a mouse

@@ -1717,6 +1717,23 @@ drill_outline_drag() {
 	done
 }
 
+# A row's and a tab's drag whose end nothing hears leaves the panes' drop sheets up only until the
+# pointer moves over the window again, and the note under them takes the click; a row dragged next
+# opens as before, and the lost tab's file is open again.
+drill_drop_refused() {
+	launch 90 ACCENT_BENCH_DROP=refused >"$dir/drop-refused"
+	for row in files outline; do
+		has "$dir/drop-refused" \
+			"bench refused $row begun sheet=true row=true" \
+			"bench refused $row moved sheet=false row=false drag=false clicked=true" || return 1
+	done
+	has "$dir/drop-refused" \
+		'bench refused again shade=true front=Some("refer/target.md")' \
+		'bench refused tab begun sheet=true moving=true' \
+		'bench refused tab moved sheet=false clicked=true' \
+		'bench refused tab back behind=Some("refer/note.md") front=Some("refer/target.md") kept=true'
+}
+
 # A note's caret line kept out from under its sticky heading after a key typed with the caret above
 # the view, with the heading up then or only once the caret's line is at the top, Up onto the line
 # under the heading and a held Up past the top of the view, with GTK's scroll animations off and
