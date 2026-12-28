@@ -31,6 +31,8 @@ print(*sorted(name.removeprefix("mxgraph.") for name in code if name.startswith(
 
 # accent draws the shapes of basic.xml with a file of its own.
 files = {*webapp.glob("stencils/**/*.xml"), *webapp.glob("img/lib/**/*.*")}
+# The sidebar's own picture lies with the packs.
+files |= {webapp / "stencils/clipart/Gear_128x128.png"}
 files -= {webapp / "stencils/basic.xml"}
 for file in sorted(files | {webapp / "stencils/LICENSE", webapp / "img/LICENSE"}):
     held = file.read_bytes()

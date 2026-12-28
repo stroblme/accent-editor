@@ -1,6 +1,7 @@
 //! What a diagram draws with files of draw.io's own that accent does not ship: the stencil packs
-//! its library shapes are in, and the pictures of draw.io's sidebar (`image=img/lib/…`). Each is
-//! known by its size and digest, and kept in the user's data folder ([`library::set_dir`]).
+//! its library shapes are in, and the pictures of draw.io's sidebar (`image=img/lib/…` and
+//! [`GEAR`]). Each is known by its size and digest, and kept in the user's data folder
+//! ([`library::set_dir`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -12,6 +13,10 @@ use crate::shapes::{self, Stencil, library};
 /// The files at one commit of draw.io, written by `build-aux/drawio-downloads.py`, which says what
 /// its lines are.
 const LISTED: &str = include_str!("downloads.txt");
+
+/// The picture in the image, icon and label templates of draw.io's sidebar, which lies with the
+/// packs.
+const GEAR: &str = "stencils/clipart/Gear_128x128.png";
 
 /// A file to download from draw.io's repository, and what it has to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,10 +100,15 @@ pub fn list(repository: &str, text: &'static str) {
     let _ = LIST.set(List::read(repository, text));
 }
 
+/// Whether `src`, an `image=` value, may name a picture of draw.io's sidebar.
+fn is_own(src: &str) -> bool {
+    src.starts_with("img/lib/") || src == GEAR
+}
+
 /// Where the picture `src` names in draw.io's sidebar is kept once downloaded, `None` for any
 /// other.
 pub fn picture(src: &str) -> Option<PathBuf> {
-    let file = src.starts_with("img/lib/").then(|| List::get().file(src))?;
+    let file = is_own(src).then(|| List::get().file(src))?;
     file.map(|file| file.to)
 }
 
@@ -112,7 +122,7 @@ pub fn missing(file: &File) -> Vec<Download> {
         let new = |key| cell.style.get(key).filter(|value| seen.insert(*value));
         let [shape, image] = ["shape", "image"].map(new);
         found.extend(shape.map(|shape| list.packs(shape)).unwrap_or_default());
-        let picture = image.filter(|src| src.starts_with("img/lib/"));
+        let picture = image.filter(|src| is_own(src));
         found.extend(
             picture
                 .and_then(|src| list.file(src))
@@ -143,7 +153,7 @@ mod tests {
     fn a_diagram_misses_the_packs_and_pictures_that_are_not_here() {
         let dir = std::env::temp_dir().join(format!("accent-downloads-{}", std::process::id()));
         library::set_dir(&dir);
-        let picture = "img/lib/mscae/Azure API for FHIR.svg";
+        let azure = "img/lib/mscae/Azure API for FHIR.svg";
         let cell = |style: &str| Cell::new_vertex("c", "1", Rect::default(), style, "");
         let mut file = File::from_bytes(b"").unwrap();
         file.pages[0].cells.extend([
@@ -152,7 +162,7 @@ mod tests {
             cell("shape=mxgraph.networks2.icon;"),
             cell("shape=mxgraph.basic.star;"),
             cell("shape=mxgraph.nobody.has;"),
-            cell(&format!("shape=image;image={picture};")),
+            cell(&format!("shape=image;image={azure};")),
             cell("shape=image;image=img/lib/nobody/has.svg;"),
         ]);
         let of = |file: &File| -> Vec<String> {
@@ -163,7 +173,7 @@ mod tests {
         let licences = ["img/LICENSE", "stencils/LICENSE"];
         assert_eq!(
             of(&file),
-            ["stencils/eip.xml", picture, licences[0], licences[1]]
+            ["stencils/eip.xml", azure, licences[0], licences[1]]
         );
         let listed = &missing(&file)[1];
         assert!(
@@ -186,7 +196,7 @@ mod tests {
             format!(r#"<shapes name="mxgraph.eip">{}</shapes>"#, shapes.concat())
         };
         write("stencils/eip.xml", &pack(["Aggregator", "Router"]));
-        for path in [picture, licences[0], licences[1]] {
+        for path in [azure, licences[0], licences[1]] {
             write(path, "");
         }
         library::reread();
@@ -194,6 +204,13 @@ mod tests {
         write("stencils/eip.xml", &pack(["Aggregator", "Splitter"]));
         library::reread();
         assert!(of(&file).is_empty());
+        // The picture of the sidebar's image, icon and label templates lies with the packs, under
+        // their licence.
+        let gear = "stencils/clipart/Gear_128x128.png";
+        assert_eq!(picture(gear), Some(dir.join(gear)));
+        (file.pages[0].cells).push(cell(&format!("icon;html=1;image={gear}")));
+        std::fs::remove_file(dir.join(licences[1])).unwrap();
+        assert_eq!(of(&file), [gear, licences[1]]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
