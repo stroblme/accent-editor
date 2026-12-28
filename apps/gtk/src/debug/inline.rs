@@ -4,6 +4,7 @@
 //! scopes no lines, so every line up to the paused one is looked at).
 
 use super::*;
+use crate::diagnostics::Shown;
 use breakpoints::Gutter;
 use sourceview5::AnnotationStyle;
 use sourceview5::prelude::*;
@@ -15,17 +16,69 @@ pub(super) const MOST: usize = 100;
 /// A line's values cut to this many characters, as VS Code cuts them
 /// (`MAX_INLINE_DECORATOR_LENGTH`), and then to the room the line leaves.
 const LONGEST: usize = 150;
+/// How long a new width has to stand before the values are cut to it, a drag of a divider over.
+const SETTLED: Duration = Duration::from_millis(150);
 
-/// The values painted, on the one tab with the paused line, through an annotation provider of
-/// their own beside the diagnostics'.
+/// The values painted, on the one tab with the paused line.
 #[derive(Default)]
 pub(crate) struct Values {
-    painted: RefCell<Option<(sourceview5::View, sourceview5::AnnotationProvider)>>,
+    painted: RefCell<Option<Painted>>,
     /// The variables of the call selected.
     names: RefCell<HashSet<String>>,
-    /// Each line painted and what it says, for the drills.
-    #[cfg(feature = "bench")]
-    shown: RefCell<Vec<(i32, String)>>,
+}
+
+/// Values up through an annotation provider of their own beside the diagnostics', cut again to
+/// their lines' room once `view` has another width, since half a number reads as a whole one.
+struct Painted {
+    view: sourceview5::View,
+    provider: sourceview5::AnnotationProvider,
+    shown: Rc<RefCell<Shown>>,
+    resized: Option<(gtk::Adjustment, glib::SignalHandlerId)>,
+}
+
+impl Painted {
+    fn new(view: &sourceview5::View, shown: Shown) -> Painted {
+        let provider = sourceview5::AnnotationProvider::new();
+        for (annotation, _) in shown.values() {
+            provider.add_annotation(annotation);
+        }
+        view.annotations().add_provider(&provider);
+        let shown = Rc::new(RefCell::new(shown));
+        let width = Cell::new(view.visible_rect().width());
+        let settled = crate::widgets::Debounce::new(SETTLED);
+        let refit = glib::clone!(
+            #[weak]
+            view,
+            #[strong]
+            provider,
+            #[strong]
+            shown,
+            move |_: &gtk::Adjustment| {
+                let now = view.visible_rect().width();
+                if width.replace(now) == now {
+                    return;
+                }
+                let (provider, shown) = (provider.clone(), shown.clone());
+                settled.call(move || {
+                    let mut shown = shown.borrow_mut();
+                    let lines: Vec<i32> = shown.keys().copied().collect();
+                    for line in lines {
+                        crate::diagnostics::refit(&view, &provider, &mut shown, line);
+                    }
+                });
+            }
+        );
+        let resized = view.hadjustment().map(|adjustment| {
+            let heard = adjustment.connect_page_size_notify(refit);
+            (adjustment, heard)
+        });
+        Painted {
+            view: view.clone(),
+            provider,
+            shown,
+            resized,
+        }
+    }
 }
 
 impl Values {
@@ -47,9 +100,7 @@ impl Values {
         for (name, value) in values {
             known.entry(name.as_str()).or_insert(value.as_str());
         }
-        let provider = sourceview5::AnnotationProvider::new();
-        #[cfg(feature = "bench")]
-        let mut shown = Vec::new();
+        let mut shown = Shown::new();
         for line in 0..=paused as i32 {
             let Some(start) = buffer.iter_at_line(line) else {
                 break;
@@ -74,31 +125,28 @@ impl Values {
                 continue;
             }
             let said = cut(&named.join(", "), LONGEST);
-            let fits = crate::diagnostics::fit(tab.view(), line, said);
+            let fits = crate::diagnostics::fit(tab.view(), line, said.clone());
             let annotation = sourceview5::Annotation::new(
                 Some(&fits),
                 None::<gtk::gio::Icon>,
                 line,
                 AnnotationStyle::None,
             );
-            provider.add_annotation(&annotation);
-            #[cfg(feature = "bench")]
-            shown.push((line, fits));
+            shown.insert(line, (annotation, said));
         }
-        tab.view().annotations().add_provider(&provider);
-        self.painted.replace(Some((tab.view().clone(), provider)));
-        #[cfg(feature = "bench")]
-        self.shown.replace(shown);
+        self.painted.replace(Some(Painted::new(tab.view(), shown)));
     }
 
     /// Take the values away: the program moved on, or another call is selected.
     pub(super) fn clear(&self) {
-        if let Some((view, provider)) = self.painted.take() {
-            view.annotations().remove_provider(&provider);
+        if let Some(painted) = self.painted.take() {
+            if let Some((adjustment, heard)) = painted.resized {
+                adjustment.disconnect(heard);
+            }
+            let annotations = painted.view.annotations();
+            annotations.remove_provider(&painted.provider);
         }
         self.names.take();
-        #[cfg(feature = "bench")]
-        self.shown.take();
     }
 
     /// Whether the call selected has a variable `name`.
@@ -109,10 +157,14 @@ impl Values {
     /// Each line painted, from 1, and what it says.
     #[cfg(feature = "bench")]
     pub(crate) fn shown(&self) -> Vec<String> {
-        let shown = self.shown.borrow();
+        let painted = self.painted.borrow();
+        let Some(painted) = painted.as_ref() else {
+            return Vec::new();
+        };
+        let shown = painted.shown.borrow();
         shown
             .iter()
-            .map(|(line, said)| format!("{}:{said}", line + 1))
+            .map(|(line, (up, _))| format!("{}:{}", line + 1, up.description()))
             .collect()
     }
 }

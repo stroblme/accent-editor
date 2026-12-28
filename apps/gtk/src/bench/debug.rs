@@ -145,6 +145,22 @@ pub(super) fn bench_debug(app: &Rc<App>, arg: &str) {
             return;
         };
         println!("bench debug inline {}", painted.join(" | "));
+        // A column made narrow under them cuts them again, and one made wide shows them whole.
+        let mut end = tab.buffer.start_iter();
+        end.forward_to_line_end();
+        let (seen, end) = (tab.view.visible_rect(), tab.view.iter_location(&end));
+        let spare = seen.x() + seen.width() - end.x() - 2 * end.height();
+        tab.view.set_margin_end(spare - 20);
+        let cut = || Some(app.debugger.inline_values()).filter(|now| now[0].ends_with('…'));
+        let Some(_) = until(&app, "inline cut", cut).await else {
+            return;
+        };
+        tab.view.set_margin_end(0);
+        let whole = || Some(app.debugger.inline_values()).filter(|now| *now == painted);
+        let Some(_) = until(&app, "inline whole", whole).await else {
+            return;
+        };
+        println!("bench debug inline cut in a narrow column and whole again");
         // Their colour is the style scheme's, which no line printed here can show.
         if let Ok(dir) = std::env::var("ACCENT_BENCH_SHOTS") {
             glib::timeout_future(Duration::from_millis(600)).await;

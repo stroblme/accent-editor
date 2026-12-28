@@ -342,8 +342,8 @@ impl Painted {
     }
 }
 
-/// Refit `line`'s message to remaining width after edits, replacing its immutable annotation.
-fn refit(
+/// Refit `line`'s message to remaining width, replacing its immutable annotation.
+pub(crate) fn refit(
     view: &sourceview5::View,
     provider: &sourceview5::AnnotationProvider,
     shown: &mut Shown,
