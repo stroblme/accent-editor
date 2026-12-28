@@ -1,6 +1,6 @@
 //! The Outline pane following the caret, and the numbers its rows and thumbnails show.
 
-use super::git::xtest;
+use super::git::{xtest, xtest_now};
 use super::*;
 
 /// Caret positions covering section changes and returns to the top, clamped to note length.
@@ -432,16 +432,6 @@ fn bench_outline_hover(app: &Rc<App>) {
         }
         bench_quit(&app);
     });
-}
-
-/// [`xtest`] without its settling wait, for a frame right after `steps`.
-async fn xtest_now(steps: &str) {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../build-aux/xtest.py");
-    let display = std::env::var("DISPLAY").unwrap_or_default();
-    let argv = ["python3", script, &display, steps].map(std::ffi::OsStr::new);
-    if let Ok(run) = gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE) {
-        let _ = run.wait_future().await;
-    }
 }
 
 /// The second page's thumbnail, scrolled to the middle of the strip, under the pointer once a drag

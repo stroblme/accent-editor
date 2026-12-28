@@ -1110,15 +1110,28 @@ pub(super) async fn xtest(steps: &str) {
     glib::timeout_future(Duration::from_millis(600)).await;
 }
 
-/// Run `build-aux/xtest.py` on this display, back as soon as its last step is done.
+/// Run `build-aux/xtest.py` on this display, back as soon as its last step is done. A script that
+/// fails, or that a display which does not answer holds up, ends the drill with 1 and says so:
+/// input never sent would read as an app that did not react.
 pub(super) async fn xtest_now(steps: &str) {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../build-aux/xtest.py");
     let display = std::env::var("DISPLAY").unwrap_or_default();
     let argv = ["python3", script, &display, steps].map(std::ffi::OsStr::new);
-    if let Ok(run) = gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE) {
-        let _ = run.wait_future().await;
-    }
+    let run = async {
+        let run = gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE)?;
+        run.wait_check_future().await
+    };
+    let failed = match glib::future_with_timeout(XTEST, run).await {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => format!("not done in {} s", XTEST.as_secs()),
+    };
+    eprintln!("bench xtest failed on {display:?}: {failed}: {steps}");
+    std::process::exit(1);
 }
+
+/// How long a script may take, its own sleeps, a few seconds at most, included.
+const XTEST: Duration = Duration::from_secs(30);
 
 /// The changes list's row for `path`, a file or a folder. A header row keeps whatever tooltip its
 /// widget last had, so the layout it shows is asked as well.

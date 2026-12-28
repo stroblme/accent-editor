@@ -140,12 +140,7 @@ pub(super) fn pinch(app: &Rc<App>, rel: &str) {
                         f64::from(p.x()) + sx,
                         f64::from(p.y()) + sy
                     );
-                    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../build-aux/xtest.py");
-                    let display = std::env::var("DISPLAY").unwrap_or_default();
-                    let argv = ["python3", script, &display, &steps].map(std::ffi::OsStr::new);
-                    if let Ok(run) = gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE) {
-                        let _ = run.wait_future().await;
-                    }
+                    super::git::xtest_now(&steps).await;
                     until("pdf pinch", "overshoot", 3_000, || overshot.get()).await;
                     scroller.disconnect(id);
                 }
