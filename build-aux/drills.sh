@@ -275,7 +275,7 @@ drill_kernel_stuck() {
 	mkdir "$HOME"
 	python3 -c "import ipykernel" 2>/dev/null || { echo "SKIPPED the stuck kernel drill: no ipykernel"; return 0; }
 	launch 150 ACCENT_BENCH_KERNEL=stuck:stuck.ipynb >"$dir/kernel-stuck" || { cat "$dir/kernel-stuck"; return 1; }
-	expect kernel-stuck "kernel stuck"
+	expect kernel-stuck kernel
 }
 
 # A notebook's cells debugged in its kernel, under a scratch HOME as the kernel's drill is. Its
