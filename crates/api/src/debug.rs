@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::task::AbortHandle;
 
 use crate::kernel::{Cells, Kernels};
-use crate::language::{Pos, Task, in_path, remote_task_then, session_root};
+use crate::language::{Pos, Task, found, in_path, remote_task_then, session_root};
 use crate::registry::Registry;
 use crate::vault::Backend;
 use crate::{Error, Event, Local, Result, Vault};
@@ -243,8 +243,13 @@ pub(crate) fn adapter(cfg: &DebugConfig, language: &str) -> Result<(&'static str
         argv[0] = exe;
     }
     let exe = argv.first().map_or("", String::as_str);
-    if !in_path(exe) {
+    let Some(file) = found(exe) else {
         return Err(Error::Language(format!("{exe} is not installed")));
+    };
+    // lldb-dap has the terminal run it again, by the name it was started by read from its own
+    // working directory (18 and 21 do), where a bare name is no file.
+    if *id == LLDB {
+        argv[0] = file.to_string_lossy().into_owned();
     }
     Ok((id, argv))
 }
@@ -574,6 +579,16 @@ mod tests {
     use crate::VaultConfig;
     use crate::tests::wait_for;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_rust_adapter_is_started_by_its_whole_path() {
+        let cfg = DebugConfig {
+            adapters: [("rust".to_string(), vec!["python3".to_string()])].into(),
+            ..Default::default()
+        };
+        let (_, argv) = adapter(&cfg, "rust").unwrap();
+        assert!(Path::new(&argv[0]).is_absolute(), "{argv:?}");
+    }
 
     #[test]
     fn the_interpreter_is_the_nearest_venv_inside_the_vault() {

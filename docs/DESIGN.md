@@ -2520,6 +2520,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - Python is debugged through debugpy (`python3 -m debugpy.adapter`), whatever interpreter the program runs in: the program loads debugpy from the adapter's install, so an environment without debugpy debugs as well (measured 2026-10-17).
 - **Rust is debugged through LLVM's `lldb-dap`** alone (user decision 2026-12-28), from LLVM 18 on, looked for by that name and else by its version (`lldb-dap-21`, the newest first), the one name Debian and Ubuntu install.
+  It is started by its whole path, as it names itself to the program's terminal by what it was started as.
   gdb is on more machines, but its adapter gives the program no terminal and shows Rust's `Option`, enums and structs empty.
 - **The file says which program**, as `cargo metadata` names each program, example and test file: a file is debugged as its own, one beside the `main.rs` of an example or a program in a folder as that one, and any other as its package's only program or its `default-run`.
   Where that leaves several, or none, Start says to open the program's or the example's file and debug it there (user decision 2026-12-28).

@@ -1388,12 +1388,18 @@ fn installed(program: &str) -> bool {
 /// Whether an executable can be started: an absolute name is the file itself, a bare one is
 /// looked for the way a shell would.
 pub(crate) fn in_path(exe: &str) -> bool {
+    found(exe).is_some()
+}
+
+/// The file `exe` names, a bare name looked for in the folders of `PATH`.
+pub(crate) fn found(exe: &str) -> Option<PathBuf> {
     let path = Path::new(exe);
     if path.is_absolute() {
-        return path.is_file();
+        return path.is_file().then(|| path.to_path_buf());
     }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(exe).is_file()))
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(exe))
+        .find(|file| file.is_file())
 }
 
 /// Choose the nearest checkout or language root marker inside the vault,
