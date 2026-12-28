@@ -24,8 +24,9 @@ pub(super) fn styled(mathml: String) -> String {
         return mathml;
     }
     let mut out = String::with_capacity(2 * mathml.len());
-    // The tag of each table open and of its row, and how many rows and cells it has begun.
-    let mut open: Vec<(&str, &str, usize, usize)> = Vec::new();
+    // The tag of each table open and of its row, how many rows and cells it has begun, and where in
+    // `out` its last cell's style starts.
+    let mut open: Vec<(&str, &str, usize, usize, usize)> = Vec::new();
     let mut rest = mathml.as_str();
     while let Some((before, after)) = rest.split_once('<') {
         let (tag, after) = after.split_at(after.find('>').unwrap_or(after.len()));
@@ -35,24 +36,23 @@ pub(super) fn styled(mathml: String) -> String {
             .map(|(_, css)| *css)
             .collect();
         match (tag.split(' ').next(), open.last_mut()) {
-            (Some("mtable"), _) => open.push((tag, "", 0, 0)),
-            (Some("/mtable"), _) => drop(open.pop()),
-            (Some("mtr"), Some(table)) => *table = (table.0, tag, table.2 + 1, 0),
-            (Some("mtd"), Some((table, row, rows, cells))) => {
+            (Some("mtable"), _) => open.push((tag, "", 0, 0, 0)),
+            // Which line of a `multline` is its last, only its end tells.
+            (Some("/mtable"), _) => match open.pop() {
+                Some((table, _, 2.., _, at)) if table.contains("menv-multline") => {
+                    out.insert_str(at, RIGHT);
+                }
+                _ => {}
+            },
+            (Some("mtr"), Some(table)) => *table = (table.0, tag, table.2 + 1, 0, table.4),
+            (Some("mtd"), Some((table, row, rows, cells, at))) => {
                 let of = |class| table.split([' ', '"']).any(|c| c == class);
-                let last = || {
-                    !after
-                        .split("</mtable")
-                        .next()
-                        .is_some_and(|t| t.contains("<mtr"))
-                };
                 css += match *cells % 2 {
                     _ if tag.contains("cell-left") || of("menv-cells-left") => LEFT,
                     _ if tag.contains("cell-right") || of("menv-cells-right") => RIGHT,
                     0 if of("menv-alignlike") => RIGHT,
                     _ if of("menv-alignlike") => LEFT,
                     _ if of("menv-multline") && *rows == 1 => LEFT,
-                    _ if of("menv-multline") && last() => RIGHT,
                     _ => "",
                 };
                 css += match *cells {
@@ -67,6 +67,7 @@ pub(super) fn styled(mathml: String) -> String {
                     _ => "padding-left:0;padding-right:0;",
                 };
                 *cells += 1;
+                *at = out.len() + before.len() + "<".len() + tag.len() + " style=\"".len();
             }
             _ => {}
         }
@@ -210,6 +211,10 @@ mod tests {
             (r"\begin{cases} a & b \end{cases}", "ll"),
             (r"\begin{array}{lcr} a & b & c \end{array}", "lcr"),
             (r"\begin{multline} a \\ b \\ c \end{multline}", "lcr"),
+            (
+                r"\begin{multline} a \\ b \\ \begin{matrix} c \\ d \end{matrix} \end{multline}",
+                "lcrcc",
+            ),
             (
                 r"\begin{aligned} \begin{matrix} a & b & c \end{matrix} &= b \end{aligned}",
                 "rcccl",
