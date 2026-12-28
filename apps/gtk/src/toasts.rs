@@ -207,6 +207,18 @@ impl Toasts {
             .collect()
     }
 
+    /// Whether a toast is fading or the room of one gone is still closing.
+    #[cfg(feature = "bench")]
+    pub fn moving(&self) -> bool {
+        self.revealers().iter().any(fading) || !self.gaps.borrow().is_empty()
+    }
+
+    /// Close the gaps over `ms`, for a drill that has to see a part of the way.
+    #[cfg(feature = "bench")]
+    pub fn close_over(&self, ms: u32) {
+        self.close.set_duration(ms);
+    }
+
     /// The titles of the toasts standing, top to bottom, as the pile draws them.
     #[cfg(feature = "bench")]
     pub fn shown(&self) -> Vec<String> {

@@ -20,12 +20,11 @@ pub(super) fn bench_toasts(app: &Rc<App>) {
         for title in ["one", "two", "three", "four"] {
             app.toast(title);
         }
-        // Past the fades.
-        glib::timeout_future(Duration::from_millis(500)).await;
+        settled(&app).await;
         println!("bench toasts four shown={:?}", app.toasts.shown());
         app.add_toast(Toast::new("keyed one").key("bench"));
         app.add_toast(Toast::new("keyed two").key("bench"));
-        glib::timeout_future(Duration::from_millis(500)).await;
+        settled(&app).await;
         println!("bench toasts keyed shown={:?}", app.toasts.shown());
         glib::timeout_future(Duration::from_millis(5250).saturating_sub(start.elapsed())).await;
         println!("bench toasts timed shown={:?}", app.toasts.shown());
@@ -45,13 +44,15 @@ pub(super) fn bench_toasts(app: &Rc<App>) {
 /// another is closing. Last, one goes with animations off: at once, and nothing part way.
 async fn motion(app: &Rc<App>) {
     app.toasts.dismiss_all();
-    glib::timeout_future(Duration::from_millis(700)).await;
+    settled(app).await;
+    // A loaded machine leaves out frames for longer than the closing takes by itself.
+    app.toasts.close_over(1500);
     let raise = |title: &str| app.add_toast(Toast::new(title).key(title).lasting());
-    let frames = watch(app, 500, || raise("one")).await;
+    let frames = watch(app, || raise("one")).await;
     println!("bench toasts comes {}", faded(&frames, "one"));
     raise("two");
-    glib::timeout_future(Duration::from_millis(500)).await;
-    let frames = watch(app, 500, || raise("three")).await;
+    settled(app).await;
+    let frames = watch(app, || raise("three")).await;
     println!(
         "bench toasts above {} below_kept={}",
         faded(&frames, "three"),
@@ -69,7 +70,7 @@ async fn motion(app: &Rc<App>) {
     };
     let (toast, gap) = (pressed("two", 10.0), pressed("two", -3.0));
     let going = Cell::new(true);
-    let frames = watch(app, 900, || {
+    let frames = watch(app, || {
         app.toasts.dismiss_titled("one");
         going.set(pressed("one", 10.0));
     })
@@ -84,15 +85,15 @@ async fn motion(app: &Rc<App>) {
         closed(&frames, "one", &["two", "three"])
     );
     raise("four");
-    glib::timeout_future(Duration::from_millis(500)).await;
-    let frames = watch(app, 900, || raise("five")).await;
+    settled(app).await;
+    let frames = watch(app, || raise("five")).await;
     println!(
         "bench toasts fourth {} {}",
         faded(&frames, "two"),
         closed(&frames, "two", &["three", "four"])
     );
     // The one under the key goes, and the newer one stands above it until then.
-    let frames = watch(app, 900, || {
+    let frames = watch(app, || {
         app.add_toast(Toast::new("again").key("three").lasting())
     })
     .await;
@@ -105,7 +106,7 @@ async fn motion(app: &Rc<App>) {
     // The second goes as soon as the room of the first is seen closing.
     let foot = |app: &App| app.toasts.places().last().map(|(_, _, y, _)| *y);
     let stood = foot(app);
-    let frames = watch(app, 1500, || {
+    let frames = watch(app, || {
         app.toasts.dismiss_titled("four");
         let (app, up) = (app.clone(), app.toasts.places().into_iter().rev().nth(1));
         let Some((title, _, y, _)) = up else { return };
@@ -134,8 +135,8 @@ async fn motion(app: &Rc<App>) {
     let settings = app.window.settings();
     settings.set_gtk_enable_animations(false);
     raise("six");
-    glib::timeout_future(Duration::from_millis(200)).await;
-    let frames = watch(app, 300, || app.toasts.dismiss_titled("again")).await;
+    settled(app).await;
+    let frames = watch(app, || app.toasts.dismiss_titled("again")).await;
     println!(
         "bench toasts at_once {} {} left={:?} foot_kept={}",
         faded(&frames, "again"),
@@ -145,12 +146,22 @@ async fn motion(app: &Rc<App>) {
     );
     settings.set_gtk_enable_animations(true);
     app.toasts.dismiss_all();
-    glib::timeout_future(Duration::from_millis(700)).await;
+    settled(app).await;
+    app.toasts.close_over(crate::widgets::FADE_MS);
 }
 
-/// Do `act` and note where the toasts are at every frame for `ms`, before it and right after it
-/// first.
-async fn watch(app: &Rc<App>, ms: u64, act: impl FnOnce()) -> Vec<Vec<Place>> {
+/// Wait until the pile is at rest and laid out so.
+async fn settled(app: &Rc<App>) {
+    until("toasts", "at rest", 15_000, || !app.toasts.moving()).await;
+    for _ in 0..2 {
+        app.toasts.widget().queue_draw();
+        super::kernel::painted(app).await;
+    }
+}
+
+/// Do `act` and note where the toasts are at every frame until they are at rest again, before it
+/// and right after it first.
+async fn watch(app: &Rc<App>, act: impl FnOnce()) -> Vec<Vec<Place>> {
     let frames = Rc::new(RefCell::new(vec![app.toasts.places()]));
     let ticks = app.window.add_tick_callback({
         let (app, frames) = (app.clone(), frames.clone());
@@ -161,7 +172,7 @@ async fn watch(app: &Rc<App>, ms: u64, act: impl FnOnce()) -> Vec<Vec<Place>> {
     });
     act();
     frames.borrow_mut().push(app.toasts.places());
-    glib::timeout_future(Duration::from_millis(ms)).await;
+    settled(app).await;
     ticks.remove();
     frames.take()
 }
