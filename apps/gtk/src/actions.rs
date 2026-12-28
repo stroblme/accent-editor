@@ -626,6 +626,7 @@ impl App {
             "debug-watch" => self.watch_at_caret(),
             "debug-start" => self.start_debugging(),
             "debug-run" => self.run_without_debugging(),
+            "debug-arguments" => self.edit_arguments(),
             "debug-continue" => self.debug_resume(),
             "debug-pause" => self.debug_pause(),
             "debug-step-over" => self.debug_step(Step::Over),

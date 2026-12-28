@@ -670,6 +670,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   While a debug session runs it gives its room to the session's steps, and Select Python Environment says to wait for the session's end (user decision 2026-10-25: two rows left the idle strip mostly empty).
 - **The strip**: Continue or Pause, whichever the program can take, Step Over, Step Into, Step Out, Restart Debugging and Stop Debugging as flat icon buttons on the window's actions, each greyed while the program's state does not allow it, and while starting all but Stop; then Debug Console, always live.
   With no session Run Without Debugging takes the Debug Console's slot, the console being of use only while a session runs, as a Play icon (`media-playback-start-symbolic`), and Start Debugging stands in for the rest after it, a text button reading Debug in the accent colour as the Git pane's Commit is (`suggested-action`): a step greyed until a program runs has nothing to offer (user decision 2026-11-22).
+  Debug is a split button (`AdwSplitButton`), and the arrow at its end opens a popover with one field, Arguments, for what both buttons give the program (Debugger, user decision 2026-12-28), since a field under the strip would take its height from Watch and Breakpoints for a line most programs never need.
+  Their tooltips name what the program would get if it started now, "Start Debugging with --size 3", and nothing else shows that a line is set.
+  The popover opens with the keyboard in the field, Enter and Escape close it and give the keyboard back, and neither starts anything.
+  `Ctrl+F5` starts the program from in there as well, which the popover hears itself because an open one keeps every key from the window.
+  A press on either button closes the popover first, as a press outside any popover does, and the next one starts.
+  The arrow takes 24 px of the row, so at 280 px, the sidebar's narrowest, the interpreter's name ellipsizes ("Default Py…") and both buttons keep their size (measured 2026-12-28).
   Without the dropdown the row is centred in the pane, as the switcher's icons are in the header above it; Debug is centred on the row at its own height, as the icon buttons are.
   A press leaves the keyboard where it was, so stepping keeps the reader in the note.
   No words say what the program does (user decision 2026-10-27): Continue or Pause and the greyed steps say it, and a spinner before Continue or Pause while the program starts, runs or stops, the one the Git pane's Sync shows while it syncs (`AdwSpinner`), in room the session's row keeps while it is away, so the buttons never move.
@@ -2540,6 +2546,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **Run Without Debugging**, the strip's Play, runs the Code pane's file without the debugger (user decision 2026-11-22), a Python one in the interpreter and from the folder a session would run it in, a Rust one by `cargo run` or its test by `cargo test`, each worked out where the vault is, once the vault's tabs with edits are written.
   It runs in the program's terminal (Terminal), which takes the last program's place as the next session's does, its breakpoints passed by and no session started, so the strip and the Debug Console stay as they were.
   It is not offered while a session runs, since its tab would end the program being debugged, and the Flatpak runs only a remote vault's program, as it debugs only one.
+- **A program's arguments** are one line (user decision 2026-12-28), typed in the field under Debug's arrow (Code) and given by Start, Play and Restart alike from the moment it is typed.
+  It is split as a shell splits it (`g_shell_parse_argv`), with quotes, `\` and a comment from a word that starts with `#`, and nothing in it is expanded, so `~`, `$HOME` and `*.csv` reach the program as they are typed.
+  A line that leaves a quote open starts nothing, and the toast says why.
+  A test the caret is in gets none, because its harness ends at an option it does not know, while a test file run whole gets them after cargo's `--`.
+  The vault's session keeps the line for each program until the reader changes it, beside the breakpoints and like them never in the vault, and a file renamed or deleted takes its line along.
+  All files of one Rust program share a line, since a stop brings any of them to the front.
+  Which files those are is read off cargo's default layout of a package, because only the vault's machine could ask cargo, so in a package laid out otherwise a file may have a line of its own.
 - **A stop brings the paused call's file to the front**, in the preview tab unless a tab has it already (Tabs), the caret on the line the paused line's mark shows: `go-next-symbolic` in the marks column and the warning's amber across the line.
   The arrow takes the line's cell from a breakpoint's dot or ring, which waits under it until the program moves on, and either from a diagnostic's icon: one drawn over another reads as neither.
   An open tab comes to the front of its own pane and the active pane stays; where the tab it covers had the keyboard, it takes it, as AdwTabView hands the keyboard to the page it selects (user decision 2026-10-17).
@@ -3177,7 +3190,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 
 ### Debugging
 
-- Start Debugging `Ctrl+F5`, Toggle Breakpoint `Ctrl+F9`, Run Without Debugging, Remove All Breakpoints and Add to Watch (unbound).
+- Start Debugging `Ctrl+F5`, Toggle Breakpoint `Ctrl+F9`, Run Without Debugging, Program Arguments, Remove All Breakpoints and Add to Watch (unbound).
   With a Python notebook in front `Ctrl+F5` is Debug Cell, and `Ctrl+F9` takes the selected cell's caret line.
 - While a session runs, VS Code's keys (user decision 2026-10-17): Continue `F5`, Stop Debugging `Shift+F5`, Restart Debugging `Ctrl+Shift+F5`, Pause `F6`, Step Over `F10`, Step Into `F11`, Step Out `Shift+F11`.
   They are the Code pane's strip and the palette's as well, each greyed on the strip and out of the palette while the session cannot take it.

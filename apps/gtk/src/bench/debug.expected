@@ -4,6 +4,9 @@ bench debug breakpoint demo.py:6 logpoint
 bench debug row demo.py:2
 bench debug row demo.py:5 1 == 2
 bench debug row demo.py:6 total is {total}
+bench debug arguments --size "a b" | Start Debugging with --size 'a b' | Run Without Debugging with --size 'a b'
+bench debug arguments kept {"demo.py": "--size \"a b\""}
+bench debug arguments open=false
 bench debug front demo.py
 bench debug slot console
 bench debug stopped demo.py:2 breakpoint
@@ -22,7 +25,14 @@ bench debug ended 0
 bench debug output total 42
 bench debug log total is 42
 bench debug program kept
+bench debug program args ['--size', 'a b']
 bench debug pane shown Not running spinner=0
 bench debug pane shown behind the program
 bench debug slot play
 bench debug run total 42 [Exited with code 0] session=false
+bench debug run args ['--size', 'a b']
+bench debug unclosed --size "a b | Start Debugging | Run Without Debugging
+bench debug unclosed Some("Cannot run the program: the arguments leave a quote open or end in a backslash") false
+bench debug unclosed Some("Cannot start debugging: the arguments leave a quote open or end in a backslash") false
+bench debug other  | Start Debugging | Run Without Debugging
+bench debug back --size "a b | Start Debugging | Run Without Debugging

@@ -5,8 +5,9 @@ use super::breakpoints::{Edited, Row, Rows};
 use super::widgets::{Section, body};
 use crate::widgets::{icon_button, scroller};
 use accent_api::debug::{Evaluated, ExceptionFilter, Frame, Scope, Supports, Thread, Variable};
+use adw::prelude::EntryRowExt as _;
 use gtk::prelude::*;
-use gtk::{gio, glib, pango};
+use gtk::{gdk, gio, glib, pango};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -31,6 +32,10 @@ pub struct Data {
     pub unwatch: Rc<dyn Fn(&str)>,
     /// An exception's switch flipped.
     pub exception: Flipped,
+    /// The program's arguments, as they are typed.
+    pub typed: Rc<dyn Fn(&str)>,
+    /// What the program would be given if it started now, `None` for nothing.
+    pub passed: Rc<dyn Fn() -> Option<String>>,
 }
 
 /// An exception's filter, and whether the program stops at it now.
@@ -396,7 +401,7 @@ pub(super) struct Debug {
 
 impl Debug {
     pub(super) fn new(data: Data) -> Debug {
-        let (strip, working, controls) = strip();
+        let (strip, working, controls) = strip(&data);
 
         let frames = data.frames.clone();
         let calls = Tree::new(Rc::new(move |thread, list| {
@@ -514,6 +519,7 @@ impl Debug {
         self.controls.session.set_visible(true);
         self.controls.console.set_visible(true);
         self.controls.play.set_visible(false);
+        self.controls.start.popdown();
         self.controls.start.set_visible(false);
         self.controls.resume.set_visible(paused);
         self.controls.pause.set_visible(!paused);
@@ -668,15 +674,16 @@ impl Debug {
     }
 
     /// No session: nothing of one is left on screen, and while the tab in front can be debugged
-    /// the strip offers Run Without Debugging and Start Debugging (`strip`) over Watch and the
-    /// breakpoints (`sections`).
-    pub(super) fn set_idle(&self, strip: bool, sections: bool) {
+    /// the strip offers Run Without Debugging and Start Debugging (`strip`), with the program's
+    /// `arguments` as typed, over Watch and the breakpoints (`sections`).
+    pub(super) fn set_idle(&self, strip: bool, sections: bool, arguments: &str) {
         self.strip.set_visible(strip);
         self.working.say("Not running", false);
         self.controls.session.set_visible(false);
         self.controls.console.set_visible(false);
         self.controls.play.set_visible(true);
         self.controls.start.set_visible(true);
+        self.controls.set_arguments(arguments);
         self.stack.root.set_visible(false);
         self.variables.root.set_visible(false);
         self.watch.root.set_visible(sections);
@@ -684,6 +691,23 @@ impl Debug {
         self.calls.set(Vec::new());
         self.values.set(Vec::new());
         self.answer.replace(None);
+    }
+
+    /// Open the popover for the program's arguments, the keyboard in its field.
+    pub(super) fn open_arguments(&self) {
+        self.controls.start.popup();
+    }
+
+    #[cfg(feature = "bench")]
+    pub(super) fn arguments(&self) -> Option<(adw::EntryRow, gtk::Popover, [String; 2])> {
+        (self.controls.name_arguments)();
+        let tooltip = |of: &gtk::Widget| of.tooltip_text().unwrap_or_default().to_string();
+        let start = &self.controls.start;
+        let named = [
+            tooltip(start.upcast_ref()),
+            tooltip(self.controls.play.upcast_ref()),
+        ];
+        Some((self.controls.arguments.clone(), start.popover()?, named))
     }
 
     /// What the strip says, the calls listed as `name file:line`, the values as `name=value`, the
@@ -768,14 +792,34 @@ struct Controls {
     /// The Debug Console and Run Without Debugging, which take turns in one slot.
     console: gtk::Button,
     play: gtk::Button,
-    start: gtk::Button,
+    start: adw::SplitButton,
+    /// The program's arguments, in the popover under Start Debugging's arrow.
+    arguments: adw::EntryRow,
+    /// Set while the window fills the field in, so that is not taken for the reader's typing.
+    filling: Rc<Cell<bool>>,
+    /// Name in the tooltips of Start Debugging and Run Without Debugging what they would give the
+    /// program.
+    name_arguments: Rc<dyn Fn()>,
+}
+
+impl Controls {
+    /// The field over another program, or over one whose arguments changed elsewhere.
+    fn set_arguments(&self, typed: &str) {
+        if self.arguments.text() != typed {
+            self.filling.set(true);
+            self.arguments.set_text(typed);
+            self.filling.set(false);
+        }
+        (self.name_arguments)();
+    }
 }
 
 /// The controls, flat icon buttons on the window's actions, which are enabled as the session's
 /// state allows: after a spinner while the program is at work, Continue or Pause, the steps,
 /// Restart and Stop, then the Debug Console, which is only of use while a session runs; and Run
-/// Without Debugging in the console's slot, then Start Debugging, while none does.
-fn strip() -> (gtk::Box, Working, Controls) {
+/// Without Debugging in the console's slot, then Start Debugging, while none does, with the
+/// arguments both give the program under its arrow.
+fn strip(data: &Data) -> (gtk::Box, Working, Controls) {
     let resume = strip_button("media-playback-start-symbolic", "win.debug-continue");
     let pause = strip_button("media-playback-pause-symbolic", "win.debug-pause");
     let session = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -793,16 +837,27 @@ fn strip() -> (gtk::Box, Working, Controls) {
     // The Git pane's Commit: a text button in the accent colour, one word as Commit is, after
     // Run Without Debugging and 6 px from it as Commit is from Sync. The greyed steps it replaces
     // had nothing to offer before a program runs.
-    let start = gtk::Button::builder()
+    let (arguments, menu) = arguments_menu();
+    let start = adw::SplitButton::builder()
         .label("Debug")
-        .tooltip_text(crate::actions::label_of("win.debug-start"))
         .action_name("win.debug-start")
-        .focus_on_click(false)
+        .popover(&menu)
+        .dropdown_tooltip(crate::actions::label_of("win.debug-arguments"))
         .margin_start(6)
         // At its own height, as the icon buttons are, rather than stretched to a taller row.
         .valign(gtk::Align::Center)
         .build();
     start.add_css_class("suggested-action");
+    // Its parts are buttons of their own, which would take the keyboard, and the arrow would keep
+    // it from the popover.
+    let mut part = start.first_child();
+    while let Some(button) = part {
+        button.set_focus_on_click(false);
+        if let Some(arrow) = button.downcast_ref::<gtk::MenuButton>() {
+            crate::tree::give_back_on_close(arrow);
+        }
+        part = button.next_sibling();
+    }
     let console = strip_button("dap-console-symbolic", "win.debug-console");
     let play = strip_button("media-playback-start-symbolic", "win.debug-run");
     let strip = strip_of(&[
@@ -814,6 +869,41 @@ fn strip() -> (gtk::Box, Working, Controls) {
     // With the session's controls: there is nothing at work without one.
     let working = Working::new(&strip);
     session.prepend(&working.slot);
+
+    let name_arguments: Rc<dyn Fn()> = Rc::new({
+        let (start, play, passed) = (start.downgrade(), play.downgrade(), data.passed.clone());
+        move || {
+            let (Some(start), Some(play)) = (start.upgrade(), play.upgrade()) else {
+                return;
+            };
+            let with = passed().map_or_else(String::new, |args| format!(" with {args}"));
+            let named = |action| format!("{}{with}", crate::actions::label_of(action));
+            start.set_tooltip_text(Some(&named("win.debug-start")));
+            let run = named("win.debug-run");
+            play.set_tooltip_text(Some(&run));
+            play.update_property(&[gtk::accessible::Property::Label(&run)]);
+        }
+    });
+    // A test gets none, and the caret goes into one and out without a word to the pane.
+    let pointer = gtk::EventControllerMotion::new();
+    let name = name_arguments.clone();
+    pointer.connect_enter(move |_, _, _| name());
+    strip.add_controller(pointer);
+    let keyboard = gtk::EventControllerFocus::new();
+    let name = name_arguments.clone();
+    keyboard.connect_enter(move |_| name());
+    strip.add_controller(keyboard);
+    let filling = Rc::new(Cell::new(false));
+    arguments.connect_changed({
+        let (typed, filling) = (data.typed.clone(), filling.clone());
+        let name = name_arguments.clone();
+        move |field| {
+            if !filling.get() {
+                typed(&field.text());
+                name();
+            }
+        }
+    });
     let controls = Controls {
         session,
         resume,
@@ -821,8 +911,56 @@ fn strip() -> (gtk::Box, Working, Controls) {
         console,
         play,
         start,
+        arguments,
+        filling,
+        name_arguments,
     };
     (strip, working, controls)
+}
+
+/// The popover under Start Debugging's arrow and its one field, which the keyboard goes to. What
+/// is typed holds at once, so Enter only closes it, as Escape does.
+fn arguments_menu() -> (adw::EntryRow, gtk::Popover) {
+    let arguments = adw::EntryRow::builder()
+        .title("Arguments")
+        .tooltip_text("Given to the program, not to a test")
+        .build();
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .width_request(260)
+        .build();
+    list.add_css_class("boxed-list");
+    list.append(&arguments);
+    let menu = gtk::Popover::builder().child(&list).build();
+    let field = arguments.downgrade();
+    menu.connect_map(move |_| {
+        if let Some(field) = field.upgrade() {
+            field.grab_focus();
+        }
+    });
+    let closes = menu.downgrade();
+    arguments.connect_entry_activated(move |_| {
+        if let Some(menu) = closes.upgrade() {
+            menu.popdown();
+        }
+    });
+    // An open popover keeps the keys from the window, and with them Start Debugging's chord.
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(|keys, _, _, _| {
+        let start = "win.debug-start";
+        let app = gio::Application::default().and_downcast::<gtk::Application>();
+        let (Some(app), Some(event), Some(menu)) = (app, keys.current_event(), keys.widget())
+        else {
+            return glib::Propagation::Proceed;
+        };
+        let pressed = app.accels_for_action(start).iter().any(|accel| {
+            gtk::ShortcutTrigger::parse_string(accel)
+                .is_some_and(|chord| chord.trigger(&event, false) == gdk::KeyMatch::Exact)
+        });
+        (pressed && menu.activate_action(start, None).is_ok()).into()
+    });
+    menu.add_controller(keys);
+    (arguments, menu)
 }
 
 /// A strip's flat icon button on the window's `action`, named by its label. A press leaves the

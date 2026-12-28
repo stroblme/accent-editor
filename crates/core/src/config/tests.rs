@@ -729,6 +729,7 @@ fn session_roundtrips_as_json() {
                 },
             ],
         )]),
+        arguments: BTreeMap::from([("run.py".to_string(), "--size \"a b\"".to_string())]),
         watches: vec!["len(items)".to_string()],
         exceptions: vec![ExceptionFilter {
             filter: "raised".to_string(),
@@ -774,6 +775,7 @@ fn session_roundtrips_as_json() {
         assert_eq!(back.web_images, s.web_images);
         assert_eq!(back.compared, s.compared);
         assert_eq!(back.breakpoints, s.breakpoints);
+        assert_eq!(back.arguments, s.arguments);
         assert_eq!(back.watches, s.watches);
         assert_eq!(back.exceptions, s.exceptions);
         assert_eq!(back.kernels, s.kernels);

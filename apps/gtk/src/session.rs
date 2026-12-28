@@ -122,6 +122,7 @@ impl App {
                 .map(|git| git.kept().into_iter().collect())
                 .unwrap_or_default(),
             breakpoints: self.debugger.saved(self),
+            arguments: self.debugger.arguments.borrow().clone(),
             watches: self.debugger.watches(),
             exceptions: self.debugger.exceptions(),
             // What the graph's menu shows, kept with the graph closed too.
@@ -976,6 +977,7 @@ fn unrestored(mut stored: Session, now: Session) -> Session {
     stored.terminals.extend(now.terminals);
     stored.compared.extend(now.compared);
     stored.breakpoints.extend(now.breakpoints);
+    stored.arguments.extend(now.arguments);
     stored.kernels.extend(now.kernels);
     for expression in now.watches {
         if !stored.watches.contains(&expression) {

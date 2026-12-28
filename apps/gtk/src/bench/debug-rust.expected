@@ -1,3 +1,4 @@
+bench debug_rust arguments --size "a b" | Start Debugging with --size 'a b' | Run Without Debugging with --size 'a b'
 bench debug_rust python false
 bench debug_rust strip Building… spinner=1
 bench debug_rust stopped 2 Paused on breakpoint
@@ -12,7 +13,8 @@ bench debug_rust hover value Ok("21")
 bench debug_rust hover double false
 bench debug_rust step 3 1:value = 21 | 2:twice = 42, va… | 3:twice = 42
 bench debug_rust ended 0
-bench debug_rust output total 42
+bench debug_rust output total 42 Some("a b")
+bench debug_rust test arguments --size "a b" | Start Debugging | Run Without Debugging
 bench debug_rust test Paused on panic
 bench debug_rust test calls __rustc::rust_panic :887 | demo::tests::doubles main.rs:16 | std::rt::lang_start :206 | __libc_start_main_impl :360
 bench debug_rust test tab tests::doubles
@@ -21,4 +23,4 @@ bench debug_rust test run test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 
 bench debug_rust failed error[E0425]: cannot find function `nothing` in this scope
 bench debug_rust failed console=true Some("Cannot start debugging: the build failed")
 bench debug_rust stopped building Not running spinner=0
-bench debug_rust run total 42 [Exited with code 0] session=false
+bench debug_rust run total 42 Some("a b") [Exited with code 0] session=false

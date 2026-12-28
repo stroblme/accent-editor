@@ -32,6 +32,10 @@ const HOLDS: &str = "[x, {'a': 1}]";
 const HELD_BACK: (u32, &str, &str) = (4, "Condition", "1 == 2");
 const LOGGED: (u32, &str, &str) = (5, "Log Message", "total is {total}");
 
+/// Typed into Program Arguments' field and left there, and one that ends inside a quote.
+const ARGUMENTS: &str = "--size \"a b\"";
+const UNCLOSED: &str = "--size \"a b";
+
 /// `ACCENT_BENCH_DEBUG=<rel>:<line>` debugs the program `make drills` writes, whose `double(x)`
 /// is called with 21, from a breakpoint on 1-based `<line>`, `y = x * 2`, beside [`HELD_BACK`]
 /// and [`LOGGED`]. It prints what the window shows at each step, `bench debug …`: the
@@ -43,7 +47,9 @@ const LOGGED: (u32, &str, &str) = (5, "Log Message", "total is {total}");
 /// its tab, the logpoint's in the Debug Console, that tab kept, and the Code pane shown with the
 /// program's file in front and behind its tab; the strip's slot holding the Debug Console during
 /// the session and Run Without Debugging after it, which runs the program past its breakpoints in
-/// the debugged one's tab, no session starting. Timings go on `bench debug_ms …` lines; a step
+/// the debugged one's tab, no session starting; [`ARGUMENTS`] as the tooltips name them, the
+/// session keeps them and each run gives them, neither run starting with [`UNCLOSED`], and none
+/// over `other.py` beside the program's file. Timings go on `bench debug_ms …` lines; a step
 /// that never comes prints `bench debug timeout <what>` and quits. Under
 /// `ACCENT_BENCH_SHOTS=<dir>` it saves the window as `debug-inline.png` there once the inline
 /// values are painted.
@@ -99,8 +105,17 @@ pub(super) fn bench_debug(app: &Rc<App>, arg: &str) {
             println!("bench debug row {row}");
         }
 
+        // Left as typed, the popover open: the start takes it from there.
+        let Some(menu) = type_arguments(&app, ARGUMENTS).await else {
+            return;
+        };
+        println!("bench debug arguments {}", arguments(&app).join(" | "));
+        let kept = app.current_session().arguments;
+        println!("bench debug arguments kept {kept:?}");
+
         let t = Instant::now();
         let _ = WidgetExt::activate_action(&app.window, "win.debug-start", None);
+        println!("bench debug arguments open={}", menu.is_visible());
         // Behind the program's file, which keeps the front and the Code pane.
         if until(&app, "program", || program_tab(&app)).await.is_none() {
             return;
@@ -293,6 +308,7 @@ pub(super) fn bench_debug(app: &Rc<App>, arg: &str) {
             "bench debug program {}",
             if kept { "kept" } else { "closed" }
         );
+        println!("bench debug program {}", given(&program));
         // The end leaves the strip over the program's file, which can be debugged again, and
         // the program's tab brought forward leaves the pane as it was.
         let code = || match app.sidebar.get().is_some_and(|s| s.has_pane("code")) {
@@ -338,8 +354,63 @@ pub(super) fn bench_debug(app: &Rc<App>, arg: &str) {
             line("[Exited").trim_end(),
             app.debugger.running()
         );
+        println!("bench debug run {}", given(&run));
+
+        // Neither starts with a quote left open, and the program's tab stays.
+        front(&tab.page);
+        if type_arguments(&app, UNCLOSED).await.is_none() {
+            return;
+        }
+        println!("bench debug unclosed {}", arguments(&app).join(" | "));
+        for action in ["win.debug-run", "win.debug-start"] {
+            let _ = WidgetExt::activate_action(&app.window, action, None);
+            let toasts = app.toasts.shown();
+            let toast = toasts.iter().rfind(|toast| toast.starts_with("Cannot"));
+            println!("bench debug unclosed {toast:?} {}", app.debugger.running());
+        }
+        let other = Path::new(&rel).with_file_name("other.py");
+        let other = other.to_string_lossy().into_owned();
+        app.open_path(&other);
+        let opened = || app.tab_for(&other).map(|_| ());
+        if until(&app, "other", opened).await.is_none() {
+            return;
+        }
+        println!("bench debug other {}", arguments(&app).join(" | "));
+        front(&tab.page);
+        println!("bench debug back {}", arguments(&app).join(" | "));
         bench_quit(&app);
     });
+}
+
+/// Program Arguments, and `line` typed over what its field holds: the popover, once it is open
+/// with the keyboard in the field.
+async fn type_arguments(app: &Rc<App>, line: &str) -> Option<gtk::Popover> {
+    let _ = WidgetExt::activate_action(&app.window, "win.debug-arguments", None);
+    let ready = || {
+        let (field, menu, _) = app.sidebar.get()?.debug_arguments()?;
+        let focus = GtkWindowExt::focus(&app.window)?;
+        (menu.is_mapped() && focus.is_ancestor(&field)).then_some((field, menu))
+    };
+    let (field, menu) = until(app, "arguments", ready).await?;
+    field.set_text(line);
+    Some(menu)
+}
+
+/// The arguments as the field holds them, and as the tooltips of Debug and Play name them.
+pub(super) fn arguments(app: &App) -> Vec<String> {
+    let shown = app.sidebar.get().and_then(|s| s.debug_arguments());
+    let of = |(field, _, named): (adw::EntryRow, _, [String; 2])| {
+        let typed = [field.text().to_string()].into_iter();
+        typed.chain(named).collect()
+    };
+    shown.map(of).unwrap_or_default()
+}
+
+/// What the program in `term` says it was given.
+fn given(term: &terminal::Term) -> String {
+    let said = text(term);
+    let line = said.lines().find(|line| line.starts_with("args "));
+    line.unwrap_or_default().trim_end().to_string()
 }
 
 /// `ready`'s answer once it has one, for [`WAIT`] ([`super::until`]); past that, quit.

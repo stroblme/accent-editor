@@ -7,6 +7,7 @@ use accent_api::debug::{Breakpoint, ExceptionFilter, PANIC, Supports, debuggable
 use accent_core::notebook::CellId;
 use std::collections::BTreeMap;
 
+mod arguments;
 pub(crate) mod breakpoints;
 mod console;
 mod inline;
@@ -21,6 +22,9 @@ pub struct Debugger {
     /// The breakpoints of the files no tab has open, by file key; an open tab holds its own as
     /// marks that move with its text.
     kept: RefCell<BTreeMap<String, Vec<Breakpoint>>>,
+    /// The arguments programs are started with, as typed, by the file key of each one's `main`
+    /// (`arguments`); the vault's session keeps them.
+    pub(crate) arguments: RefCell<BTreeMap<String, String>>,
     /// What the last session's adapter takes beside a breakpoint's line, for the window's life.
     supports: Cell<Option<Supports>>,
     /// The Watch section's expressions, in its order; the vault's session keeps them.
@@ -98,10 +102,11 @@ impl Debugger {
         }
     }
 
-    /// Put back the breakpoints a session kept, before any of its tabs opens, its watches and
-    /// its exceptions.
+    /// Put back the breakpoints a session kept, before any of its tabs opens, its programs'
+    /// arguments, its watches and its exceptions.
     pub(crate) fn restore(&self, session: &accent_core::config::Session) {
         self.kept.borrow_mut().extend(session.breakpoints.clone());
+        (self.arguments.borrow_mut()).extend(session.arguments.clone());
         self.watches.replace(session.watches.clone());
         self.exceptions.replace(session.exceptions.clone());
     }
@@ -148,14 +153,16 @@ impl Debugger {
     /// Follow a file or a folder moved from `from` to `to`.
     pub(crate) fn renamed(&self, from: &str, to: &str) {
         accent_core::config::rename_keys(&mut self.kept.borrow_mut(), from, to);
+        accent_core::config::rename_keys(&mut self.arguments.borrow_mut(), from, to);
     }
 
-    /// Forget the breakpoints of a removed file, or of everything under a removed folder.
+    /// Forget the breakpoints and the arguments of a removed file, or of everything under a
+    /// removed folder.
     pub(crate) fn forget(&self, rel: &str) {
         let under = format!("{rel}/");
-        self.kept
-            .borrow_mut()
-            .retain(|key, _| key != rel && !key.starts_with(&under));
+        let stays = |key: &str| key != rel && !key.starts_with(&under);
+        self.kept.borrow_mut().retain(|key, _| stays(key));
+        self.arguments.borrow_mut().retain(|key, _| stays(key));
     }
 }
 

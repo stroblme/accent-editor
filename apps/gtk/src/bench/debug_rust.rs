@@ -1,7 +1,7 @@
 //! A Rust program built and debugged through the window's own commands
 //! (`ACCENT_BENCH_DEBUG_RUST`).
 
-use super::debug::{exit_code, paused_line, program_tab, shown, text};
+use super::debug::{arguments, exit_code, paused_line, program_tab, shown, text};
 use super::*;
 
 /// How long each step may take, in ms: cargo builds in some.
@@ -9,6 +9,9 @@ const WAIT: u64 = 60_000;
 
 /// What the Debug Console is asked while the program is paused.
 const REPL: &str = "value * 2";
+
+/// Typed as the program's arguments, the second of which `main` prints: a test is given none.
+const ARGUMENTS: &str = "--size \"a b\"";
 
 /// A build script that never ends, which says it runs by the file `building`.
 const ENDLESS: &str = "fn main() {
@@ -21,7 +24,7 @@ const ENDLESS: &str = "fn main() {
 /// whose `double(value)` sets `twice` for its `main`, and prints what the window shows as `bench
 /// debug_rust …`: the build in the strip and the console, the stop, its calls, values and the
 /// console's answers, a hover on a variable and none on a function, the step, the end, the test the
-/// caret is in at its panic and run without the debugger, a build that fails, one stopped, and
+/// caret is in at its panic and run without the debugger, neither given the program's arguments, a build that fails, one stopped, and
 /// Run Without Debugging. Under `ACCENT_BENCH_SHOTS=<dir>` it saves
 /// the window there at each.
 pub(super) fn bench_debug_rust(app: &Rc<App>, folder: &str) {
@@ -54,6 +57,9 @@ async fn walk(app: &Rc<App>, folder: &str) -> Option<()> {
     };
     let line = |of: &str| source.lines().position(|l| l.contains(of)).unwrap_or(0) as u32;
     app.toggle_breakpoint(&tab, line("let twice"));
+    let field = app.sidebar.get().and_then(|s| s.debug_arguments());
+    field?.0.set_text(ARGUMENTS);
+    println!("bench debug_rust arguments {}", arguments(app).join(" | "));
     let python = app.sidebar.get().and_then(|s| s.python_button());
     println!("bench debug_rust python {}", python.is_some());
 
@@ -121,6 +127,10 @@ async fn walk(app: &Rc<App>, folder: &str) -> Option<()> {
     let failing = line("assert_eq!(four");
     let start = tab.buffer.iter_at_line(failing as i32)?;
     tab.buffer.place_cursor(&start);
+    println!(
+        "bench debug_rust test arguments {}",
+        arguments(app).join(" | ")
+    );
     act("win.debug-start");
     let panicked = || paused_line(&tab).filter(|now| *now == failing);
     until("panic", panicked).await?;

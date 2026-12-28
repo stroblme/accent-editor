@@ -107,9 +107,13 @@ impl App {
         else {
             return self.debug_cannot("run the program", NO_PROGRAM);
         };
-        self.save_vault_tabs();
         let test = self.code_test();
-        let asked = vault.debug_command(&program, &language, test.as_deref(), &[]);
+        let args = match self.arguments_of(&program, test.as_deref()) {
+            Ok(args) => args,
+            Err(why) => return self.debug_cannot("run the program", why),
+        };
+        self.save_vault_tabs();
+        let asked = vault.debug_command(&program, &language, test.as_deref(), &args);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(app) = weak.upgrade() else {
@@ -162,7 +166,7 @@ impl App {
     }
 
     /// The Rust test the caret is in, in the Code pane's file.
-    fn code_test(&self) -> Option<String> {
+    pub(super) fn code_test(&self) -> Option<String> {
         let Doc::Text(tab) = self.code_doc()? else {
             return None;
         };
@@ -189,6 +193,10 @@ impl App {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
+        let args = match self.arguments_of(&program, test.as_deref()) {
+            Ok(args) => args,
+            Err(why) => return self.debug_cannot("start debugging", why),
+        };
         self.save_vault_tabs();
         let id = self.debugger.next.get() + 1;
         self.debugger.next.set(id);
@@ -196,7 +204,7 @@ impl App {
             program: program.clone(),
             language: language.clone(),
             test: test.clone(),
-            args: Vec::new(),
+            args,
             breakpoints: self.debugger.files(self, &language),
             exceptions: self.debugger.exceptions_in(&language),
         };
@@ -873,7 +881,8 @@ impl App {
         };
         let (Some(run), Some(state)) = (run, state) else {
             let cells = self.code_notebook().is_some();
-            return sidebar.clear_debug(self.code_language().as_deref(), cells);
+            let arguments = self.code_arguments();
+            return sidebar.clear_debug(self.code_language().as_deref(), cells, &arguments);
         };
         let said = run.paused.borrow();
         let line = match state {

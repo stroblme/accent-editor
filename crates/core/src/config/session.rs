@@ -193,6 +193,8 @@ pub struct Session {
     /// held bare lines.
     #[serde(rename = "source_breakpoints")]
     pub breakpoints: BTreeMap<String, Vec<Breakpoint>>,
+    /// By program's file key, the arguments it is started with, as typed.
+    pub arguments: BTreeMap<String, String>,
     /// The expressions the debugger's Watch section evaluates at each stop, in its order.
     pub watches: Vec<String>,
     /// The exceptions the debug adapter last offered to stop at, as the reader set them.
@@ -268,6 +270,7 @@ impl Default for Session {
             web_images: Vec::new(),
             compared: BTreeMap::new(),
             breakpoints: BTreeMap::new(),
+            arguments: BTreeMap::new(),
             watches: Vec::new(),
             exceptions: Vec::new(),
             kernels: BTreeMap::new(),

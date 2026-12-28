@@ -689,6 +689,18 @@ fn debug_data(app: &Rc<App>) -> sidebar::DebugData {
             app,
             move |filter: &str, on| app.set_exception(filter, on)
         )),
+        typed: Rc::new(glib::clone!(
+            #[weak]
+            app,
+            move |arguments: &str| app.set_arguments(arguments)
+        )),
+        passed: Rc::new(glib::clone!(
+            #[weak]
+            app,
+            #[upgrade_or]
+            None,
+            move || app.passed_arguments()
+        )),
     }
 }
 

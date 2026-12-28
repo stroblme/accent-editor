@@ -292,7 +292,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         "win.debug-toggle-breakpoint" | "win.debug-watch" => cx.breakable,
         "win.debug-remove-breakpoints" => cx.breakpoints,
         "win.debug-start" => cx.debuggable,
-        "win.debug-run" => cx.runnable,
+        "win.debug-run" | "win.debug-arguments" => cx.runnable,
         _ => true,
     }
 }

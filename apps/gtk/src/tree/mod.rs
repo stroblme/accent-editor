@@ -825,7 +825,7 @@ fn sort_button() -> gtk::MenuButton {
 /// (`cascade_popdown`) and again after the window's next paint, walking up from the menu to the
 /// first ancestor that takes it (`maybe_unset_focus_and_default`), so it goes back after that
 /// paint.
-fn give_back_on_close(button: &gtk::MenuButton) {
+pub(crate) fn give_back_on_close(button: &gtk::MenuButton) {
     let had: Rc<RefCell<Option<glib::WeakRef<gtk::Widget>>>> = Rc::default();
     // Called as the menu is about to open, by a click, a key or `popup`.
     button.set_create_popup_func({

@@ -47,7 +47,7 @@ impl App {
         self.sync_kernel();
         self.name_kernel();
         if !running {
-            sidebar.clear_debug(language.as_deref(), cells);
+            sidebar.clear_debug(language.as_deref(), cells, &self.code_arguments());
             self.refill_watches();
         }
         if running || language.is_some() || cells {

@@ -63,6 +63,19 @@ To debug a notebook's cells, see [Notebooks](notebooks.md#debug-a-cell).
 On a [remote vault](remote.md), install `debugpy` or LLDB on the host, where the program runs.
 The Flatpak cannot debug a file in a local vault yet, though remote debugging and notebook cells work.
 
+## Pass arguments to a program
+
+Press the arrow beside **Debug** in the Code pane, or choose **Program Arguments** from the command palette, and type what you would put after the program's name in a terminal.
+**Debug** and **Play** both pass the line from then on, and their tooltips show it.
+Accent keeps it for each program until you change it, and all files of one Rust program share it.
+
+Put quotes around an argument with spaces in it, as in `--title "My notes"`.
+Nothing is expanded, so the program gets `~`, `$HOME` and `*.csv` just as you typed them.
+A word that starts with `#` begins a comment, so put quotes around that one too, as in `"#1"`.
+A test you run by putting the cursor in it gets no arguments.
+
+The line is kept as plain text on your computer and never in the vault, so don't put a password in it.
+
 ## Run without debugging
 
 Press **Play** beside **Debug** in the Code pane, or choose **Run Without Debugging** from the command palette, to run the file in front without the debugger.

@@ -633,17 +633,32 @@ impl Sidebar {
 
     /// No session: Call Stack and Variables go, and the strip, offering Start Debugging, stays only
     /// while the tab in front can be debugged, its file in `language`, and Watch and Breakpoints
-    /// then or while a notebook's `cells` can be, whose Debug is on the kernel's strip.
-    pub fn clear_debug(&self, language: Option<&str>, cells: bool) {
+    /// then or while a notebook's `cells` can be, whose Debug is on the kernel's strip. The
+    /// program's `arguments` are as typed.
+    pub fn clear_debug(&self, language: Option<&str>, cells: bool, arguments: &str) {
         let debuggable = language.is_some();
         self.code
             .native
             .set(language.is_some_and(crate::debug::native));
         if let Some(debug) = &self.code.debug {
-            debug.set_idle(debuggable, debuggable || cells);
+            debug.set_idle(debuggable, debuggable || cells, arguments);
             self.code.set_debugging(debuggable);
         }
         self.code.set_kernel_debug(cells);
+    }
+
+    /// Open the field for the program's arguments, with the keyboard.
+    pub fn open_arguments(&self) {
+        if let Some(debug) = &self.code.debug {
+            debug.open_arguments();
+        }
+    }
+
+    /// The field for the program's arguments, its popover and the tooltips that name them, for
+    /// `ACCENT_BENCH_DEBUG`.
+    #[cfg(feature = "bench")]
+    pub fn debug_arguments(&self) -> Option<(adw::EntryRow, gtk::Popover, [String; 2])> {
+        self.code.debug.as_ref()?.arguments()
     }
 
     /// The goals the Code pane shows, for `ACCENT_BENCH_GOALS`.

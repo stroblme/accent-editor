@@ -209,7 +209,10 @@ def double(x):
 
 total = double(21)
 print("total", total)
+import sys
+print("args", sys.argv[1:])
 EOF
+	echo 'print(1)' >"$vault/other.py"
 	launch 60 ACCENT_BENCH_DEBUG=demo.py:2 >"$dir/debug"
 	expect debug debug
 }
@@ -239,7 +242,7 @@ fn double(value: i32) -> i32 {
 
 fn main() {
     let total = double(21);
-    println!("total {total}");
+    println!("total {total} {:?}", std::env::args().nth(2));
 }
 
 #[cfg(test)]
