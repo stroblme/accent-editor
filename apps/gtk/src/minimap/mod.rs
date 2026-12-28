@@ -165,6 +165,7 @@ impl Minimap {
 
     /// Draw again from scratch, in the theme's colours.
     pub fn restyle(&self) {
+        self.imp().passed.take();
         self.imp().chunks.borrow_mut().clear();
         self.queue_draw();
     }
@@ -364,7 +365,13 @@ impl imp::Minimap {
 
     /// A tag went on or came off between `start` and `end`.
     fn tagged(&self, tag: &gtk::TextTag, start: &gtk::TextIter, end: &gtk::TextIter) {
+        // libspelling puts its one tag on thousands of words in a turn: its properties are read
+        // for the first of them alone.
+        if self.passed.borrow().as_ref() == Some(tag) {
+            return;
+        }
         if !matters(tag) {
+            self.passed.replace(Some(tag.clone()));
             return;
         }
         let map = self.obj();
@@ -888,6 +895,8 @@ mod imp {
         /// The line the edit in progress starts on, from `insert-text` or `delete-range` to
         /// `changed`.
         pub edit: Cell<Option<usize>>,
+        /// The last tag [`matters`] said no to, until the theme, which may change what it sets.
+        pub passed: RefCell<Option<gtk::TextTag>>,
         pub adjustment: RefCell<Option<(gtk::Adjustment, Vec<glib::SignalHandlerId>)>>,
         /// The view's font's average character width, 0 until measured.
         pub char_width: Cell<f64>,
