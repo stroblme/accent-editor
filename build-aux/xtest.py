@@ -66,3 +66,6 @@ for line in sys.argv[2].split(";"):
         for i in range(1, 21):
             move(x0 + (x1 - x0) * i / 20, y0 + (y1 - y0) * i / 20); time.sleep(0.02)
         time.sleep(0.1); button(False); time.sleep(0.2)
+# The server drops what it has not read of a client that hangs up: on a loaded machine the last
+# events of a script, which had only been flushed, never happened.
+x11.XSync(ctypes.c_void_p(dpy), 0)
