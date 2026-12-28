@@ -246,6 +246,25 @@ drill_notebook_debug() {
 	expect notebook-debug nbdebug
 }
 
+# A link to a heading in a notebook's cells, a Jupyter's and a marimo's, from the preview and by Go
+# to Definition in the editor, and one into a `.py` that is no notebook.
+drill_notebook_links() {
+	printf '%s\n' '{"cells": [{"cell_type": "code", "execution_count": null, "id": "a", "metadata": {}, "outputs": [], "source": ["1"]}, {"cell_type": "markdown", "id": "b", "metadata": {}, "source": ["text\n", "\n", "## Part"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}' >"$vault/book.ipynb"
+	printf 'import marimo\n\napp = marimo.App()\n\n\n@app.cell\ndef _():\n    1\n    return\n\n\n@app.cell\ndef _(mo):\n    mo.md(r"""\n    text\n\n    ## Part\n    """)\n    return\n' >"$vault/app.py"
+	for rel in book.ipynb app.py; do echo "[[$rel#Part]] [[$rel#Nope]]"; done >"$vault/notebook-links.md"
+	printf 'one = 1\ntwo = 2\n' >"$vault/plain.py"
+	launch 60 ACCENT_BENCH_NOTEBOOK=links:book.ipynb,app.py >"$dir/notebook-links"
+	has "$dir/notebook-links" 'bench notebook link plain.py line=Some(1) toasts=[]'
+	for rel in book.ipynb app.py; do
+		has "$dir/notebook-links" \
+			"bench notebook link $rel preview shut caret=Some((1, 2)) toasts=[]" \
+			"bench notebook link $rel preview open caret=Some((1, 2)) toasts=[]" \
+			"bench notebook link $rel editor shut caret=Some((1, 2)) toasts=[]" \
+			"bench notebook link $rel editor open caret=Some((1, 2)) toasts=[]" \
+			"bench notebook link $rel editor missing caret=Some((0, 0)) toasts=[\"No heading Nope in $rel\"]"
+	done
+}
+
 drill_kernelspec() {
 	export HOME="$dir/home" JUPYTER_PATH="$dir/jupyter"
 	mkdir "$HOME"

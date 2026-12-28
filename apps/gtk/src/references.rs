@@ -291,13 +291,7 @@ impl App {
             return self.launch(&link.target);
         }
         if link.target.is_empty() {
-            if !notebook.goto_heading(anchor) {
-                self.toast(&format!(
-                    "No heading {anchor} in {}",
-                    doc::file_name(&notebook.key())
-                ));
-            }
-            return;
+            return self.goto_cell_heading(notebook, anchor);
         }
         let key = notebook.key();
         let target = match link.kind {
@@ -353,10 +347,12 @@ impl App {
         }
         // Where the caret was, so Back returns to it.
         self.mark();
-        // A notebook's program is its code cells: the place is in one of them.
+        // A notebook's program is its code cells: the place is in one of them, where no heading of
+        // its text is named.
         let notebook = self
             .notebooks()
             .into_iter()
+            .filter(|_| loc.anchor.as_deref().unwrap_or_default().is_empty())
             .find(|n| n.document_key().as_deref() == Some(loc.path.as_str()));
         if let Some(notebook) = notebook {
             self.reveal_page(&notebook.page);
@@ -441,10 +437,13 @@ impl App {
             true => Opened::Kept,
             false => Opened::Preview,
         };
-        if let Some(name) = anchor.as_deref().filter(|name| !name.is_empty())
-            && doc::kind_of(&key) == Kind::Diagram
-        {
-            return self.open_diagram_page(&key, name);
+        if let Some(name) = anchor.as_deref().filter(|name| !name.is_empty()) {
+            if doc::kind_of(&key) == Kind::Diagram {
+                return self.open_diagram_page(&key, name);
+            }
+            if self.land_in_notebook(&key, how, name) {
+                return;
+            }
         }
         // Only text has a caret to put anywhere; a PDF lands on the page its anchor names.
         let page = anchor.as_deref().and_then(markdown::pdf_anchor);

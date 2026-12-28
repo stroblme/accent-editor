@@ -33,6 +33,29 @@ pub(super) fn bench_notebook(app: &Rc<App>, arg: &str) {
         });
         return;
     }
+    if let Some(rels) = arg.strip_prefix("links:") {
+        let (app, rels) = (app.clone(), rels.to_string());
+        glib::spawn_future_local(async move {
+            for rel in rels.split(',') {
+                links_drill(&app, rel).await;
+            }
+            // A `.py` that is no notebook lands in its text, an org link's regexp here.
+            app.toasts.dismiss_all();
+            app.open_target("plain.py#/two/", true);
+            let line = || {
+                let buffer = app.tab_for("plain.py")?.buffer.clone();
+                Some(buffer.iter_at_mark(&buffer.get_insert()).line())
+            };
+            until("notebook", "plain.py", 3_000, || line() == Some(1)).await;
+            println!(
+                "bench notebook link plain.py line={:?} toasts={:?}",
+                line(),
+                app.toasts.shown()
+            );
+            bench_quit(&app);
+        });
+        return;
+    }
     let rels: Vec<String> = arg.split(',').map(str::to_string).collect();
     let [ipynb, marimo, big] = &rels[..] else {
         eprintln!("ACCENT_BENCH_NOTEBOOK=<ipynb>,<marimo .py>,<long ipynb>");
@@ -1337,6 +1360,54 @@ async fn parity_drill(app: &Rc<App>, marimo: &str) {
         u8::from(pasted),
         u8::from(followed),
     );
+}
+
+/// `links:<rel>,…`: links to a heading in the second cell of each notebook, followed as the
+/// preview follows them and by Go to Definition in a note, the notebook shut and then open with
+/// its caret elsewhere, and a link to a heading it does not have. It prints the cell and the line
+/// the caret is on, each from 0, and what the toasts say.
+async fn links_drill(app: &Rc<App>, rel: &str) {
+    const NOTE: &str = "notebook-links.md";
+    let tab = || app.doc_for(rel).and_then(|d| d.notebook().cloned());
+    for (step, open, heading) in [
+        ("preview shut", false, "Part"),
+        ("preview open", true, "Part"),
+        ("editor shut", false, "Part"),
+        ("editor open", true, "Part"),
+        ("editor missing", true, "Nope"),
+    ] {
+        app.toasts.dismiss_all();
+        match tab() {
+            Some(tab) if open => tab.goto_place(0, 1, 1),
+            Some(tab) => app.close_page(&tab.page),
+            None => {}
+        }
+        if step.starts_with("preview") {
+            app.open_target(&format!("{rel}#{heading}"), true);
+        } else {
+            let Some(note) = opened_tab(app, "notebook", NOTE, 5_000).await else {
+                return;
+            };
+            let at = note.text().find(&format!("{rel}#{heading}"));
+            let at = note.buffer.iter_at_offset(at.expect("the link") as i32 + 1);
+            note.buffer.place_cursor(&at);
+            // The language layer has the note a moment after its tab.
+            let known = || note.lang.support().is_some();
+            until("notebook", "the note's links", 5_000, known).await;
+            app.go_to_definition();
+        }
+        let caret = || tab().and_then(|tab| tab.bench_caret());
+        let landed = || match heading {
+            "Part" => caret().is_some_and(|(cell, line, _)| (cell, line) == (1, 2)),
+            _ => !app.toasts.shown().is_empty(),
+        };
+        until("notebook", &format!("{rel} {step}"), 3_000, landed).await;
+        println!(
+            "bench notebook link {rel} {step} caret={:?} toasts={:?}",
+            caret().map(|(cell, line, _)| (cell, line)),
+            app.toasts.shown()
+        );
+    }
 }
 
 /// The cell buttons go with the pointer onto a cell, and stay as it goes on into the cell's rail

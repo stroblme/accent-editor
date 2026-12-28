@@ -1129,6 +1129,40 @@ impl App {
         self.reveal_in_diagram(rel, show);
     }
 
+    /// Go to the heading or the block `anchor` names in the cells of `rel`, now if it is open as a
+    /// notebook, else once it opens as one. False leaves `rel` to its text tab: a file that is no
+    /// notebook, or a `.py`, which only its bytes can say is one.
+    pub(crate) fn land_in_notebook(self: &Rc<Self>, rel: &str, how: Opened, anchor: &str) -> bool {
+        if !accent_core::path::may_be_notebook(rel) || self.tab_for(rel).is_some() {
+            return false;
+        }
+        if let Some(Doc::Notebook(tab)) = self.doc_for(rel) {
+            self.reveal_page(&tab.page);
+            self.goto_cell_heading(&tab, anchor);
+            return true;
+        }
+        let anchor = anchor.to_string();
+        let show = move |app: &Rc<App>, doc: &Doc| {
+            if let Doc::Notebook(tab) = doc {
+                app.goto_cell_heading(tab, &anchor);
+            }
+        };
+        self.pending.reveal(rel, Reveal::Then(Box::new(show)));
+        let named = accent_core::path::is_notebook(rel);
+        if named {
+            self.open_as(rel, how);
+        }
+        named
+    }
+
+    /// The caret on the heading or the block `anchor` names in `tab`'s cells, or a toast.
+    pub(crate) fn goto_cell_heading(&self, tab: &Rc<crate::notebook::NotebookTab>, anchor: &str) {
+        if !tab.goto_heading(anchor) {
+            let what = accent_core::note::looked_for(&tab.key(), anchor);
+            self.toast(&format!("No {what} in {}", doc::file_name(&tab.key())));
+        }
+    }
+
     /// Show `reveal` in diagram `rel`, now if it is open, else once a worker has read it
     /// ([`mark_opened`](Self::mark_opened)).
     fn reveal_in_diagram(
@@ -1226,6 +1260,7 @@ impl App {
             }
             None if anchor.is_empty() => self.open_preview(rel),
             None if doc::kind_of(rel) == Kind::Diagram => self.open_diagram_page(rel, anchor),
+            None if self.land_in_notebook(rel, Opened::Preview, anchor) => {}
             None => {
                 let anchor = anchor.to_string();
                 self.with_tab(rel, Opened::Preview, "open", move |app, tab| {
