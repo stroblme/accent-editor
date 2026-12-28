@@ -253,7 +253,8 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
         (_, true) => budget / 2,
         _ => 0,
     };
-    let graph = graph::graph(s, &seeds, &carded, room, a.precise.unwrap_or(false))?;
+    let precise = a.precise.unwrap_or(false);
+    let graph = graph::graph(s, &seeds, &q.words, &carded, room, precise)?;
     // Who calls it is answered by the callers' code, after the declaration's.
     let mut callers = 0;
     if q.callers && !graph.callers.is_empty() {
@@ -1218,7 +1219,7 @@ fn masks(text: &str, words: &[String]) -> Vec<u32> {
 }
 
 /// Which words begin in `line`, as a bitset.
-fn mask(line: &str, words: &[String]) -> u32 {
+pub(super) fn mask(line: &str, words: &[String]) -> u32 {
     masks(line, words).iter().fold(0, |a, m| a | m)
 }
 

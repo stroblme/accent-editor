@@ -11,7 +11,7 @@ use accent_api::{CodeSymbol, Mention, Reach, Read, SymbolKind};
 use accent_core::code::{self, Lang};
 use accent_core::path;
 
-use super::explore::{count, drill};
+use super::explore::{count, drill, mask};
 use super::names::{self, Name};
 use super::precise::Precise;
 use super::{Shared, fail};
@@ -81,12 +81,14 @@ pub(super) struct Graph {
 }
 
 /// The seeds' callers by file, whether a test reaches them, what they call, and the call paths
-/// among them; `shown` the files that get cards, whose callers and callees join the seeds there;
-/// `room` the characters their call sites may take together past the first few of each; `precise`
-/// to ask the language servers rather than go by name.
+/// among them; `words` the question's, by which its uses are ordered; `shown` the files that get
+/// cards, whose callers and callees join the seeds there; `room` the characters their call sites
+/// may take together past the first few of each; `precise` to ask the language servers rather than
+/// go by name.
 pub(super) fn graph(
     s: &Shared,
     seeds: &[Seed],
+    words: &[String],
     shown: &[String],
     mut room: usize,
     precise: bool,
@@ -119,13 +121,17 @@ pub(super) fn graph(
     for (i, seed) in seeds.iter().enumerate() {
         let sym = &seed.sym;
         let mut uses = edges.callers(sym)?;
-        // Those nearest what else the question names first.
+        // Those nearest what else the question names and says first.
         let others: Vec<&str> = (seeds.iter().filter(|o| o.sym.name != sym.name))
             .map(|o| o.sym.rel_path.as_str())
             .collect();
         let near = |m: &Mention| {
             let near = others.iter().map(|o| closeness(o, &m.rel_path));
-            near.fold(0.0, f64::max)
+            let caller = m.symbol.as_ref().map(label).unwrap_or_default();
+            let said = mask(&format!("{} {caller} {}", m.rel_path, m.text), words);
+            // A file that gets a card counts as two of the words.
+            let words = said.count_ones() + 2 * u32::from(shown.contains(&m.rel_path));
+            near.fold(0.0, f64::max) + 0.25 * f64::from(words)
         };
         for found in [&mut uses.own, &mut uses.maybe] {
             found.sort_by(|a, b| near(b).total_cmp(&near(a)));

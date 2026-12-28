@@ -555,6 +555,9 @@ fn explore_lists_the_callers_asked_for() {
         .collect();
     let text = format!("{calls}fn settle() {{}}\nfn other_name() {{}}\n");
     std::fs::write(scratch.dir.join("vault/lib.rs"), text).unwrap();
+    std::fs::create_dir(scratch.dir.join("vault/shelf")).unwrap();
+    let last = "fn last() {\n    settle();\n}\n";
+    std::fs::write(scratch.dir.join("vault/shelf/index.rs"), last).unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
     for query in ["who calls settle", "Callers of settle", "settle"] {
@@ -564,8 +567,11 @@ fn explore_lists_the_callers_asked_for() {
             assert!(said.contains(&row), "{row:?} not in {said}");
         }
     }
-    let said = c.call("explore", json!({"query": "settle other_name index"}));
-    assert!(said.0[0].contains("  +6 more in `lib.rs`\n"), "{said:?}");
+    // The first few are those nearest the question's other words.
+    let said = c.call("explore", json!({"query": "does `settle` keep the index"}));
+    let rows = "hops\n  shelf/index.rs:2 (last) settle();\n  lib.rs:2 (user_0) settle();\n  lib.rs:5 \
+                (user_1) settle();\n  +7 more in `lib.rs`\n";
+    assert!(said.0[0].contains(rows), "{said:?}");
     c.close();
 }
 
