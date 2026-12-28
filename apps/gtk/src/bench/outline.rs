@@ -1,6 +1,6 @@
 //! The Outline pane following the caret, and the numbers its rows and thumbnails show.
 
-use super::git::{xtest, xtest_now};
+use super::git::xtest_now;
 use super::*;
 
 /// Caret positions covering section changes and returns to the top, clamped to note length.
@@ -469,14 +469,19 @@ async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
         content.is_some()
     });
     let (sx, sy) = app.window.surface_transform();
-    xtest(&format!("move {} {}", mx + sx, my + sy)).await;
+    xtest_now(&format!("move {} {}", mx + sx, my + sy)).await;
+    let number = || strip_number(app).and_then(|s| s.number);
+    let corner = || {
+        let at = strip_number(app).and_then(|s| s.at);
+        at.is_some_and(|(x, y, w, h)| x + w / 2.0 < mx && y + h / 2.0 > my)
+    };
+    until("outline hover", "the thumbnail's number", 10_000, || {
+        number().is_some() && corner()
+    })
+    .await;
     let shot = std::env::temp_dir().join(format!("outline-hover-{rel}-thumb.png"));
     super::minimap::window_png(&app.window, &shot);
-    let Some(strip) = strip_number(app) else {
-        return;
-    };
-    let corner = (strip.at).is_some_and(|(x, y, w, h)| x + w / 2.0 < mx && y + h / 2.0 > my);
-    let number = strip.number;
+    let (number, corner) = (number(), corner());
     println!(
         "bench outline hover {rel} thumb page=2 number={number:?} corner={corner} \
          prepared={prepared}"
@@ -487,36 +492,46 @@ async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
 /// its number moves down with its heading, and its backing still matches the row. Then a heading
 /// typed there, which adds a row above the others: every row on screen says its own line.
 async fn hover_parked(app: &Rc<App>, title: &str) {
-    xtest(&format!("move {}", row_aim(app, title).unwrap_or_default())).await;
     let Some(tab) = app.active() else {
         return;
     };
-    let line = |tab: &Rc<Tab>| {
+    // What a heading's row has to say, and whether the parked pointer's says it and is lit.
+    let line = |title: &str| {
         let rows = tab.lang.outline();
-        rows.iter().find(|r| r.1 == title).map(|r| r.2.line)
+        let row = rows.iter().find(|r| r.1 == title);
+        row.map(|r| (r.2.line + 1).to_string())
     };
-    let was = line(&tab);
+    let lit = || {
+        let row = row_facts(app, title, None);
+        row.is_some_and(|f| f.hovered && f.drawn && f.matched && f.number == line(title))
+    };
+    let aim = row_aim(app, title).unwrap_or_default();
+    xtest_now(&format!("move {aim}")).await;
+    until("outline hover", "parked", 10_000, lit).await;
+    let was = line(title);
     tab.buffer
         .insert(&mut tab.buffer.start_iter(), "A line typed above.\n");
-    until("outline hover", "refill", 10_000, || line(&tab) != was).await;
-    glib::timeout_future(Duration::from_millis(400)).await;
+    until("outline hover", "refill", 10_000, || {
+        line(title) != was && lit()
+    })
+    .await;
     if let Some(f) = row_facts(app, title, Some("parked")) {
         println!(
             "bench outline hover parked row={title:?} hovered={} number={:?} drawn={} matched={}",
             f.hovered, f.number, f.drawn, f.matched
         );
     }
-    let rows = || tab.lang.outline().len();
-    let was = rows();
     tab.buffer
         .insert(&mut tab.buffer.start_iter(), "## Added\n");
-    until("outline hover", "spliced", 10_000, || rows() != was).await;
-    glib::timeout_future(Duration::from_millis(400)).await;
-    let numbers: Vec<_> = ["Added", "Hover", title, LONG]
-        .into_iter()
-        .map(|t| (t, row_facts(app, t, None).and_then(|f| f.number)))
-        .collect();
-    println!("bench outline hover spliced numbers={numbers:?}");
+    let numbers = || {
+        let number = |t| row_facts(app, t, None).and_then(|f| f.number);
+        ["Added", "Hover", title, LONG].map(|t| (t, number(t)))
+    };
+    until("outline hover", "spliced", 10_000, || {
+        line("Added").is_some() && numbers().iter().all(|(t, number)| *number == line(t))
+    })
+    .await;
+    println!("bench outline hover spliced numbers={:?}", numbers());
 }
 
 /// What a thumbnail strip prints of its page number (`Organize::buttons`), read back.
