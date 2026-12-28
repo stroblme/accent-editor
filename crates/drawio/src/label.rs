@@ -6,8 +6,9 @@
 
 use crate::html::{Tag, attributes, html_char};
 use crate::model::attr;
-use crate::scene::{Align, DEFAULT_FONTSIZE};
+use crate::scene::{Align, DEFAULT_FONTSIZE, VAlign};
 use crate::style::Color;
+use crate::table::{SLOTS, Table};
 
 /// How a run of text looks where it differs from the label's font. `None` keeps the font's.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -59,22 +60,36 @@ pub struct Block {
     pub pre: bool,
     /// An `<hr>`, which has no text.
     pub rule: Option<Rule>,
+    /// A `<table>`, whose text is its cells'.
+    pub table: Option<Box<Table>>,
 }
 
 /// An `<hr>`'s upper and lower line, each so high in its colour.
 pub type Rule = [(f64, Color); 2];
 
-/// A label's blocks, each with the runs of its lines.
-pub fn blocks(runs: &[Run]) -> Vec<(Block, &[Run])> {
+/// A block set as the label is.
+pub static PLAIN: Block = Block {
+    above: 0.0,
+    indent: 0.0,
+    right: 0.0,
+    align: None,
+    marker: None,
+    pre: false,
+    rule: None,
+    table: None,
+};
+
+/// A label's or a cell's blocks, each with the runs of its lines.
+pub fn blocks(runs: &[Run]) -> Vec<(&Block, &[Run])> {
     let mut blocks = Vec::new();
     let mut rest = runs;
     while let Some(first) = rest.first() {
         let block = match first {
             Run::Block(block) => {
                 rest = &rest[1..];
-                block.clone()
+                block
             }
-            _ => Block::default(),
+            _ => &PLAIN,
         };
         let next = rest.iter().position(|run| matches!(run, Run::Block(_)));
         let (lines, after) = rest.split_at(next.unwrap_or(rest.len()));
@@ -89,9 +104,25 @@ pub fn blocks(runs: &[Run]) -> Vec<(Block, &[Run])> {
     blocks
 }
 
-/// [`html_runs`] at draw.io's own font size, for what a label says alone.
+/// The formulas of `runs`, those in a table's cells among them.
+pub fn formulas(runs: &[Run]) -> Vec<&str> {
+    let mut found = Vec::new();
+    for run in runs {
+        match run {
+            Run::Math { tex, .. } => found.push(tex.as_str()),
+            Run::Block(Block {
+                table: Some(table), ..
+            }) => found.extend(table.cells.iter().flat_map(|cell| formulas(&cell.runs))),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// [`html_runs`] at draw.io's own font size, for what a label says alone: a table is lines of
+/// text, a row a line and its cells a space apart.
 pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
-    html_runs(html, DEFAULT_FONTSIZE, math)
+    read(html, DEFAULT_FONTSIZE, math, false).unwrap_or_default()
 }
 
 /// An HTML label (`html=1`) in a font of `size` as runs. `math` is the page's `math` switch.
@@ -100,9 +131,24 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
 /// `<br>` and the edges of blocks break lines, and a list, a paragraph, a heading and a block with
 /// a margin or an alignment of its own start a [`Block`]. Everything else (font family, links,
 /// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
-/// `white-space: normal` has it, and there is no break at either end.
+/// `white-space: normal` has it, and there is no break at either end. A table is a [`Block`], but
+/// one in another's cell and any in a label whose tables are too large to lay out ([`SLOTS`]) is
+/// lines of text.
 pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
-    let (mut page, plain) = (Flow::default(), Marks::default());
+    read(html, size, math, true)
+        .or_else(|| read(html, size, math, false))
+        .unwrap_or_default()
+}
+
+/// [`html_runs`], its tables laid out where `tables` says so, and `None` where one is too large.
+fn read(html: &str, size: f64, math: bool, tables: bool) -> Option<Vec<Run>> {
+    let plain = Marks::default();
+    let mut page = Flow {
+        size,
+        math,
+        tables,
+        ..Flow::default()
+    };
     let mut rest = html;
     while let Some((c, len)) = html_char(rest) {
         if let Some(comment) = rest.strip_prefix("<!--") {
@@ -113,14 +159,14 @@ pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
             if tag.close {
                 // The nearest open element of that name ends, and whatever was opened inside
                 // it; a close tag that matches none is ignored.
-                if let Some(i) = page.open.iter().rposition(|e| e.name == name) {
+                if let Some(i) = page.ended(name) {
                     page.close(i);
                 }
             } else if name == "br" {
                 page.begin();
-                line_break(&mut page.runs);
+                line_break(&mut page.lines.runs);
             } else if name == "hr" {
-                page.open(&tag, size);
+                page.open(&tag);
                 page.begin();
                 page.close(page.open.len() - 1);
             } else if name == "script" || name == "style" {
@@ -128,7 +174,7 @@ pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
                 let end = rest.to_ascii_lowercase().find(&format!("</{name}"));
                 rest = &rest[end.unwrap_or(rest.len())..];
             } else {
-                page.open(&tag, size);
+                page.open(&tag);
                 // The newline a `<pre>` starts with is none of its text.
                 if name == "pre" {
                     rest = rest.strip_prefix('\n').unwrap_or(rest);
@@ -141,30 +187,39 @@ pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
             }
             let marks = page.open.last().map_or(&plain, |e| &e.marks);
             match pre {
-                true if c == '\n' => line_break(&mut page.runs),
-                true => append(&mut page.runs, c.encode_utf8(&mut [0; 4]), marks),
-                false => collapse(&mut page.runs, c, marks),
+                true if c == '\n' => line_break(&mut page.lines.runs),
+                true => append(&mut page.lines.runs, c.encode_utf8(&mut [0; 4]), marks),
+                false => collapse(&mut page.lines.runs, c, marks),
             }
             rest = &rest[len..];
         }
+        if page.past {
+            return None;
+        }
     }
     page.close(0);
-    let Flow {
-        mut runs, above, ..
-    } = page;
-    trim_line_end(&mut runs);
-    while runs.last() == Some(&Run::Break) {
-        runs.pop();
+    (!page.past).then(|| page.lines.finish(math))
+}
+
+/// What an element is of the table being laid out, those it can hold after it.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Part {
+    Table,
+    Group,
+    Row,
+    Cell,
+}
+
+impl Part {
+    fn of(name: &str) -> Option<Part> {
+        Some(match name {
+            "table" => Part::Table,
+            "thead" | "tbody" | "tfoot" => Part::Group,
+            "tr" => Part::Row,
+            "td" | "th" => Part::Cell,
+            _ => return None,
+        })
     }
-    if above > 0.0 && !runs.is_empty() {
-        runs.push(Run::Block(Block {
-            above,
-            ..Block::default()
-        }));
-    }
-    let leading = runs.iter().take_while(|run| **run == Run::Break).count();
-    runs.drain(..leading);
-    if math { find_math(runs) } else { runs }
 }
 
 /// An open element: how the text in it is set, the margin below it, and for a list its
@@ -175,40 +230,51 @@ struct Element {
     block: Block,
     below: f64,
     list: Option<(String, i64)>,
+    part: Option<Part>,
+    /// Where a cell in it has its text.
+    valign: VAlign,
 }
 
-/// An HTML label as it is read: its runs so far, the elements open, innermost last, and at the
-/// edge of a block what the text to come starts with.
+/// The runs of a label or of a cell so far, and at the edge of a block what the text to come
+/// starts with.
 #[derive(Default)]
-struct Flow {
+struct Lines {
     runs: Vec<Run>,
-    open: Vec<Element>,
     edge: bool,
     above: f64,
     marker: Option<(String, Marks)>,
     /// How the last run is set, but for what is above and before it.
     set: Block,
+    /// Whether that is a table, which no text goes on from.
+    apart: bool,
 }
 
-impl Flow {
-    /// The block the text to come stands in, where that is set another way than what is before.
-    fn begin(&mut self) {
-        if !std::mem::take(&mut self.edge) {
-            return;
-        }
-        let set = self.open.last().map(|e| e.block.clone());
-        let set = set.unwrap_or_default();
-        let block = Block {
-            above: std::mem::take(&mut self.above),
-            marker: self.marker.take(),
-            ..set.clone()
-        };
-        if block != self.set || block.rule.is_some() {
-            self.set = set;
-            self.runs.push(Run::Block(block));
-        }
-    }
+/// An HTML label as it is read: the elements open, innermost last, and the lines the text goes
+/// in, a cell's while one is open.
+#[derive(Default)]
+struct Flow {
+    /// The label's font size.
+    size: f64,
+    math: bool,
+    /// Whether tables are laid out.
+    tables: bool,
+    /// The rows times columns of those so far, and whether they were too many or one too large.
+    slots: usize,
+    past: bool,
+    open: Vec<Element>,
+    lines: Lines,
+    table: Option<Reading>,
+}
 
+/// A table being laid out: its place among the elements open, and while a cell is open the
+/// cell's, with the lines the table stands in.
+struct Reading {
+    table: Table,
+    at: usize,
+    cell: Option<(usize, Lines)>,
+}
+
+impl Lines {
     /// The edge of a block with `margin` there: what comes starts on a line of its own.
     fn edge(&mut self, margin: f64) {
         if matches!(self.runs.last(), Some(Run::Text { .. } | Run::Block(_))) {
@@ -218,8 +284,79 @@ impl Flow {
         self.above = self.above.max(margin);
     }
 
-    fn open(&mut self, tag: &Tag<'_>, size: f64) {
-        let name = tag.name.as_str();
+    /// Its runs, with no break at either end, and the margin they end with.
+    fn finish(self, math: bool) -> Vec<Run> {
+        let (mut runs, above) = (self.runs, self.above);
+        trim_line_end(&mut runs);
+        while runs.last() == Some(&Run::Break) {
+            runs.pop();
+        }
+        if above > 0.0 && !runs.is_empty() {
+            runs.push(Run::Block(Block {
+                above,
+                ..Block::default()
+            }));
+        }
+        let leading = runs.iter().take_while(|run| **run == Run::Break).count();
+        runs.drain(..leading);
+        if math { find_math(runs) } else { runs }
+    }
+}
+
+impl Flow {
+    /// The block the text to come stands in, where that is set another way than what is before.
+    fn begin(&mut self) {
+        let lines = &mut self.lines;
+        if !std::mem::take(&mut lines.edge) {
+            return;
+        }
+        let set = self.open.last().map(|e| e.block.clone());
+        let set = set.unwrap_or_default();
+        let block = Block {
+            above: std::mem::take(&mut lines.above),
+            marker: lines.marker.take(),
+            ..set.clone()
+        };
+        if block != lines.set || block.rule.is_some() || std::mem::take(&mut lines.apart) {
+            lines.set = set;
+            lines.runs.push(Run::Block(block));
+        }
+    }
+
+    /// The open element the end tag `name` ends. In a table it ends none the table stands in, and
+    /// in a cell none but the cell's own and the table's parts.
+    fn ended(&self, name: &str) -> Option<usize> {
+        let within = match &self.table {
+            Some(Reading { at, cell, .. }) if Part::of(name).is_none() => {
+                cell.as_ref().map_or(*at, |(at, _)| *at) + 1
+            }
+            _ => 0,
+        };
+        let i = self.open[within..].iter().rposition(|e| e.name == name)?;
+        Some(within + i)
+    }
+
+    /// What `name` is of the table being laid out, once what it ends there is closed: a cell ends
+    /// the cell before it and a row that row. `None` for another element, and for those of a table
+    /// in one of its cells.
+    fn part(&mut self, name: &str) -> Option<Part> {
+        let part = Part::of(name)?;
+        let Some(at) = self.table.as_ref().map(|reading| reading.at + 1) else {
+            return (self.tables && part == Part::Table).then_some(part);
+        };
+        if part == Part::Table || self.open[at..].iter().any(|e| e.name == "table") {
+            return None;
+        }
+        let ends = |e: &Element| e.part.is_some_and(|open| open >= part);
+        if let Some(i) = self.open[at..].iter().position(ends) {
+            self.close(at + i);
+        }
+        Some(part)
+    }
+
+    fn open(&mut self, tag: &Tag<'_>) {
+        let (name, size) = (tag.name.as_str(), self.size);
+        let part = self.part(name);
         let (mut marks, mut block) = (self.open.last())
             .map(|e| (e.marks.clone(), e.block.clone()))
             .unwrap_or_default();
@@ -241,16 +378,24 @@ impl Flow {
         if times != 1.0 {
             marks.size = Some(marks.size.unwrap_or(size) * times);
         }
+        marks.bold |= part.is_some() && name == "th";
         tag.apply(&mut marks);
         let em = marks.size.unwrap_or(size);
         let (mut below, mut list) = (margin * em, None);
-        if is_block(name) {
+        let mut valign = self.open.last().map(|e| e.valign).unwrap_or_default();
+        if part.is_none() && Part::of(name) == Some(Part::Cell) {
+            collapse(&mut self.lines.runs, ' ', &marks);
+        }
+        if is_block(name) || part.is_some() {
             let attrs = attributes(tag.attrs);
             let is_list = matches!(name, "ul" | "ol");
             let side = if name == "blockquote" { 40.0 } else { 0.0 };
             let (mut above, mut left, mut right) = (below, side, side);
             let mut padding = if is_list { 40.0 } else { 0.0 };
-            let mut align = attr(&attrs, "align").map(str::to_ascii_lowercase);
+            // A table's own says where it stands.
+            let mut align = (attr(&attrs, "align").filter(|_| part != Some(Part::Table)))
+                .map(str::to_ascii_lowercase);
+            let mut upright = attr(&attrs, "valign").map(str::to_ascii_lowercase);
             let mut kind = attr(&attrs, "type").map(str::to_string);
             for (property, value) in declarations(attr(&attrs, "style").unwrap_or_default()) {
                 // Top, right, bottom and left, one left out as the one across from it.
@@ -267,6 +412,7 @@ impl Flow {
                     ("margin-left", Some(&v)) => left = v,
                     ("padding-left", Some(&v)) => padding = v,
                     ("text-align", _) => align = Some(value),
+                    ("vertical-align", _) => upright = Some(value),
                     ("list-style-type" | "list-style", _) => {
                         kind = value.split(' ').next().map(str::to_string);
                     }
@@ -279,13 +425,26 @@ impl Flow {
                 Some("right" | "end") => Some(Align::Right),
                 _ => block.align,
             };
-            block.indent += left + padding;
-            block.right += right;
+            valign = match upright.as_deref() {
+                Some("top" | "baseline") => VAlign::Top,
+                Some("middle") => VAlign::Middle,
+                Some("bottom") => VAlign::Bottom,
+                _ => valign,
+            };
+            if part.is_none_or(|part| part == Part::Table) {
+                block.indent += left + padding;
+                block.right += right;
+                self.lines.edge(above);
+            }
             block.pre |= name == "pre";
             block.rule = (name == "hr").then(|| rule(&attrs));
             let number = |name| Some(i64::from(attr(&attrs, name)?.parse::<i32>().ok()?));
-            self.edge(above);
-            if is_list {
+            if let Some(part) = part {
+                self.lay(part, &attrs, em, marks.color, block.align, valign);
+                if part == Part::Cell {
+                    block = Block::default();
+                }
+            } else if is_list {
                 let own = match name {
                     "ol" => "decimal",
                     _ => ["disc", "circle", "square"][depth.min(2)],
@@ -299,7 +458,7 @@ impl Flow {
                     (kind, *n)
                 });
                 let marker = marker(kind.as_deref().unwrap_or(of), n);
-                self.marker = Some((marker, marks.clone()));
+                self.lines.marker = Some((marker, marks.clone()));
             }
         }
         self.open.push(Element {
@@ -308,22 +467,107 @@ impl Flow {
             block,
             below,
             list,
+            part,
+            valign,
         });
+    }
+
+    /// Open `part` of the table being laid out, or that table, its text of `color` at font size
+    /// `em` and set as `align` and `valign` say.
+    fn lay(
+        &mut self,
+        part: Part,
+        attrs: &[(String, String)],
+        em: f64,
+        color: Option<Color>,
+        align: Option<Align>,
+        valign: VAlign,
+    ) {
+        if part == Part::Table {
+            self.table = Some(Reading {
+                table: Table::open(attrs, em, color),
+                at: self.open.len(),
+                cell: None,
+            });
+        }
+        let Some(Reading { table, cell, .. }) = &mut self.table else {
+            return;
+        };
+        match part {
+            Part::Table | Part::Group => {}
+            Part::Row => table.open_row(attrs, em, color),
+            Part::Cell => {
+                table.open_cell(attrs, em, color, align, valign);
+                self.past |= table.cells.len() > SLOTS;
+                *cell = Some((self.open.len(), std::mem::take(&mut self.lines)));
+            }
+        }
     }
 
     /// The elements from the `i`th in end, the innermost first.
     fn close(&mut self, i: usize) {
         while self.open.len() > i {
-            // An empty list item is a line with its marker.
-            if self.marker.is_some() {
+            // An empty list item is a line with its marker, and one with a table has it there.
+            let part = self.open.last().and_then(|e| e.part);
+            if part.is_none() && self.lines.marker.is_some() {
                 self.begin();
             }
-            if let Some(element) = self.open.pop()
-                && is_block(&element.name)
-            {
-                self.edge(element.below);
+            let Some(element) = self.open.pop() else {
+                return;
+            };
+            match element.part {
+                Some(Part::Table) => self.close_table(element),
+                Some(Part::Cell) => self.close_cell(),
+                Some(_) => {}
+                None if is_block(&element.name) => self.lines.edge(element.below),
+                None => {}
             }
         }
+    }
+
+    /// The lines read since the cell opened are its text, and those the table stands in go on.
+    fn close_cell(&mut self) {
+        let Some(Reading { table, cell, .. }) = &mut self.table else {
+            return;
+        };
+        let (Some((_, outer)), Some(cell)) = (cell.take(), table.cells.last_mut()) else {
+            return;
+        };
+        let lines = std::mem::replace(&mut self.lines, outer);
+        let breaks = lines.runs.iter().filter(|run| **run == Run::Break).count();
+        cell.runs = lines.finish(self.math);
+        // Breaks alone are each a line, as in a row left empty to be filled in.
+        if cell.runs.is_empty() && breaks > 0 {
+            let empty = Run::Text {
+                text: String::new(),
+                marks: Marks::default(),
+            };
+            cell.runs = vec![Run::Break; breaks];
+            cell.runs[0] = empty;
+        }
+    }
+
+    /// The table is a block below the text in it that is in no cell, which a browser puts there.
+    fn close_table(&mut self, element: Element) {
+        let table = self.table.take().map(|reading| reading.table);
+        self.lines.edge(0.0);
+        if let Some(table) = table.filter(|table| !table.cells.is_empty()) {
+            let Some(table) = table.settled() else {
+                self.past = true;
+                return;
+            };
+            self.slots += table.slots();
+            self.past |= self.slots > SLOTS;
+            let lines = &mut self.lines;
+            lines.runs.push(Run::Block(Block {
+                above: std::mem::take(&mut lines.above),
+                marker: lines.marker.take(),
+                table: Some(Box::new(table)),
+                ..element.block
+            }));
+            lines.apart = true;
+        }
+        self.lines.edge(element.below);
     }
 }
 
@@ -399,7 +643,7 @@ pub const CIRCLE: char = '◦';
 pub const SQUARE: char = '▪';
 
 /// The declarations of an inline `style`, names and values lowercased.
-fn declarations(style: &str) -> impl Iterator<Item = (String, String)> {
+pub(crate) fn declarations(style: &str) -> impl Iterator<Item = (String, String)> {
     style.split(';').filter_map(|declaration| {
         let (property, value) = declaration.split_once(':')?;
         let tidy = |s: &str| s.trim().to_ascii_lowercase();
@@ -409,7 +653,7 @@ fn declarations(style: &str) -> impl Iterator<Item = (String, String)> {
 
 /// A CSS length in pixels at font size `em`; a negative one is none, and one without a unit, which
 /// only a zero may be.
-fn length(value: &str, em: f64) -> Option<f64> {
+pub(crate) fn length(value: &str, em: f64) -> Option<f64> {
     let units = [("em", em), ("px", 1.0), ("pt", 4.0 / 3.0), ("", 0.0)];
     let (number, scale) =
         (units.iter()).find_map(|(unit, scale)| Some((value.strip_suffix(unit)?, scale)))?;
@@ -586,8 +830,6 @@ impl Tag<'_> {
 }
 
 /// The elements that sit on lines of their own.
-// ponytail: the cells of a table row run together. A cell gap would keep them apart, columns
-// would draw them as draw.io does.
 fn is_block(name: &str) -> bool {
     matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
         || [
@@ -1046,6 +1288,96 @@ mod tests {
         for (html, runs) in cases {
             assert_eq!(html_to_runs(html, false), runs, "{html}");
         }
+    }
+
+    /// The table of a label's runs, which it is alone.
+    fn table(runs: &[Run]) -> &Table {
+        match runs {
+            [
+                Run::Block(Block {
+                    table: Some(table), ..
+                }),
+            ] => table,
+            _ => panic!("no table alone: {runs:?}"),
+        }
+    }
+
+    /// What a cell is said to be by the tags around it, those a browser adds or closes included.
+    #[test]
+    fn a_table_is_its_cells() {
+        let html = "<table align=right style='text-align:right'><tr valign=top><th>a<td>b<br>c\
+                    <tr><td align=center><b>d</td></b></td><td valign=bottom><br><br></table>";
+        let runs = html_runs(html, 12.0, false);
+        let cells = &table(&runs).cells;
+        let texts: Vec<_> = cells.iter().map(|cell| cell.runs.clone()).collect();
+        let lines = vec![t("b"), Break, t("c")];
+        assert_eq!(
+            texts,
+            [
+                vec![m("a", "b")],
+                lines,
+                vec![m("d", "b")],
+                vec![t(""), Break]
+            ]
+        );
+        let set: Vec<_> = cells.iter().map(|cell| (cell.align, cell.valign)).collect();
+        let right = Some(Align::Right);
+        assert_eq!(
+            set,
+            [
+                (right, VAlign::Top),
+                (right, VAlign::Top),
+                (Some(Align::Center), VAlign::Middle),
+                (right, VAlign::Bottom),
+            ]
+        );
+    }
+
+    /// A list item that starts with a table has its marker beside it.
+    #[test]
+    fn a_table_starts_a_list_item() {
+        let runs = html_runs("<ul><li><table><tr><td>a</table><li>b</ul>", 12.0, false);
+        let blocks = blocks(&runs);
+        let set = blocks
+            .iter()
+            .map(|(b, _)| (b.table.is_some(), b.marker.is_some()));
+        assert_eq!(
+            set.collect::<Vec<_>>(),
+            [(true, true), (false, true), (false, false)]
+        );
+    }
+
+    /// Text in a table and in no cell stands above it, and a table in a cell is lines of text.
+    #[test]
+    fn what_a_table_cannot_hold_is_lines() {
+        let runs = html_runs("<table>a<tr>b<td>c</table>d", 12.0, false);
+        let [above, Break, Run::Block(block), Break, Run::Block(_), below] = &runs[..] else {
+            panic!("{runs:?}");
+        };
+        assert_eq!((above, below), (&t("ab"), &t("d")));
+        assert_eq!(block.table.as_ref().unwrap().cells[0].runs, [t("c")]);
+
+        let inner = "<table><tr><td>b<td>c<tr><td>d</table>";
+        let html = format!("<table><tr><td>a{inner}e<td>f</table>");
+        let runs = html_runs(&html, 12.0, false);
+        let [first, second] = &table(&runs).cells[..] else {
+            panic!("{runs:?}");
+        };
+        let lines = [t("a"), Break, t("b c"), Break, t("d"), Break, t("e")];
+        assert_eq!(
+            (&first.runs[..], &second.runs[..]),
+            (&lines[..], &[t("f")][..])
+        );
+    }
+
+    /// What is found, indexed and edited of a table is a line a row, its cells a space apart.
+    #[test]
+    fn a_table_s_text_is_a_line_a_row() {
+        let html =
+            "<table><tr><th>a</th><td> b </td></tr><tr><td></td><td>\\(c\\)</td></tr></table>";
+        let lines = [t("a b"), Break, math("c", false)];
+        assert_eq!(html_to_runs(html, true), lines);
+        assert_eq!(formulas(&html_runs(html, 12.0, true)), ["c"]);
     }
 
     /// Lists, paragraphs, headings and a block's own alignment, their margins collapsed as in CSS

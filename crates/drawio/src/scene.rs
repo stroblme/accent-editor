@@ -208,6 +208,8 @@ pub enum Prim {
         /// As wide as its room, whatever its lines, for its blocks to be aligned across
         /// (`overflow=fill` or `width`).
         full: bool,
+        /// As tall as its room too, for a table to be (`overflow=fill`).
+        tall: bool,
         /// Set as draw.io sets an HTML label, as CSS (`html=1`, or `whiteSpace=wrap`, which
         /// draw.io's `Graph.isHtmlLabel` counts as one), rather than as SVG text.
         html: bool,
@@ -840,6 +842,7 @@ impl<'a> Builder<'a> {
                         valign,
                         wrap: false,
                         full: false,
+                        tall: false,
                         html: false,
                         rotation,
                         font,
@@ -1113,9 +1116,13 @@ impl<'a> Builder<'a> {
             true => label::html_runs(&text, font_size, self.math),
             false => label::plain_to_runs(&text, self.math),
         };
-        if !runs
+        let table = runs
             .iter()
-            .any(|r| matches!(r, Run::Text { .. } | Run::Math { .. }))
+            .any(|r| matches!(r, Run::Block(block) if block.table.is_some()));
+        if !table
+            && !runs
+                .iter()
+                .any(|r| matches!(r, Run::Text { .. } | Run::Math { .. }))
         {
             return;
         }
@@ -1126,12 +1133,12 @@ impl<'a> Builder<'a> {
         };
         // A label as wide as its box, which the class boxes draw.io inserts have, takes no spacing
         // (`mxCellRenderer.legacySpacing`), and one that fills it starts at its top
-        // (`mxSvgCanvas2D.createCss`). A table is read as lines and does neither, which would
-        // leave it at the top of the box its rows fill in draw.io.
+        // (`mxSvgCanvas2D.createCss`). A table read as lines (`label::html_runs`) does neither,
+        // which would leave it at the top of the box its rows fill in draw.io.
         let html = cell.is_html() || style.get("whiteSpace") == Some("wrap");
         let overflow = style
             .get("overflow")
-            .filter(|_| html && !text.contains("<table"));
+            .filter(|_| html && (table || !text.contains("<table")));
         let full = matches!(overflow, Some("fill" | "width"));
         let valign = match style.get("verticalAlign") {
             _ if overflow == Some("fill") => VAlign::Top,
@@ -1250,6 +1257,7 @@ impl<'a> Builder<'a> {
             valign,
             wrap: style.get("whiteSpace") == Some("wrap") && size.0 > 0.0,
             full: full && size.0 > 0.0,
+            tall: overflow == Some("fill"),
             html,
             rotation,
             font: Font {

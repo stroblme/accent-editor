@@ -28,6 +28,7 @@ pub mod route;
 pub mod scene;
 pub mod shapes;
 pub mod style;
+pub mod table;
 pub mod text;
 mod xml;
 

@@ -157,6 +157,25 @@ fn label_text_is_set_where_draw_ios_canvas_sets_it() {
     assert_eq!(at, Some((Point::new(x, y), vec![0.0])));
 }
 
+/// A table is a label with no text in it too, and takes its box where it is laid out, where one
+/// read as lines stands in the middle.
+#[test]
+fn a_table_takes_the_box_its_label_fills() {
+    for (height, laid) in [("20", true), ("1e9", false)] {
+        let table = format!("<table height='{height}'><tr><td>&nbsp;</td></tr></table>");
+        let at = Rect::new(0.0, 0.0, 100.0, 60.0);
+        let cell = Cell::new_vertex("t", "1", at, "html=1;overflow=fill;", &table);
+        let s = scene(&page(vec![cell]));
+        let set = s.prims.iter().find_map(|p| match p {
+            Prim::Text {
+                full, tall, valign, ..
+            } => Some((*full, *tall, *valign == VAlign::Top)),
+            _ => None,
+        });
+        assert_eq!(set, Some((laid, laid, laid)), "{height}");
+    }
+}
+
 #[test]
 fn an_html_label_s_lines_are_set_on_whole_units_as_chromium_sets_them() {
     // Liberation Sans, and where draw.io desktop's exports put its baselines below the

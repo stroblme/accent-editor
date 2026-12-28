@@ -178,6 +178,18 @@ mod tests {
         assert_eq!(label_at(&f, 999), None);
     }
 
+    /// A table's cells are words of its label's line, and a label past it is found.
+    #[test]
+    fn a_table_s_cells_are_words() {
+        let mut f = file();
+        let table = "<table><tr><th>PK</th><td>part</td></tr><tr><td>FK</td></tr></table>";
+        f.pages[0].cells[3].set_label(table);
+        let text = search_text(&f);
+        assert_eq!(text, "Plain text\nPK part FK\narea \\(x^2\\)");
+        let area = text.find("area").unwrap();
+        assert_eq!(label_at(&f, area), Some((1, "e".to_string())));
+    }
+
     #[test]
     fn labels_are_rewritten_as_text_and_their_markup_kept() {
         let mut f = file();

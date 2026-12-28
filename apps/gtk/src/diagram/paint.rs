@@ -10,10 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use accent_core::markdown::Macros;
 use accent_core::recolour;
+use accent_drawio::label;
 use accent_drawio::scene::{Snap, line_width};
-use accent_drawio::{
-    Cap, Color, ImageSource, Join, Paint, PathCmd, Point, Prim, Rect, Run, Stroke,
-};
+use accent_drawio::{Cap, Color, ImageSource, Join, Paint, PathCmd, Point, Prim, Rect, Stroke};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, graphene, gsk, pango};
 
@@ -118,12 +117,8 @@ impl Cache {
             return;
         }
         let formulas = prims.iter().flat_map(|prim| match prim {
-            Prim::Text { runs, .. } => runs.as_slice(),
-            _ => &[],
-        });
-        let formulas = formulas.filter_map(|run| match run {
-            Run::Math { tex, .. } => Some(tex.as_str()),
-            _ => None,
+            Prim::Text { runs, .. } => label::formulas(runs),
+            _ => Vec::new(),
         });
         let preamble = self.files.borrow().as_ref().map(Files::macros);
         let declared = preamble.unwrap_or_default().with(formulas);
@@ -552,20 +547,28 @@ fn kept<V: Clone>(
 }
 
 /// Whether `b` paints what `a` does, wherever it is: the same cell's same kind of prim, a label
-/// wrapping at the same width.
+/// wrapping at the same width, and one as large as its room in the same room.
 fn alike(a: &Prim, b: &Prim) -> bool {
     match (a, b) {
         (
             Prim::Text {
-                cell, wrap, rect, ..
+                cell,
+                wrap,
+                full,
+                rect,
+                ..
             },
             Prim::Text {
                 cell: c,
                 wrap: w,
+                full: f,
                 rect: r,
                 ..
             },
-        ) => cell == c && wrap == w && (!wrap || rect.w == r.w),
+        ) => {
+            let room = (!(*wrap || *full) || rect.w == r.w) && (!full || rect.h == r.h);
+            cell == c && (wrap, full) == (w, f) && room
+        }
         (Prim::Image { cell, .. }, Prim::Image { cell: c, .. })
         | (Prim::Path { cell, .. }, Prim::Path { cell: c, .. }) => cell == c,
         _ => false,
@@ -720,15 +723,19 @@ pub fn prim(
             } else {
                 unit(laid.block.x)
             };
-            // Chromium fills a rule's lines on whole units.
-            let rules = laid.rules.iter().map(|(r, color)| {
+            // Chromium fills a rule's lines, and a table's backgrounds and borders, from whole
+            // units to whole units.
+            let whole = |v: f64| (v + 0.5).floor();
+            let fills = laid.fills.iter().map(|(r, color)| {
                 let (x, y) = (origin.x - left + unit(r.x), origin.y + unit(r.y));
-                let wide = (x + unit(r.w)).round() - x.round();
-                let at = frame.to_content(Point::new(x.round(), y.round()));
-                (Rect::new(at.x, at.y, wide * frame.scale, r.h), *color)
+                let (w, h) = (whole(x + unit(r.w)), whole(y + unit(r.h)));
+                let (x, y) = (whole(x), whole(y));
+                let at = frame.to_content(Point::new(x, y));
+                let (w, h) = ((w - x) * frame.scale, (h - y) * frame.scale);
+                (Rect::new(at.x, at.y, w, h), *color)
             });
             let placed = Placed {
-                rules: rules.collect(),
+                fills: fills.collect(),
                 origin: frame.to_content(Point::new(origin.x - left, origin.y)),
                 downs: downs.iter().map(|down| down * frame.scale).collect(),
                 anchor: frame.to_content(*anchor),
@@ -1164,12 +1171,12 @@ impl Look {
 }
 
 /// Where a label goes, in content coordinates: its layout's top-left, how far below where the
-/// layout sets them its lines are drawn (each line's own, or one for all), its rules' lines, and
-/// the point it is turned about and by how many degrees.
+/// layout sets them its lines are drawn (each line's own, or one for all), its rules' lines and
+/// its tables' backgrounds and borders, and the point it is turned about and by how many degrees.
 struct Placed {
     origin: Point,
     downs: Vec<f64>,
-    rules: Vec<(Rect, Color)>,
+    fills: Vec<(Rect, Color)>,
     anchor: Point,
     rotation: f64,
 }
@@ -1224,8 +1231,8 @@ fn label(
     rotated(snapshot, at.anchor, at.rotation, || {
         with_opacity(snapshot, look.opacity, || {
             look.frame(snapshot, &block, tint);
-            for (line, colour) in &at.rules {
-                snapshot.append_color(&tint.rgba(*colour), &grect(line));
+            for (fill, colour) in &at.fills {
+                snapshot.append_color(&tint.rgba(*colour), &grect(fill));
             }
             let ink = tint.rgba(colour);
             for of in laid.parts.iter() {
