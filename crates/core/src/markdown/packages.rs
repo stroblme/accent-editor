@@ -6,7 +6,7 @@
 //! can print another unit or formula than the one meant, `\ce{Fe0.95O}` as Fe₀·95O say. Here
 //! anything that is not surely read is `None`, for the formula to show its source with a warning.
 
-use super::atoms::{argument, control_sequence, delimited, optional, rewrite};
+use super::atoms::{argument, control_sequence, delimited, marked, optional, rewrite};
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
@@ -380,8 +380,12 @@ fn divided(terms: &[(String, String)], mode: &str) -> Option<String> {
 
 // mhchem
 
-/// mhchem's arrows, each with its command and the character a labelled one stretches.
-const ARROWS: [(&str, &str, char); 6] = [
+/// mhchem's arrows, each with its command and the character a labelled one stretches, but for the
+/// two [`leaning`] puts together. One that starts as another does stands before it.
+const ARROWS: [(&str, &str, char); 9] = [
+    ("<=>>", "", '→'),
+    ("<<=>", "", '←'),
+    ("<-->", "\\rightleftarrows ", '⇄'),
     ("<->", "\\longleftrightarrow ", '↔'),
     ("<=>", "\\rightleftharpoons ", '⇌'),
     ("->", "\\longrightarrow ", '→'),
@@ -435,7 +439,8 @@ static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
 /// Names whose first letter counts nothing, as the x of `xH2O` does.
 static UPRIGHT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:pH|pOH|pC|pK|iPr|iBu)(?:\PL|$)"));
 /// A superscript without braces, `2+`, and a subscript.
-static ABOVE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:(?:\d+|[a-zA-Z*.])[+-]?|[+-])"));
+static ABOVE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^(?:(?:\d+|[a-zA-Z*.])[+-]?|[+-]|\\(?:bullet|prime|times)\b)"));
 static BELOW: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:[+-]?\d+|[a-zA-Z])"));
 /// Numbers and letters that count, one at a time as in `2n+1`, which are italic.
 static COUNT: LazyLock<Regex> =
@@ -536,6 +541,7 @@ fn chemistry(tex: &str, script: bool) -> Option<String> {
             continue;
         }
         let atom = matches!(at, At::Atom | At::Sub | At::Sup { .. });
+        let primes = rest.len() - rest.trim_start_matches('\'').len();
         let digits = DIGITS.find(after).map_or("", |d| d.as_str());
         (rest, at) = match cs {
             _ if c.is_ascii_digit() && matches!(at, At::Atom | At::Sup { braced: true, .. }) => {
@@ -569,6 +575,17 @@ fn chemistry(tex: &str, script: bool) -> Option<String> {
                     _ => "\\mathord{≡}",
                 };
                 (after, At::Bond)
+            }
+            "\\bond" if !spaced && (atom || at == At::Start) => {
+                let (kind, after) = argument(after)?;
+                out += &bond(kind)?;
+                (after, At::Bond)
+            }
+            // The charge of a defect in Kröger-Vink notation, `V_{Li}'`.
+            "'" if matches!(at, At::Atom | At::Sub) => {
+                out += &format!("{{}}^{{{}}}", "\\prime".repeat(primes));
+                let (braced, stacks) = (false, at == At::Atom);
+                (&rest[primes..], At::Sup { braced, stacks })
             }
             "(" | "[" | "\\{" => match STATE.captures(rest) {
                 Some(state) => {
@@ -674,17 +691,73 @@ fn arrow(s: &str, script: bool) -> Option<(Option<String>, &str)> {
         *label = &inside[..inside.len() - after.len() - 1];
         rest = after;
     }
-    // `<=>>` and `<-->` go on, and a label with a bracket of its own ends at the wrong one.
+    // An arrow that goes on is none of them, and a label with a bracket of its own ends at the
+    // wrong one.
     if rest.starts_with(['-', '<', '>', '=']) || labels.concat().contains('[') {
         return Some((None, rest));
     }
+    let (plain, stretched) = match plain.is_empty() {
+        true => {
+            let arrow = leaning(*stretched)?;
+            (format!("{{}}{arrow}{{}}"), format!("\\mathord{{{arrow}}}"))
+        }
+        false => (plain.to_string(), format!("{{{stretched}}}")),
+    };
     let tex = match labels {
-        ["", ""] => Some(plain.to_string()),
+        ["", ""] => Some(plain),
         _ if script => None,
         [above, below] => (chemistry(above, true).zip(chemistry(below, true)))
-            .map(|(a, b)| format!("\\mathop{{{stretched}}}\\limits_{{\\;{b}\\;}}^{{\\;{a}\\;}}")),
+            .map(|(a, b)| format!("\\mathop{stretched}\\limits_{{\\;{b}\\;}}^{{\\;{a}\\;}}")),
     };
     Some((tex, rest))
+}
+
+/// An equilibrium that leans `to` a side: the harpoon to that side drawn out by a minus, over or
+/// under the middle of which stands the other one.
+fn leaning(to: char) -> Option<String> {
+    let (long, longer, short, shorter) = match to {
+        '→' => (
+            "\\mathord{−}\\kern-0.2em\\mathord{⇀}",
+            "up",
+            "\\mathord{↽}",
+            "down",
+        ),
+        _ => (
+            "\\mathord{↽}\\kern-0.2em\\mathord{−}",
+            "down",
+            "\\mathord{⇀}",
+            "up",
+        ),
+    };
+    let long = marked(&format!("0.1em {longer}"), long)?;
+    let short = marked(&format!("0.1em {shorter}"), short)?;
+    let over = marked("mathrlap", &format!("\\kern0.28em {short}"))?;
+    Some(format!("{{\\,{over}{long}\\,}}"))
+}
+
+/// mhchem's `\bond{kind}`: lines as long as a `−`, dashed for a `~`, above each other in the order
+/// `kind` has them, or the dots or the arrow it is.
+fn bond(kind: &str) -> Option<String> {
+    let line = "\\mathord{−}";
+    let dash = "{\\scriptscriptstyle\\text{-}}";
+    let dashes = [dash; 3].join("\\kern0.03em");
+    let dashed = marked("0.13em up", &format!("\\kern0.08em{dashes}\\kern0.08em"))?;
+    let up = |line: &str| marked("0.1em up", line);
+    let down = |line: &str| marked("0.1em down", line);
+    let over = |line: Option<String>| marked("mathrlap", &line?);
+    Some(match kind {
+        "-" | "1" => line.to_string(),
+        "=" | "2" => "\\mathord{=}".to_string(),
+        "#" | "3" => "\\mathord{≡}".to_string(),
+        "~" => dashed,
+        "~-" => over(up(&dashed))? + &down(line)?,
+        "~--" | "~=" => over(up(&up(&dashed)?))? + &over(down(&down(line)?))? + line,
+        "-~-" => over(up(&up(line)?))? + &over(Some(dashed))? + &down(&down(line)?)?,
+        "..." | "...." => "\\mathord{⋅}".repeat(kind.len()),
+        "->" => "\\mathord{→}".to_string(),
+        "<-" => "\\mathord{←}".to_string(),
+        _ => return None,
+    })
 }
 
 /// The sign `c` with no space beside it, as a charge has it.
@@ -805,14 +878,36 @@ fn script(s: &str, sup: bool) -> Option<(String, &str)> {
         let (math, after) = delimited(math, "$")?;
         return after.is_empty().then(|| (rewrite(math), rest));
     }
-    // mhchem takes a lone x above for the × of Kröger and Vink.
-    if content.is_empty() || sup && content == "x" {
+    if content.is_empty() {
         return None;
     }
-    let count = COUNT.is_match(content) && !content.starts_with('(');
+    // A lone x above is the × of a neutral defect in Kröger-Vink notation.
+    if sup && content == "x" {
+        return Some(("\\mathord{×}".to_string(), rest));
+    }
+    // Each part of a list, `Li,1-2x`, by itself, the i of an interstitial site being no count.
+    let counts = |s: &str| {
+        let part = s.split(',').next().unwrap_or(s);
+        COUNT.is_match(part) && !part.starts_with('(') && (sup || part != "i")
+    };
+    let mut count = counts(content);
     let mut out = String::new();
     let mut left = content;
     while let Some(c) = left.chars().next() {
+        let (cs, after) = match c {
+            '\\' if sup => control_sequence(left),
+            _ => ("", left),
+        };
+        if let Some(sign) = match cs {
+            "\\bullet" => Some("\\mathord{∙}"),
+            "\\prime" => Some("\\prime "),
+            "\\times" => Some("\\mathord{×}"),
+            _ => None,
+        } {
+            out += sign;
+            left = after.trim_start();
+            continue;
+        }
         if let Some((name, after)) = letters(left) {
             out += &match count && c != '\\' {
                 true => name,
@@ -829,6 +924,13 @@ fn script(s: &str, sup: bool) -> Option<(String, &str)> {
             '.' if point => out.push('.'),
             '.' if sup => out += "\\mathord{∙}",
             '*' if sup => out += "\\mathord{∗}",
+            '\'' if sup => out += "\\prime ",
+            // After a digit it might be a decimal one.
+            ',' if !sup && !left.is_empty() && out.ends_with(|c: char| !c.is_ascii_digit()) => {
+                out += "\\mathord{,}\\kern0.056em ";
+                left = left.trim_start();
+                count = counts(left);
+            }
             _ => return None,
         }
     }
@@ -1065,6 +1167,17 @@ mod tests {
                 r"{\mathrm{BF}{}_{3}\,\mathord{\cdot}\,\mathrm{OEt}{}_{2}}",
             ),
             (r"\ce{NaCl($\infty$)}", r"{\mathrm{NaCl}({\infty})}"),
+            (
+                r"\ce{A^i_i B_n}",
+                r"{\mathrm{A}{}^{i}_{\mathrm{i}}\kern0.33em \mathrm{B}{}_{n}}",
+            ),
+            (
+                r"\ce{A <--> B\bond{2}C\bond{...}D}",
+                concat!(
+                    r"{\mathrm{A}\rightleftarrows \mathrm{B}\mathord{=}\mathrm{C}",
+                    r"\mathord{⋅}\mathord{⋅}\mathord{⋅}\mathrm{D}}"
+                ),
+            ),
         ]);
         refuses(&[
             // Read by mhchem as Fe₀·95O, Fe⁺₃, A⁺B, bonds, CO₂ and X₂n.
@@ -1079,12 +1192,47 @@ mod tests {
             r"\ce{X_2n}",
             r"\ce{1s^2-N}",
             r"\ce{2^14C}",
-            r"\ce{A <=>> B}",
-            r"\ce{A <--> B}",
+            r"\ce{A <=>>> B}",
             r"\ce{(H2O}",
             r"\ce{A=}",
-            r"\ce{\bond{~}}",
+            r"\ce{A\bond{%}B}",
+            r"\ce{A \bond{-} B}",
             r"\ce{A ->[B}",
+            // A decimal comma, a list with nothing in it, and a prime's subscript.
+            r"\ce{C_{0,5}}",
+            r"\ce{C_{Li,}}",
+            r"\ce{V'2}",
+        ]);
+    }
+
+    /// Defects in Kröger-Vink notation: their charges over their sites, whose lists have the names
+    /// of elements and of an interstitial upright and what counts italic, as mhchem's manual has
+    /// them.
+    #[test]
+    fn defects_are_kroeger_and_vink_s() {
+        shows(&[
+            (
+                r"\ce{Li^x_{Li,1-2x}Mg^._{Li,x}}",
+                concat!(
+                    r"{\mathrm{Li}{}^{\mathord{×}}_{\mathrm{Li}\mathord{,}\kern0.056em 1\mathord{−}2x}",
+                    r"\mathrm{Mg}{}^{\mathord{∙}}_{\mathrm{Li}\mathord{,}\kern0.056em x}}"
+                ),
+            ),
+            (
+                r"\ce{$V$'_{Li,x} + O''_{i,x}}",
+                concat!(
+                    r"{{V}{}^{\prime}_{\mathrm{Li}\mathord{,}\kern0.056em x}{}+{}",
+                    r"\mathrm{O}{}^{\prime\prime}_{\mathrm{i}\mathord{,}\kern0.056em x}}"
+                ),
+            ),
+            (
+                r"\ce{$V$^{4'}_{Ti}V_{C,0.8}V_O^{\bullet\bullet}Al_{Mg}'}",
+                concat!(
+                    r"{{V}{}^{4\prime}_{\mathrm{Ti}}\mathrm{V}{}_{\mathrm{C}\mathord{,}\kern0.056em 0.8}",
+                    r"\mathrm{V}{}_{\mathrm{O}}{}^{\mathord{∙}\mathord{∙}}",
+                    r"\mathrm{Al}{}_{\mathrm{Mg}}{}^{\prime}}"
+                ),
+            ),
         ]);
     }
 

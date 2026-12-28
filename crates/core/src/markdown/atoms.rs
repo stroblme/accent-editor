@@ -73,7 +73,7 @@ const SHIM_TEX: &str = concat!(
 /// The commands that set what room their argument takes or draw a frame round it, of which
 /// pulldown-latex has no event, and the elements each puts it in. A lap moves what it holds by a
 /// `transform`, as browsers dropped the `lspace` MathML 3 has for it.
-const ROOMS: [(&str, &str, &str); 10] = [
+const ROOMS: [(&str, &str, &str); 13] = [
     (
         "boxed",
         "<mrow style=\"border: 0.06em solid; padding: 0.3em\">",
@@ -103,6 +103,22 @@ const ROOMS: [(&str, &str, &str); 10] = [
         "mathclap",
         "<mpadded width=\"0\"><mrow style=\"transform: translateX(-50%)\">",
         "</mrow></mpadded>",
+    ),
+    // What mhchem's bonds and arrows are put together with, by names no command has.
+    (
+        "0.1em up",
+        "<mrow style=\"transform: translateY(-0.1em)\">",
+        "</mrow>",
+    ),
+    (
+        "0.1em down",
+        "<mrow style=\"transform: translateY(0.1em)\">",
+        "</mrow>",
+    ),
+    (
+        "0.13em up",
+        "<mrow style=\"transform: translateY(-0.13em)\">",
+        "</mrow>",
     ),
 ];
 /// How the MathML of the space that marks a group as one of [`ROOMS`] starts, a height no formula
@@ -767,21 +783,25 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
 /// a side and a lap a style in brackets, and a box is in display style. A lone operator is an
 /// ordinary atom, which the space round an operator is not part of.
 fn room<'a>(name: &str, after: &'a str) -> Option<(String, &'a str)> {
-    let is = |name: &str| ROOMS.iter().position(|(room, ..)| *room == name);
-    is(name)?;
+    ROOMS.iter().find(|(room, ..)| *room == name)?;
     let (option, after) = optional(after).unwrap_or(("", after));
     let (arg, rest) = argument(after)?;
-    let (at, style) = match name {
-        "smash" if !option.is_empty() => (is(&format!("smash[{option}]"))?, ""),
-        "boxed" => (is(name)?, "\\displaystyle"),
-        _ => (is(name)?, option),
+    let (name, style) = match name {
+        "smash" if !option.is_empty() => (&*format!("smash[{option}]"), ""),
+        "boxed" => (name, "\\displaystyle"),
+        _ => (name, option),
     };
     let arg = match symbol(arg) {
         Some((c, "mathbin" | "mathrel" | "mathpunct")) => format!("\\mathord{{{c}}}"),
         _ => rewrite(arg),
     };
-    let tex = format!("{{\\Space{{0em}}{{-8191em}}{{{at}em}}{style} {arg}}}");
-    Some((tex, rest))
+    Some((marked(name, &format!("{style} {arg}"))?, rest))
+}
+
+/// `tex` as a group marked for the elements of [`ROOMS`]' `name`.
+pub(super) fn marked(name: &str, tex: &str) -> Option<String> {
+    let at = ROOMS.iter().position(|(room, ..)| *room == name)?;
+    Some(format!("{{\\Space{{0em}}{{-8191em}}{{{at}em}}{tex}}}"))
 }
 
 /// `mathml` with the elements of [`ROOMS`] in place of each mark, round the rest of its row.

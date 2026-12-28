@@ -391,8 +391,9 @@ fn decorate(ctx: &Ctx, styles: &StyleOverrides, mut b: MathBox) -> MathBox {
     if styles.hidden {
         b.items.clear();
     }
+    let down = styles.down.map_or(0.0, |l| ctx.resolve(l));
     for item in &mut b.items {
-        item.translate(styles.shift * b.width, 0.0);
+        item.translate(styles.shift * b.width, down);
     }
     if let Some(width) = styles.width {
         b.width = ctx.resolve(width);

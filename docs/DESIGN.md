@@ -1049,7 +1049,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `\num`, `\ang`, `\unit`, `\qty`, their ranges and lists and the older `\si` and `\SI` family print as siunitx 3 does by default, with units as macros or written out.
   Of a command's options `per-mode` is followed where it is `power`, `fraction`, `symbol` or `repeated-symbol`, with every unit above the line before those below it, and the rest are read past, except those that change what is meant, such as `sticky-per`.
   A `\sisetup` is not read, so an option goes on the command it is for.
-  `\ce` prints as MathJax's mhchem does, from the scripts, charges and states of a formula to its arrows, bonds and isotopes.
+  `\ce` prints as MathJax's mhchem does, from the scripts, charges and states of a formula to its arrows, bonds and isotopes, `\bond`'s dashed and dotted ones and the defects of Kröger-Vink notation among them.
+  The two equilibria that lean to a side, `<=>>` and `<<=>`, are put together of two harpoons and so keep their length under a label, while every other arrow stretches to it.
   What they cannot read for certain shows the formula's source with a warning, since a wrong unit or formula is worse than none, and so does one that nests its groups past 256 levels, or has one of these commands and is longer than 16 KB.
 - **`\boxed`, the phantoms, `\smash`, `\mathclap`, `\mathllap`, `\mathrlap`, `\mathscr` and `\prescript` are known without a definition too**, which LaTeX has from amsmath, mathtools and mathrsfs and pulldown-latex does not read.
   Those that set the room of their argument or a frame around it mark its group for accent to put an `<mphantom>`, an `<mpadded>` or a framed row in the MathML (`markdown::atoms`), which its own layout and a browser both read.

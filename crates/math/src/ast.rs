@@ -47,6 +47,8 @@ pub(crate) struct StyleOverrides {
     pub depth: Option<Length>,
     /// How far right the subtree is drawn from its place, as a share of its width.
     pub shift: f32,
+    /// How far below its place it is drawn.
+    pub down: Option<Length>,
 }
 
 impl StyleOverrides {

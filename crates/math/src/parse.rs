@@ -93,6 +93,8 @@ fn style_overrides(node: roxmltree::Node) -> StyleOverrides {
                 let share = value.strip_prefix("translateX(");
                 let share = share.and_then(|v| v.strip_suffix("%)")?.parse::<f32>().ok());
                 styles.shift = share.unwrap_or(0.0) / 100.0;
+                let down = value.strip_prefix("translateY(");
+                styles.down = down.and_then(|v| parse_length(v.strip_suffix(')')?));
             }
             _ => {}
         }

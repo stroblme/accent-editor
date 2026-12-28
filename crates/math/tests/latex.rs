@@ -134,6 +134,8 @@ const FORMULAS: &[&str] = &[
     r"\ce{CuSO4*5H2O <-> A-B=C#D v} \text{of \ce{H2O}}",
     r"\boxed{E = mc^2} \phantom{=} \hphantom{x} \vphantom{\frac ab} \smash[t]{\sqrt{y}}",
     r"\sum_{\mathclap{1 \le i \le n}} x \mathllap{/} \mathrlap{=} \mathscr{L}",
+    r"\ce{A <=>>[H2O] B <<=> C <-->[$x$] D\bond{~}E\bond{~-}F\bond{~=}G\bond{-~-}H\bond{....}I}",
+    r"\ce{Li^x_{Li,1-2x} + $V$''_{i,x} + V_O^{..}}",
     r"\prescript{14}{2}{\mathbf{C}}^{5+}_2",
 ];
 
@@ -258,6 +260,25 @@ fn tags_stand_at_the_lines_end() {
         let paren = laid(r"\text{)}", false).width;
         assert!((ends(&wide, ")").0 + paren - width).abs() < 0.01);
         assert!((ends(&wide, "𝑎").0 - ends(&l, "𝑎").0 - start).abs() < 0.01);
+    }
+}
+
+/// The longer harpoon of a leaning equilibrium points to its side, the right one's above the left.
+#[test]
+fn an_equilibrium_leans() {
+    for (arrow, longer) in [("<=>>", "⇀"), ("<<=>", "↽")] {
+        let l = laid(&format!(r"\ce{{{arrow}}}"), false);
+        let at = |c: &str| match l
+            .items
+            .iter()
+            .find(|i| matches!(i, Item::Glyph { text, .. } if **text == *c))
+        {
+            Some(&Item::Glyph { x, y, .. }) => (x, y),
+            other => panic!("{c}: {other:?}"),
+        };
+        assert!(at("⇀").1 < at("↽").1, "{l:?}");
+        assert_eq!(at("−").1, at(longer).1, "{l:?}");
+        assert!(at("⇀").0 != at("↽").0, "{l:?}");
     }
 }
 
