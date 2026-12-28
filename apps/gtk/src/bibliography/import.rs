@@ -408,13 +408,12 @@ impl App {
                 Ok(b) => b,
                 Err(e) => return said.set_text(&format!("Cannot read bibliography: {e}")),
             };
-            let doi = imported.value(&imported.entries[0], "doi");
-            if let Some(doi) = bib::doi(&doi)
-                && let Some(existing) = destination
-                    .entries
-                    .iter()
+            let new = &imported.entries[0];
+            let same_doi = bib::doi(&imported.value(new, "doi")).and_then(|doi| {
+                (destination.entries.iter())
                     .find(|e| bib::doi(&destination.value(e, "doi")).as_ref() == Some(&doi))
-            {
+            });
+            if let Some(existing) = same_doi.or_else(|| destination.holding(&imported, new)) {
                 return said.set_text(&format!(
                     "{} is already in this bibliography. Use Refresh Metadata, Download PDF or Attach PDF.",
                     existing.key

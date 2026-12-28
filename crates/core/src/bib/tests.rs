@@ -48,6 +48,29 @@ fn identity_and_keys_preserve_distinct_versions() {
     assert!(doi("https://example.org/10.1234/a").is_none());
 }
 
+/// A book or a PubMed record without a DOI is known by its title, author and year, as Merge
+/// Duplicates knows it, however its braces and case are; a paper whose DOI is another is not.
+#[test]
+fn an_entry_without_a_doi_is_known_by_its_title_author_and_year() {
+    let held = "@book{knuth,author={Knuth, Donald E.},title={The {TeX}book},date={1984-01}}\n@article{draft,author={Smith, Jane},title={The Quantum Paper},year=2024,doi={10.1234/abc}}";
+    let held = Library::parse(held).unwrap();
+    let again = |raw: &str| {
+        let new = Library::parse(raw).unwrap();
+        held.holding(&new, &new.entries[0]).map(|e| e.key.clone())
+    };
+    let book = |year: &str| {
+        format!("@book{{new,author={{Knuth, Donald E.}},title={{The TeXbook}},year={year}}}")
+    };
+    assert_eq!(again(&book("1984")).as_deref(), Some("knuth"));
+    assert_eq!(again(&book("1986")), None);
+    let paper = |doi: &str| {
+        format!("@article{{new,author={{Smith, Jane}},title={{The quantum paper}},year=2024{doi}}}")
+    };
+    assert_eq!(again(&paper("")).as_deref(), Some("draft"));
+    assert_eq!(again(&paper(",doi={10.1234/other}")), None);
+    assert_eq!(again("@book{new,title={The TeXbook},year=1984}"), None);
+}
+
 #[test]
 fn arxiv_identifiers_map_to_arxivs_own_pdf() {
     let pdf = |id: &str| Some(format!("https://arxiv.org/pdf/{id}"));

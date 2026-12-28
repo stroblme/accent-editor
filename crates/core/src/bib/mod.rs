@@ -400,38 +400,51 @@ impl Library {
         let mut pairs = Vec::new();
         let mut identities: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, e) in self.entries.iter().enumerate() {
-            let d = doi(&self.value(e, "doi"));
-            let title = keys::plain(&self.value(e, "title"));
-            let author = keys::plain(&self.value(e, "author"));
-            let signature = format!("{title}|{author}|{}", self.year(e));
             let mut candidates = HashSet::new();
-            for identity in d.iter().map(|d| format!("doi:{d}")).chain(
-                (!title.is_empty() && !author.is_empty()).then(|| format!("title:{signature}")),
-            ) {
-                for &j in identities.get(&identity).into_iter().flatten() {
-                    candidates.insert(j);
-                }
+            for identity in self.identities(e) {
+                candidates.extend(identities.get(&identity).into_iter().flatten().copied());
                 identities.entry(identity).or_default().push(i);
             }
             for j in candidates {
-                let other = &self.entries[j];
-                let different = ["doi", "version"].iter().any(|f| {
-                    let a = self.value(e, f);
-                    let b = self.value(other, f);
-                    let (a, b) = if *f == "doi" {
-                        (doi(&a).unwrap_or(a), doi(&b).unwrap_or(b))
-                    } else {
-                        (a, b)
-                    };
-                    !a.is_empty() && !b.is_empty() && a != b
-                });
-                if !different {
+                if !self.differs(e, self, &self.entries[j]) {
                     pairs.push((j, i));
                 }
             }
         }
         pairs.sort_unstable();
         pairs
+    }
+
+    /// The entry here that `entry` of `from` would be a duplicate of ([`duplicates`]).
+    ///
+    /// [`duplicates`]: Self::duplicates
+    pub fn holding(&self, from: &Library, entry: &Entry) -> Option<&Entry> {
+        let new = from.identities(entry);
+        self.entries.iter().find(|e| {
+            self.identities(e).iter().any(|id| new.contains(id)) && !self.differs(e, from, entry)
+        })
+    }
+
+    /// What `e` is known by: its DOI, and its title, author and year where it has the first two.
+    fn identities(&self, e: &Entry) -> Vec<String> {
+        let title = keys::plain(&self.value(e, "title"));
+        let author = keys::plain(&self.value(e, "author"));
+        let named = !title.is_empty() && !author.is_empty();
+        let signature = named.then(|| format!("title:{title}|{author}|{}", self.year(e)));
+        let doi = doi(&self.value(e, "doi")).map(|d| format!("doi:{d}"));
+        doi.into_iter().chain(signature).collect()
+    }
+
+    /// Whether `e` and `other` of `from` say they are two works or versions: each gives a DOI or
+    /// a version, and not the same one.
+    fn differs(&self, e: &Entry, from: &Library, other: &Entry) -> bool {
+        ["doi", "version"].iter().any(|f| {
+            let [a, b] = [self.value(e, f), from.value(other, f)].map(|v| match *f {
+                "doi" => doi(&v).unwrap_or(v),
+                _ => v,
+            });
+            !a.is_empty() && !b.is_empty() && a != b
+        })
     }
 
     pub fn year(&self, e: &Entry) -> String {

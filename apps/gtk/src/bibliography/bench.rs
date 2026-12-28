@@ -371,11 +371,27 @@ pub fn run(app: &Rc<App>) {
             "Add Reference",
             "no identifier, no review"
         );
+        // A reference is known by its DOI, and one without by its title, author and year.
         input.set_text("");
-        descendant::<gtk::TextView>(&page(), |_| true)
+        let raw = descendant::<gtk::TextView>(&page(), |_| true)
             .unwrap()
-            .buffer()
-            .set_text("@article{auto,title={Automatic Download},author={Doe, Ada},year=2026}");
+            .buffer();
+        for (known, again) in [
+            ("smith_quantum_2024", "@article{a,doi={10.1234/PAPER}}"),
+            (
+                "garcia_control_2023",
+                "@article{a,title={Robust {C}ontrol in Open Quantum Systems},author={García, Elena},year=2023}",
+            ),
+        ] {
+            raw.set_text(again);
+            confirm(&page());
+            let refused = format!(
+                "{known} is already in this bibliography. Use Refresh Metadata, Download PDF or Attach PDF."
+            );
+            until(&refused, || said(&refused)).await;
+            assert_eq!(page().property::<String>("title"), "Add Reference");
+        }
+        raw.set_text("@article{auto,title={Automatic Download},author={Doe, Ada},year=2026}");
         entry("PDF URL (optional)").set_text(&url);
         confirm(&page());
         until("review page", || {
@@ -469,7 +485,7 @@ pub fn run(app: &Rc<App>) {
         std::fs::rename(app.root().join("refs"), app.root().with_file_name("refs")).unwrap();
         until("one gone", || !listed("refs/one.bib")).await;
         println!(
-            "bench bibliography row_delete=true source_only=true source_preserved=true undo=true sidebar_unchanged=true copy=true move=true stale_review_refused=true chooser_search=true row_actions=true download_on_add=true from_pdf=true own_events=true outside_files=true"
+            "bench bibliography row_delete=true source_only=true source_preserved=true undo=true sidebar_unchanged=true copy=true move=true stale_review_refused=true chooser_search=true row_actions=true download_on_add=true from_pdf=true own_events=true outside_files=true duplicates_refused=true"
         );
         app.window.application().unwrap().quit();
     });
