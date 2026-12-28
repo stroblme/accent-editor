@@ -5,8 +5,8 @@ use crate::local::Ignored;
 use crate::tests::*;
 use crate::{Etag, Event, VaultConfig, fs};
 use accent_core::index::{Index, Phase};
-use accent_core::watch::VaultEvent;
 use accent_core::watch::opened::Files;
+use accent_core::watch::{DEBOUNCE, VaultEvent};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -241,8 +241,8 @@ fn a_bulk_or_a_hidden_or_an_ignored_file_is_not_reported_as_added() {
 }
 
 /// Hand-overs less than a debounce apart are one burst, counted once it ends: a folder of three
-/// and twenty new files handed over apart, either first, count as used none of them, while two
-/// files a second apart count each. The hand-overs are the test's own, so the split is too.
+/// and twenty new files handed over apart, either first, count as used none of them, while a file
+/// handed over after each burst does. The hand-overs are the test's own, so the split is too.
 #[test]
 fn a_burst_handed_over_in_parts_is_counted_whole() {
     let root = tempfile::tempdir().unwrap();
@@ -264,56 +264,70 @@ fn a_burst_handed_over_in_parts_is_counted_whole() {
     )
     .unwrap();
     assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
-    // What counts as used, kept from every wait below.
-    let used = std::cell::RefCell::new(Vec::new());
-    let keep = |e: &Event| {
-        if let Event::FilesUsed(rels) = e {
-            used.borrow_mut().extend(rels.iter().cloned());
-        }
-    };
-    // Write `rels` and hand their news over at once, as the debouncer would.
-    let hand_over = |rels: Vec<String>| {
-        for rel in &rels {
+    let write = |rels: &[String]| {
+        for rel in rels {
             let path = root_path.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "x\n").unwrap();
         }
-        let news = rels.iter().map(|rel| match rel.split_once('/') {
-            Some((dir, _)) => root_path.join(dir),
-            None => root_path.join(rel),
-        });
-        let news: BTreeSet<PathBuf> = news.collect();
-        tx.send(Msg::Watched(
-            news.into_iter().map(VaultEvent::Changed).collect(),
-        ))
-        .unwrap();
-        let added = |e: &Event| {
-            keep(e);
-            matches!(e, Event::FilesAdded(_))
+    };
+    // The news of `rels` at once, as the debouncer would give it.
+    let hand_over = |rels: &[String]| {
+        let top = |rel: &String| root_path.join(rel.split('/').next().unwrap());
+        let news: BTreeSet<PathBuf> = rels.iter().map(top).collect();
+        let news = news.into_iter().map(VaultEvent::Changed).collect();
+        tx.send(Msg::Watched(news)).unwrap();
+    };
+    // Waits for an event, keeping what counts as used on the way.
+    let used = std::cell::RefCell::new(Vec::new());
+    let wait = |until: fn(&Event) -> bool, budget| {
+        let seen = |e: &Event| {
+            if let Event::FilesUsed(rels) = e {
+                used.borrow_mut().extend(rels.iter().cloned());
+            }
+            until(e)
         };
+        wait_for(&event_rx, seen, budget).is_some()
+    };
+    let added = |e: &Event| matches!(e, Event::FilesAdded(_));
+    let ended = |e: &Event| matches!(e, Event::FilesUsed(_));
+
+    for folder_first in [true, false] {
+        // Again where a loaded machine let a debounce pass between the two, which are two bursts.
+        let counted = (0..20).find_map(|n| {
+            let at = format!("{folder_first}-{n}");
+            let folder: Vec<_> = (0..3).map(|i| format!("box-{at}/{i}.md")).collect();
+            let files: Vec<_> = (0..20).map(|i| format!("new-{at}-{i}.md")).collect();
+            let parts = match folder_first {
+                true => [folder, files],
+                false => [files, folder],
+            };
+            parts.iter().for_each(|part| write(part));
+            let begun = Instant::now();
+            hand_over(&parts[0]);
+            assert!(wait(added, BUDGET), "the first part added nothing");
+            hand_over(&parts[1]);
+            let one_burst = begun.elapsed() < DEBOUNCE;
+            assert!(wait(added, BUDGET), "the second part added nothing");
+            // A burst that counts for nothing ends without a word, so single files follow until
+            // one is counted: one that comes before the end is part of the burst.
+            let ends = (0..20).any(|i| {
+                wait(ended, 3 * DEBOUNCE) || {
+                    let single = [format!("single-{at}-{i}.md")];
+                    write(&single);
+                    hand_over(&single);
+                    false
+                }
+            });
+            assert!(ends, "no file counted after the burst");
+            let counted = std::mem::take(&mut *used.borrow_mut());
+            one_burst.then_some(counted)
+        });
+        let counted = counted.expect("the parts were never less than a debounce apart");
         assert!(
-            wait_for(&event_rx, added, BUDGET).is_some(),
-            "a hand-over added nothing"
+            counted.iter().all(|rel| rel.starts_with("single-")),
+            "folder first {folder_first}: {counted:?}"
         );
-    };
-    // What counted as used once a second, three debounces, has passed without news.
-    let counted = || {
-        while let Ok(e) = event_rx.recv_timeout(Duration::from_secs(1)) {
-            keep(&e);
-        }
-        std::mem::take(&mut *used.borrow_mut())
-    };
-    let folder = |dir: &str| -> Vec<String> { (0..3).map(|i| format!("{dir}/{i}.md")).collect() };
-    let files = |at: &str| -> Vec<String> { (0..20).map(|i| format!("{at}-{i}.md")).collect() };
-    hand_over(folder("box"));
-    hand_over(files("new"));
-    assert_eq!(counted(), Vec::<String>::new(), "the folder first");
-    hand_over(files("more"));
-    hand_over(folder("crate"));
-    assert_eq!(counted(), Vec::<String>::new(), "the files first");
-    for rel in ["one.md", "two.md"] {
-        hand_over(vec![rel.to_string()]);
-        assert_eq!(counted(), [rel], "a burst of its own");
     }
     tx.send(Msg::Shutdown).unwrap();
     worker.join().unwrap();
