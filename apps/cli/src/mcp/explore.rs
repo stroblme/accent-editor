@@ -308,10 +308,11 @@ pub(super) fn explore(s: &Shared, a: &ExploreArgs) -> Result<String, String> {
     for (i, (rel, f)) in found.iter().enumerate() {
         let room = budget.saturating_sub(out.len() + 80 * (found.len() - i - 1).min(10));
         // One that holds little of the question beside the best, is in none of its folders or no
-        // caller of the only name it asks the callers of, is pointed at.
+        // caller of the only name it asks the callers of, or is a note where it asks for callers,
+        // is pointed at.
         let followed = seeds.iter().any(|s| s.sym.rel_path == *rel);
         let sure = f.score >= SURE || f.near > 0 || f.tagged || followed;
-        let aside = i >= callers && callers > 0 && !q.plain && !f.asked;
+        let aside = i >= callers && callers > 0 && (!q.plain || outlined(rel)) && !f.asked;
         let thin = aside || !sure && (!f.inside || f.best < THIN * best);
         if !full && !thin && room >= 1_000 {
             let whole = files_alone && i < q.pins.len();

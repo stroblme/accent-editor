@@ -848,6 +848,8 @@ fn explore_shows_the_code_of_the_callers_asked_for() {
                 keep(left);\n}\n\nfn wax() {\n    seal();\n}\n";
     std::fs::write(vault.join("shut.rs"), shut).unwrap();
     std::fs::write(vault.join("close.md"), "# Close\nClose and seal, close.\n").unwrap();
+    let guide = "# Vaults\nA local vault and a remote one, local and remote.\n";
+    std::fs::write(vault.join("remote.md"), guide).unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
     let query = "who calls close or seal";
@@ -860,6 +862,11 @@ fn explore_shows_the_code_of_the_callers_asked_for() {
         "3\tfn shut(all: bool) {\n4\t    let left = 1;\n5\t    close();\n6\t    keep(left);\n7\t}";
     assert!(cards[1].contains(code), "{answer}");
     assert!(cards[1].contains("9\tfn wax() {"), "{answer}");
+    // Nor does a note that holds the words beside the name.
+    let query = "who calls close on local and remote";
+    let answer = c.call("explore", json!({ "query": query })).0.remove(0);
+    assert!(!answer.contains("### `remote.md`"), "{answer}");
+    assert!(answer.contains("- `remote.md`"), "{answer}");
     c.close();
 }
 
