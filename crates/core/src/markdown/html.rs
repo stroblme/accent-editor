@@ -968,6 +968,36 @@ mod tests {
         }
     }
 
+    /// mathtools' `\DeclarePairedDelimiter` defines a pair at its own size, grown to what it holds
+    /// where starred and as large as it is told in brackets, in a formula or a preamble.
+    #[test]
+    fn a_paired_delimiter_is_a_macro() {
+        let defs = r"\DeclarePairedDelimiter\abs{|}{\rvert}\DeclarePairedDelimiter{\set}{\{}{\}}
+            \DeclarePairedDelimiter\at{.}{\rvert}";
+        let plain = |tex| mathml(tex, false, &Macros::default()).unwrap();
+        for (tex, as_written) in [
+            (r"\abs{x}^2", r"\lvert x\rvert^2"),
+            (r"\abs*{\frac12}", r"\left|\frac12\right|"),
+            (r"\abs[\Big]{x}y", r"\Bigl|x\Bigr|y"),
+            (r"y_\abs{\abs{x}}", r"y_{\lvert\lvert x\rvert\rvert}"),
+            (r"\set{x}", r"\{x\}"),
+            (r"\set*{x}", r"\left\{x\right\}"),
+            (r"\at{x}_0", r"x\rvert_0"),
+            (r"\at*{x}_0", r"\left.x\right|_0"),
+            (r"\at[\bigg]{x}_0", r"x\biggr|_0"),
+        ] {
+            let page = format!("${defs}$ ${tex}$\n");
+            assert_eq!(formulas_of(&page)[1], plain(as_written), "{tex}");
+            assert_eq!(math_errors(&page, &Macros::default()), [], "{tex}");
+            let page = to_html(&format!("${tex}$\n"), &Macros::preamble(defs));
+            assert!(page.contains(&plain(as_written)), "{tex}: {page}");
+        }
+        let preamble = Macros::preamble(defs);
+        for tex in [r"\abs[\huge]{x}", r"\abs[0,1]", r"\abs*[\big]{x}", r"\abs"] {
+            assert_eq!(mathml(tex, false, &preamble), None, "{tex}");
+        }
+    }
+
     /// A formula may use a macro any number of times.
     #[test]
     fn a_macro_may_be_used_often() {

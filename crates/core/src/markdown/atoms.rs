@@ -39,8 +39,9 @@ const CLASSES: [&str; 7] = [
 
 /// The commands that define an operator or a macro, which holds for the whole page whichever
 /// formula defines it.
-const DEFINE: [&str; 6] = [
+const DEFINE: [&str; 7] = [
     "DeclareMathOperator",
+    "DeclarePairedDelimiter",
     "newcommand",
     "renewcommand",
     "providecommand",
@@ -267,6 +268,7 @@ pub(crate) fn definitions(tex: &str) -> Vec<(Range<usize>, bool)> {
 pub(crate) fn may_define(text: &str) -> bool {
     let commands = [
         "\\DeclareMathOperator",
+        "\\DeclarePairedDelimiter",
         "newcommand",
         "\\providecommand",
         "\\def",
@@ -346,19 +348,31 @@ struct Definition<'a> {
 /// rest are read by, as `\def` writes it, and its body. A declared operator is one too, standing
 /// for `\operatorname` and its name, and so is a `\let` name for a command that is no macro,
 /// whose body is `frozen`: written out as it stands, never read again, as TeX's `\let` keeps
-/// what the command was.
+/// what the command was. mathtools' paired delimiter is one whose body is the left one and `right`
+/// the other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Macro {
     default: Option<String>,
     params: String,
     body: String,
     frozen: bool,
+    right: Option<String>,
 }
 
 impl Macro {
     /// The body with the arguments its parameters read from `after` put in, and what follows
     /// them; `None` where `after` does not hold them.
     fn expand<'a>(&self, after: &'a str) -> Option<(String, &'a str)> {
+        if let Some(right) = &self.right {
+            let (star, after) = star(after);
+            let (size, after) = match star {
+                true if optional(after).is_some() => return None,
+                true => ("\\left", after),
+                false => optional(after).unwrap_or(("", after)),
+            };
+            let (arg, rest) = argument(after)?;
+            return Some((fence(size.trim(), &self.body, arg, right)?, rest));
+        }
         let mut args = Vec::new();
         let mut rest = after;
         if let Some(default) = &self.default {
@@ -415,6 +429,15 @@ fn definition<'a>(command: &str, after: &'a str) -> Option<(Definition<'a>, &'a 
                 rest,
             ))
         }
+        "DeclarePairedDelimiter" => {
+            let (cs, after) = argument(after)?;
+            let (name, _) = name(cs.trim()).filter(|(_, tail)| tail.is_empty())?;
+            let (left, after) = argument(after)?;
+            let (right, rest) = argument(after)?;
+            let mut def = plain(&name[1..], left.trim());
+            def.mac.right = Some(right.trim().to_string());
+            Some((def, rest))
+        }
         "newcommand" | "renewcommand" | "providecommand" => {
             let (cs, after) = argument(star(after).1)?;
             let (name, _) = name(cs.trim()).filter(|(_, tail)| tail.is_empty())?;
@@ -434,7 +457,7 @@ fn definition<'a>(command: &str, after: &'a str) -> Option<(Definition<'a>, &'a 
                 default,
                 params: (first..=count).map(|i| format!("#{i}")).collect(),
                 body: body.to_string(),
-                frozen: false,
+                ..Macro::default()
             };
             let provide = command == "providecommand";
             let name = &name[1..];
@@ -589,6 +612,31 @@ fn expand<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &'static st
     }
     out.push_str(&text[at..]);
     Ok(Cow::Owned(out))
+}
+
+/// `inner` between the delimiters `left` and `right`, a `.` for none, grown to it by `\left`, as
+/// large as `\big` or one of its like says, or at their own size for no `size`, where a bar is the
+/// opening or closing one, which pulldown-latex keeps from growing with what stands beside it.
+/// `None` for another size.
+pub(super) fn fence(size: &str, left: &str, inner: &str, right: &str) -> Option<String> {
+    let bar = |c: &str, side: char| match c {
+        "." => String::new(),
+        "|" | "\\vert" => format!("\\{side}vert"),
+        "\\|" | "\\Vert" => format!("\\{side}Vert"),
+        c => c.to_string(),
+    };
+    Some(match size {
+        "\\left" => format!("\\left{left} {inner}\\right{right}"),
+        "" => format!("{} {inner}{}", bar(left, 'l'), bar(right, 'r')),
+        "\\big" | "\\Big" | "\\bigg" | "\\Bigg" => {
+            let sized = |c: &str, side: char| match c {
+                "." => String::new(),
+                c => format!("{size}{side}{c}"),
+            };
+            format!("{} {inner}{}", sized(left, 'l'), sized(right, 'r'))
+        }
+        _ => return None,
+    })
 }
 
 /// The name of the control sequence `s` starts with, backslash and all, and what follows it.
