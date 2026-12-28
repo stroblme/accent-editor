@@ -436,8 +436,12 @@ impl Runs {
             let text = content["text"].as_str().unwrap_or_default();
             return pending.outputs.stream(run, name, text, false, now);
         }
-        // Whatever else a run says comes after the stream text before it.
-        let mut news = pending.outputs.flush(run, now);
+        // Whatever else a run says comes after the stream text before it, but for an update of a
+        // display, whose place is the display's.
+        let mut news = match msg.header.msg_type.as_str() {
+            "update_display_data" => Vec::new(),
+            _ => pending.outputs.flush(run, now),
+        };
         let count = || {
             content["execution_count"]
                 .as_u64()
@@ -819,6 +823,27 @@ mod tests {
                 }),
             }]
         );
+    }
+
+    /// A print loop updating a display meanwhile leaves its text to the next batch: an update's
+    /// place does not depend on the text before it.
+    #[test]
+    fn a_display_update_sends_no_stream_text_ahead_of_it() {
+        let iopub = |msg_type, content| message(Channel::Iopub, msg_type, content);
+        let mut runs = Runs::default();
+        runs.register("ours".to_string(), 7);
+        let start = Instant::now();
+        let mut news = Vec::new();
+        for n in 0..3 {
+            let line = json!({"name": "stdout", "text": format!("{n}\n")});
+            let update = json!({"data": {}, "metadata": {}, "transient": {"display_id": "d"}});
+            news.extend(runs.take(&iopub("stream", line), start));
+            news.extend(runs.take(&iopub("update_display_data", update), start));
+        }
+        let updates = news.iter().all(|n| matches!(n, News::Update { .. }));
+        assert!(updates && news.len() == 3, "{news:?}");
+        let text = runs.flush(start + BATCH);
+        assert!(matches!(&text[..], [News::Stream { text, .. }] if text == "0\n1\n2\n"));
     }
 
     /// A flood a kernel could send in a few seconds: what reaches the window is what a notebook
