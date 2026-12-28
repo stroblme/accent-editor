@@ -124,7 +124,7 @@ pub fn formulas(runs: &[Run]) -> Vec<&str> {
 /// [`html_runs`] at draw.io's own font size, for what a label says alone: a table is lines of
 /// text, a row a line and its cells a space apart.
 pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
-    read(html, DEFAULT_FONTSIZE, math, false).unwrap_or_default()
+    read(html, DEFAULT_FONTSIZE, math, false, false).unwrap_or_default()
 }
 
 /// An HTML label (`html=1`) in a font of `size` as runs. `math` is the page's `math` switch.
@@ -135,20 +135,24 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
 /// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
 /// `white-space: normal` has it, and there is no break at either end. A table is a [`Block`], but
 /// one in another's cell and any in a label whose tables are too large to lay out ([`SLOTS`]) is
-/// lines of text.
+/// lines of text. Beside a table, a paragraph or a `<div>` with a background, a border or a padding
+/// is a table of that one cell, where none has a table in it.
 pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
-    read(html, size, math, true)
-        .or_else(|| read(html, size, math, false))
+    read(html, size, math, true, html.contains("<table"))
+        .or_else(|| read(html, size, math, true, false))
+        .or_else(|| read(html, size, math, false, false))
         .unwrap_or_default()
 }
 
-/// [`html_runs`], its tables laid out where `tables` says so, and `None` where one is too large.
-fn read(html: &str, size: f64, math: bool, tables: bool) -> Option<Vec<Run>> {
+/// [`html_runs`], its tables and its `boxes`, the blocks set as one, laid out where that is said,
+/// and `None` where one is too large or a table stands in a box.
+fn read(html: &str, size: f64, math: bool, tables: bool, boxes: bool) -> Option<Vec<Run>> {
     let plain = Marks::default();
     let mut page = Flow {
         size,
         math,
         tables,
+        boxes,
         ..Flow::default()
     };
     let mut rest = html;
@@ -215,10 +219,10 @@ enum Part {
 impl Part {
     fn of(name: &str) -> Option<Part> {
         Some(match name {
-            "table" => Part::Table,
+            "table" | "-box" => Part::Table,
             "thead" | "tbody" | "tfoot" => Part::Group,
             "tr" => Part::Row,
-            "td" | "th" => Part::Cell,
+            "td" | "th" | "-in" => Part::Cell,
             _ => return None,
         })
     }
@@ -260,7 +264,8 @@ struct Flow {
     math: bool,
     /// Whether tables are laid out.
     tables: bool,
-    /// The rows times columns of those so far, and whether they were too many or one too large.
+    boxes: bool,
+    /// The rows times columns of those so far, and whether they cannot all be.
     slots: usize,
     past: bool,
     open: Vec<Element>,
@@ -329,7 +334,10 @@ impl Flow {
     /// in a cell none but the cell's own and the table's parts.
     fn ended(&self, name: &str) -> Option<usize> {
         let within = match &self.table {
-            Some(Reading { at, cell, .. }) if Part::of(name).is_none() => {
+            // A box ends with the block it is in.
+            Some(Reading { at, cell, .. })
+                if Part::of(name).is_none() && self.open[*at].name == "table" =>
+            {
                 cell.as_ref().map_or(*at, |(at, _)| *at) + 1
             }
             _ => 0,
@@ -346,6 +354,10 @@ impl Flow {
         let Some(at) = self.table.as_ref().map(|reading| reading.at + 1) else {
             return (self.tables && part == Part::Table).then_some(part);
         };
+        if self.open[at - 1].name == "-box" && name != "-in" {
+            self.past |= part == Part::Table;
+            return None;
+        }
         if part == Part::Table || self.open[at..].iter().any(|e| e.name == "table") {
             return None;
         }
@@ -359,6 +371,12 @@ impl Flow {
     fn open(&mut self, tag: &Tag<'_>) {
         let (name, size) = (tag.name.as_str(), self.size);
         let part = self.part(name);
+        let boxed = self.boxes
+            && self.table.is_none()
+            && matches!(name, "div" | "p")
+            && ["background", "border", "padding"]
+                .iter()
+                .any(|look| tag.attrs.contains(look));
         let (mut marks, mut block) = (self.open.last())
             .map(|e| (e.marks.clone(), e.block.clone()))
             .unwrap_or_default();
@@ -434,7 +452,7 @@ impl Flow {
                 _ => valign,
             };
             if part.is_none_or(|part| part == Part::Table) {
-                block.indent += left + padding;
+                block.indent += left + if boxed { 0.0 } else { padding };
                 block.right += right;
                 self.lines.edge(above);
             }
@@ -472,6 +490,17 @@ impl Flow {
             part,
             valign,
         });
+        if boxed {
+            // Named as no tag is.
+            let attrs = "width=100% cellpadding=0 cellspacing=0";
+            for (name, attrs) in [("-box", attrs), ("-in", tag.attrs)] {
+                self.open(&Tag {
+                    name: name.to_string(),
+                    close: false,
+                    attrs,
+                });
+            }
+        }
     }
 
     /// Open `part` of the table being laid out, or that table, its text of `color` at font size
@@ -1376,6 +1405,48 @@ mod tests {
             (&first.runs[..], &second.runs[..]),
             (&lines[..], &[t("f")][..])
         );
+    }
+
+    /// Beside a table a block's background, border and padding are a cell's around its text, and a
+    /// table in it is laid out in their place.
+    #[test]
+    fn a_padded_block_is_a_cell() {
+        let html = "<div style='margin:5px;padding:2px;text-align:center'>a<p>b</p></div>c";
+        let alone = html_runs(html, 12.0, false);
+        assert!(
+            !alone
+                .iter()
+                .any(|run| matches!(run, Run::Block(b) if b.table.is_some()))
+        );
+        let runs = html_runs(&format!("{html}<table><tr><td>d</table>"), 12.0, false);
+        let [
+            Run::Block(set),
+            Break,
+            Run::Block(after),
+            below,
+            Break,
+            Run::Block(_),
+        ] = &runs[..]
+        else {
+            panic!("{runs:?}");
+        };
+        assert_eq!((set.above, set.indent, set.right), (5.0, 5.0, 5.0));
+        assert_eq!((after.above, below), (5.0, &t("c")));
+        let [cell] = &set.table.as_ref().unwrap().cells[..] else {
+            panic!("{set:?}");
+        };
+        let margin = |above| block(above, 0.0, None);
+        assert_eq!(cell.align, Some(Align::Center));
+        assert_eq!(
+            cell.runs,
+            [t("a"), Break, margin(12.0), t("b"), margin(12.0)]
+        );
+        let html = "<div style='padding:9px'>a<table><tr><td>b</table></div>";
+        let runs = html_runs(html, 12.0, false);
+        let tables = runs
+            .iter()
+            .filter(|run| matches!(run, Run::Block(b) if b.table.is_some()));
+        assert_eq!((runs.first(), tables.count()), (Some(&t("a")), 1));
     }
 
     /// What is found, indexed and edited of a table is a line a row, its cells a space apart.
