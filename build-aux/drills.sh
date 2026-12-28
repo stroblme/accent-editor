@@ -1003,6 +1003,57 @@ drill_compare_waiting() {
 	expect compare-waiting
 }
 
+# A changed notebook is compared in a tab of its own, as a diagram is, its own tab holding no text
+# to compare in; so is a marimo one, which only its text tells from a program, and an SVG. The second
+# launch restores two, and both run on a remote vault as well, whose host is this machine
+# (build-aux/fake-ssh.sh).
+drill_compare_notebook() {
+	export HOME="$dir/home"
+	mkdir -p "$HOME" "$dir/bin" "$dir/app/lib/accent"
+	cp "$accent" "$dir/app/accent"
+	cp "$(dirname "$accent")/accent-cli" "$dir/app/lib/accent/accent-cli-$(uname -m)"
+	ln -s "$repo/build-aux/fake-ssh.sh" "$dir/bin/ssh"
+	drill_git() { git -c user.name=drill -c user.email=drill@invalid -c commit.gpgsign=false -C "$@"; }
+	jupyter() { printf '{"cells": [{"cell_type": "code", "id": "a", "execution_count": null, "metadata": {}, "outputs": [], "source": ["x = %s"]}],\n "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n' "$1"; }
+	marimo() { printf 'import marimo\n\napp = marimo.App()\n\n\n@app.cell\ndef _():\n    x = %s\n    return\n\n\nif __name__ == "__main__":\n    app.run()\n' "$1"; }
+	versions() {
+		for file in nb stale; do jupyter "$2" >"$1/$file.ipynb"; done
+		marimo "$2" >"$1/app.py"
+		echo "x = $2" >"$1/plain.py"
+		echo "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${2}0\" height=\"10\"/>" >"$1/logo.svg"
+	}
+	sides() {
+		for file in merge ours; do jupyter "$2" >"$1/$file.ipynb"; done
+		marimo "$2" >"$1/merge.py"
+	}
+	for at in "$vault" "$dir/host"; do
+		mkdir -p "$at"
+		git -C "$at" init -qb main
+		echo "# Note" >"$at/note.md"
+		versions "$at" 1
+		sides "$at" 1
+		git -C "$at" add .
+		drill_git "$at" commit -qm one
+		git -C "$at" switch -qc side
+		sides "$at" 2
+		drill_git "$at" commit -qam side
+		git -C "$at" switch -q main
+		sides "$at" 3
+		drill_git "$at" commit -qam two
+		drill_git "$at" merge -q side >/dev/null 2>&1 || true
+		git -C "$at" checkout -q --ours ours.ipynb
+		versions "$at" 2
+	done
+	launch 240 ACCENT_BENCH_COMPARE=notebook:first >"$dir/compare-notebook"
+	launch 120 ACCENT_BENCH_COMPARE=notebook:back >>"$dir/compare-notebook"
+	expect compare-notebook
+	for step in first back; do
+		env PATH="$dir/bin:$PATH" ACCENT_BENCH_COMPARE=notebook:$step timeout 240 "$dir/app/accent" "ssh://box$dir/host"
+	done >"$dir/remote"
+	grep '^bench' "$dir/compare-notebook" >"$dir/here"
+	grep '^bench' "$dir/remote" | diff -u "$dir/here" -
+}
+
 # A view let go of while a window still has it as its focus, as a window keeps one that left it
 # until its next frame: told it lost the keyboard after that, it has to be whole still (a GTK
 # critical otherwise, which `compare_loading` met on a slow runner).

@@ -1,0 +1,50 @@
+bench compare_notebook closed nb.ipynb ["diff:worktree:nb.ipynb blank", "diff:worktree:nb.ipynb loading", "diff:worktree:nb.ipynb compare"] said=None
+bench compare_notebook closed nb.ipynb [diff:worktree:nb.ipynb=compare "nb.ipynb (Working Tree)"]
+bench compare_notebook closed app.py ["app.py blank", "app.py loading", "diff:worktree:app.py compare"] said=None
+bench compare_notebook closed app.py [diff:worktree:app.py=compare "app.py (Working Tree)"]
+bench compare_notebook closed plain.py ["plain.py blank", "plain.py loading", "plain.py compare"] said=None
+bench compare_notebook closed plain.py [plain.py=compare]
+bench compare_notebook closed logo.svg ["diff:worktree:logo.svg blank", "diff:worktree:logo.svg loading", "diff:worktree:logo.svg compare"] said=None
+bench compare_notebook closed logo.svg [diff:worktree:logo.svg=compare "logo.svg (Working Tree)"]
+bench compare_notebook open nb.ipynb ["diff:worktree:nb.ipynb blank", "diff:worktree:nb.ipynb loading", "diff:worktree:nb.ipynb compare"] said=None
+bench compare_notebook open nb.ipynb [nb.ipynb=notebook, note.md=file, diff:worktree:nb.ipynb=compare "nb.ipynb (Working Tree)"]
+bench compare_notebook open app.py ["diff:worktree:app.py blank", "diff:worktree:app.py loading", "diff:worktree:app.py compare"] said=None
+bench compare_notebook open app.py [app.py=notebook, note.md=file, diff:worktree:app.py=compare "app.py (Working Tree)"]
+bench compare_notebook open plain.py ["plain.py blank", "plain.py loading", "plain.py compare"] said=None
+bench compare_notebook open plain.py [plain.py=compare, note.md=file]
+bench compare_notebook open logo.svg ["diff:worktree:logo.svg blank", "diff:worktree:logo.svg loading", "diff:worktree:logo.svg compare"] said=None
+bench compare_notebook open logo.svg [logo.svg=file, note.md=file, diff:worktree:logo.svg=compare "logo.svg (Working Tree)"]
+bench compare_notebook as_text nb.ipynb ["nb.ipynb blank", "nb.ipynb loading", "nb.ipynb compare"] said=None
+bench compare_notebook as_text nb.ipynb [nb.ipynb=compare, note.md=file]
+bench compare_notebook as_text app.py ["app.py blank", "app.py loading", "app.py compare"] said=None
+bench compare_notebook as_text app.py [app.py=compare, note.md=file]
+bench compare_notebook as_text logo.svg ["logo.svg blank", "logo.svg loading", "logo.svg compare"] said=None
+bench compare_notebook as_text logo.svg [logo.svg=compare, note.md=file]
+bench compare_notebook unsaved title="nb.ipynb (Working Tree)" typed=false
+bench compare_notebook alone Some(("x = 2", false))
+bench compare_notebook saved typed=true alone=Some(("x = 2typed ", false))
+bench compare_notebook outgrown stale.ipynb ["diff:worktree:stale.ipynb blank", "diff:worktree:stale.ipynb loading"] said=Some("stale.ipynb has no unstaged changes")
+bench compare_notebook outgrown stale.ipynb []
+bench compare_notebook marimo app.py ["app.py blank", "app.py loading", "diff:worktree:app.py compare"] said=None
+bench compare_notebook marimo app.py [diff:worktree:app.py=compare "app.py (Working Tree)"]
+bench compare_notebook plain app.py ["diff:worktree:app.py blank", "diff:worktree:app.py loading", "app.py blank", "app.py loading", "app.py compare"] said=None
+bench compare_notebook plain app.py [app.py=compare]
+bench compare_notebook marimo app.py ["app.py blank", "app.py loading", "diff:worktree:app.py compare"] said=None
+bench compare_notebook marimo app.py [diff:worktree:app.py=compare "app.py (Working Tree)"]
+bench compare_notebook unmerged merge.ipynb ["merge.ipynb blank", "merge.ipynb loading", "merge.ipynb merge"] said=None
+bench compare_notebook unmerged merge.ipynb [merge.ipynb=merge]
+bench compare_notebook unmerged_open merge.ipynb ["merge.ipynb file", "merge.ipynb loading", "merge.ipynb merge"] said=None
+bench compare_notebook unmerged_open merge.ipynb [merge.ipynb=merge]
+bench compare_notebook unmerged ours.ipynb ["ours.ipynb blank", "ours.ipynb loading", "ours.ipynb merge"] said=None
+bench compare_notebook unmerged ours.ipynb [ours.ipynb=merge]
+bench compare_notebook unmerged_open ours.ipynb ["ours.ipynb notebook"] said=Some("Cannot merge ours.ipynb: it is open as a notebook, use Open as Text first")
+bench compare_notebook unmerged_open ours.ipynb [ours.ipynb=notebook]
+bench compare_notebook unmerged merge.py ["merge.py blank", "merge.py loading", "merge.py merge"] said=None
+bench compare_notebook unmerged merge.py [merge.py=merge]
+bench compare_notebook unmerged_open merge.py ["merge.py file", "merge.py loading", "merge.py merge"] said=None
+bench compare_notebook unmerged_open merge.py [merge.py=merge]
+bench compare_notebook kept nb.ipynb ["diff:worktree:nb.ipynb blank", "diff:worktree:nb.ipynb loading", "diff:worktree:nb.ipynb compare"] said=None
+bench compare_notebook kept nb.ipynb [diff:worktree:nb.ipynb=compare "nb.ipynb (Working Tree)"]
+bench compare_notebook kept app.py ["diff:worktree:app.py blank", "diff:worktree:app.py loading", "diff:worktree:app.py compare"] said=None
+bench compare_notebook kept app.py [diff:worktree:nb.ipynb=compare "nb.ipynb (Working Tree)", diff:worktree:app.py=compare "app.py (Working Tree)"]
+bench compare_notebook back [diff:worktree:nb.ipynb=compare "nb.ipynb (Working Tree)", diff:worktree:app.py=compare "app.py (Working Tree)"]

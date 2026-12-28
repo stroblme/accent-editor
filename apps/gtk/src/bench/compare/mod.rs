@@ -11,6 +11,7 @@ mod drawing;
 mod git;
 mod large;
 mod merge;
+mod notebook;
 mod waiting;
 
 pub(super) use disk::{
@@ -26,6 +27,7 @@ pub(super) use git::{
 };
 pub(super) use large::bench_compare_large;
 pub(super) use merge::bench_compare_merge;
+pub(super) use notebook::bench_compare_notebook;
 pub(super) use waiting::bench_compare_waiting;
 
 /// `released`: a view with line numbers let go of ([`crate::editor::release`]) while a window

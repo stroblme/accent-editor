@@ -667,11 +667,12 @@ impl Compare {
         self.columns.text(side.idx())
     }
 
-    /// Replace changed lines of a non-user pane and refresh the comparison.
+    /// Replace changed lines of a non-user pane and refresh the comparison, answering whether
+    /// there were any.
     ///
     /// Skip unchanged text and use a non-undoable edit, preserving unaffected layout. Replaced
     /// lines retain newlines and receive [`UNMEASURED`] because cached heights describe old text.
-    pub fn set_side(&self, side: Side, text: &str) {
+    pub fn set_side(&self, side: Side, text: &str) -> bool {
         debug_assert_ne!(
             self.editable,
             Some(side),
@@ -679,7 +680,7 @@ impl Compare {
         );
         let (old, text) = (self.text(side), normalise(text));
         if old == text {
-            return;
+            return false;
         }
         // The rows are numbered anew under the reader, so their place is kept as a line of the
         // side that stays.
@@ -707,6 +708,7 @@ impl Compare {
         // these rows, the Git pane reading both sides of a staged change one after the other.
         self.diff_here(self.text(Side::Old), self.text(Side::New));
         self.refresh();
+        true
     }
 
     /// Both columns' texts at once, in a comparison built empty and never shown: laid as one

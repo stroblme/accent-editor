@@ -64,7 +64,8 @@ pub struct Context {
     pub conflicts: bool,
     pub comparing: bool,
     pub merge: bool,
-    /// The comparison in front offers Show Changes, a commit's file's: `Some(down)`.
+    /// The comparison in front offers Show Changes, a commit's file's or a notebook's:
+    /// `Some(down)`.
     pub changes: Option<bool>,
     /// The comparison in front offers Show Drawing, a diagram's it can draw: `Some(down)`.
     pub drawing: Option<bool>,
@@ -405,7 +406,8 @@ mod tests {
         assert!(!applies("win.graph", &Context::default()));
     }
 
-    /// Show Changes is a commit's file's, in front: a staged change's comparison has no toggle.
+    /// Show Changes is a commit's file's or a notebook's, in front: a staged change's comparison
+    /// has no toggle.
     #[test]
     fn show_changes_applies_only_where_the_comparison_offers_it() {
         let diff = |changes| Context {

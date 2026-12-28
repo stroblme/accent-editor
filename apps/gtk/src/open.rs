@@ -879,7 +879,8 @@ impl App {
             }
             return self.reveal_page(doc.page());
         }
-        let text = matches!(doc::kind_of(key), Kind::Note | Kind::Text);
+        // An `.ipynb` is asked for here to be merged, as the text it is.
+        let text = matches!(doc::kind_of(key), Kind::Note | Kind::Text | Kind::Notebook);
         match self.locate(key) {
             Some((key, _)) if text && self.editing(&key).is_none() => {
                 self.hold(&key, Opened::Preview);

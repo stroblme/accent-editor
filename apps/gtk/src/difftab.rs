@@ -247,8 +247,7 @@ impl DiffTab {
     }
 
     /// Put Show Changes at the end of the right column's title row, down: letting it go shows the
-    /// right text alone, as its own tab would show it. For a text that never changes, a file as a
-    /// commit left it: the text alone is not read again with the comparison.
+    /// right text alone, as its own tab would show it.
     pub fn offer_alone(self: &Rc<Self>) {
         if self.changes.get().is_some() {
             return;
@@ -546,9 +545,23 @@ impl DiffTab {
                 .replace(Some((old.to_string(), new.to_string())));
         } else {
             self.compare.set_side(Side::Old, old);
-            self.compare.set_side(Side::New, new);
+            if self.compare.set_side(Side::New, new) {
+                self.follow_alone(new);
+            }
         }
         self.draw(old, new);
+    }
+
+    /// The right version alone as `text` has it now, once it has been shown. One that does not
+    /// read as a notebook, half written say, leaves the notebook viewer what it had.
+    fn follow_alone(&self, text: &str) {
+        if let Some(Some(alone)) = self.notebook.get() {
+            if let Ok(notebook) = accent_core::notebook::read(&self.file, text) {
+                alone.tab.follow(notebook, &[]);
+            }
+        } else if let Some(alone) = self.alone.get() {
+            alone.buffer.set_text(&diff::normalise(text));
+        }
     }
 
     /// The comparison, in place of the loading page.

@@ -119,6 +119,8 @@ pub struct Hooks {
     /// and incoming texts, whether it goes into the tab already showing the file rather than the
     /// pane's preview, and what to call once the merge exists so a refresh can reach it.
     pub merge_file: Box<dyn Fn(&str, [String; 3], bool, Box<dyn FnOnce(Weak<Merge>)>)>,
+    /// Whether a file is open as text, by vault key: `None` while it is closed or being read.
+    pub as_text: Box<dyn Fn(&str) -> Option<bool>>,
     /// Put up the file's own tab a row's click compares or merges in, by vault key, before the
     /// comparison is read: its file is read once `compare_file` or `merge_file` asks for it.
     pub hold_file: Box<dyn Fn(&str)>,

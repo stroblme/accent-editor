@@ -10,8 +10,8 @@ bench compare_waiting past ["file"]
 bench compare_waiting renamed ["file"]
 bench compare_waiting reading ["loading", "compare"]
 bench compare_waiting merge ["blank", "loading", "merge"]
-bench compare_waiting notebook ["blank", "loading", "file"]
-bench compare_waiting notebook toasts=1
+bench compare_waiting notebook ["blank", "loading", "compare"]
+bench compare_waiting notebook toasts=0
 bench compare_waiting disk ["file", "loading", "compare"]
 bench compare_waiting quick Some("compare") loading=false
 bench compare_waiting back ["loading", "compare"]

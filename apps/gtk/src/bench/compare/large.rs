@@ -207,8 +207,10 @@ pub(in crate::bench) fn bench_compare_large(app: &Rc<App>, rel: &str) {
         let mut reread = Vec::new();
         for round in 1..3 {
             let other = variant(&text, round, every);
-            let (call, settle, worst, level, passes) =
-                held(&compare, || compare.set_side(diff::Side::Old, &other)).await;
+            let (call, settle, worst, level, passes) = held(&compare, || {
+                compare.set_side(diff::Side::Old, &other);
+            })
+            .await;
             println!(
                 "bench compare_large reread round={round} call_ms={call:.1} settle_ms={settle:.0} held_ms={worst:.1} level_ms={level:.0} {} {passes}",
                 bench_compare_line(&compare)

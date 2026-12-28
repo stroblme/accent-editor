@@ -82,8 +82,7 @@ impl App {
             move |app, tab, landed, explicit| match landed {
                 editor::Landing::Clean(etag) => {
                     tab.mark_clean(etag);
-                    tab.clear_changed();
-                    tab.saved();
+                    app.model_saved(tab);
                     app.sync_status();
                     if report && explicit {
                         app.toast(said);
@@ -92,8 +91,7 @@ impl App {
                 // Landed under newer edits, which the next save writes, as a note's does.
                 editor::Landing::Behind(etag) => {
                     tab.save_state().etag.set(Some(etag));
-                    tab.clear_changed();
-                    tab.saved();
+                    app.model_saved(tab);
                     if report && explicit {
                         app.toast(said);
                     }
@@ -127,10 +125,19 @@ impl App {
         let (etag, digest) = self.writer(tab)(&tab.for_disk(), Over::File(expected))?;
         tab.mark_clean(etag);
         tab.save_state().digest.set(Some(digest));
-        tab.clear_changed();
-        tab.saved();
+        self.model_saved(tab);
         self.sync_status();
         Ok(())
+    }
+
+    /// What follows a model's write that landed. The Git pane is told here, as after a text tab's:
+    /// the vault's own writes bring no event back.
+    fn model_saved<T: SavesModel>(self: &Rc<Self>, tab: &Rc<T>) {
+        tab.clear_changed();
+        tab.saved();
+        if let Some(git) = self.git.get() {
+            git.schedule_paths([tab.key()], false);
+        }
     }
 
     /// [`write_model`](Self::write_model) at the tab's own etag, if it has edits.

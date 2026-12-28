@@ -917,6 +917,13 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
                 .filter(|app| restored || app.doc_for(key).is_some())
                 .map(|app| app.open_diff(key, file, title, old, new, restored))
         }),
+        as_text: Box::new({
+            let held = held.clone();
+            move |key| match held.upgrade()?.doc_for(key)? {
+                Doc::Loading(_) => None,
+                doc => Some(doc.tab().is_some()),
+            }
+        }),
         hold_file: Box::new({
             let held = held.clone();
             move |key| {
@@ -1001,9 +1008,23 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
                         show(&app, &tab);
                     }
                 }
-                // The file's own tab, put up as the row was clicked, unless it was closed since.
-                false if app.doc_for(key).is_none() => {}
-                false => app.with_tab(key, Opened::Preview, "merge", show),
+                // The file's own tab, put up as the row was clicked, unless it was closed since. A
+                // notebook is read into it as text, and one open already stays as it is.
+                false => match app.doc_for(key) {
+                    None => {}
+                    Some(Doc::Notebook(_)) => {
+                        let what = format!("merge {}", doc::file_name(key));
+                        app.cannot(&what, "it is open as a notebook, use Open as Text first");
+                    }
+                    Some(held) => {
+                        if matches!(held, Doc::Loading(_))
+                            && accent_core::path::may_be_notebook(key)
+                        {
+                            app.pending.as_text(key);
+                        }
+                        app.with_tab(key, Opened::Preview, "merge", show);
+                    }
+                },
             }
         }),
         leave: Box::new(move |key| {

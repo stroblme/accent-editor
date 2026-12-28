@@ -4,7 +4,7 @@ use super::*;
 use crate::diagram::files::At;
 use crate::diff::OnLines;
 use accent_api::git::{Comparison, Sides};
-use accent_core::diff;
+use accent_core::{diff, path};
 
 /// The comparisons the pane's rows ask for, and the open ones every refresh re-reads.
 #[derive(Default)]
@@ -19,9 +19,9 @@ pub(super) struct Held {
     /// The key of the tab the last row clicked put up ([`Panel::put_up`]), which the next click
     /// lets go of if the comparison never filled it.
     put: RefCell<Option<String>>,
-    /// The keys of the `.xml` files whose working-tree comparison was last read as a diagram's,
-    /// drawn in a tab of its own as a `.drawio`'s is ([`Panel::in_file_tab`]).
-    drawings: RefCell<HashSet<String>>,
+    /// The keys of the files whose working tree was last compared in a tab of its own
+    /// ([`Panel::settle`]).
+    apart: RefCell<HashSet<String>>,
 }
 
 impl Held {
@@ -57,15 +57,8 @@ impl Panel {
     fn compare_what(self: &Rc<Self>, what: Comparison) {
         let asked = self.compares.asked.get() + 1;
         self.compares.asked.set(asked);
-        // Only its text says whether an `.xml` is a diagram, and so which tab it is compared in:
-        // its tab is put up once its sides are read, but for the one it was last put up in, which
-        // its Retry puts back on the loading page at once.
-        let undecided = self.undecided(&what);
-        let again = self.put_up_last(&self.tab_key(&what));
-        match !undecided || again {
-            true => self.put_up(&what),
-            false => self.clicked_past(),
-        }
+        self.settle(&what, None);
+        self.put_up(&what);
         let generation = self.source_generation.get();
         let panel = self.clone();
         let vault = self.source();
@@ -90,9 +83,18 @@ impl Panel {
             if panel.compares.asked.get() != asked {
                 return;
             }
-            if undecided && panel.source_generation.get() == generation {
-                panel.choose(&what, &read);
-                panel.put_up(&what);
+            if panel.source_generation.get() == generation {
+                let texts = match &read {
+                    Some(Ok((Blob::Text(old), Blob::Text(new)))) => {
+                        Some((old.as_str(), new.as_str()))
+                    }
+                    _ => None,
+                };
+                panel.settle(&what, texts);
+                // The texts say that the other of the two tabs is the one.
+                if !panel.put_up_last(&panel.tab_key(&what)) {
+                    panel.put_up(&what);
+                }
             }
             let key = panel.tab_key(&what);
             // Read from a source the pane has left since, which keys its tabs otherwise.
@@ -163,47 +165,51 @@ impl Panel {
     }
 
     /// Whether `what` is compared in the file's own tab, its editor the working tree: a merge,
-    /// and the working tree of a file on this machine or in the vault but a diagram's, whose tab
-    /// is a drawing and holds no comparison. An `.xml` is a diagram once its read said so
-    /// ([`Panel::choose`]).
+    /// and the working tree of a file on this machine or in the vault but a diagram's or another
+    /// whose tab holds no text to compare in ([`Panel::settle`]).
     fn in_file_tab(&self, what: &Comparison) -> bool {
-        let diagram = || {
-            accent_core::path::is_diagram(&what.rel)
-                || self.compares.drawings.borrow().contains(&what.key)
-        };
         match what.sides {
-            Sides::Worktree => !self.is_shell_remote() && !diagram(),
+            Sides::Worktree => {
+                !self.is_shell_remote()
+                    && !path::is_diagram(&what.rel)
+                    && !self.compares.apart.borrow().contains(&what.key)
+            }
             Sides::Merge => !self.is_shell_remote(),
             _ => false,
         }
     }
 
-    /// Whether `what` waits for its sides to be read before its tab is chosen: the working tree
-    /// of an `.xml` its file's own tab could hold, which only its text says is a diagram.
-    fn undecided(&self, what: &Comparison) -> bool {
-        let rel = &what.rel;
-        what.sides == Sides::Worktree
-            && !self.is_shell_remote()
-            && !accent_core::path::is_diagram(rel)
-            && accent_core::path::may_be_diagram(rel)
+    /// Settle whether the working tree of `what` is compared in a tab of its own, as its file's
+    /// holds no text to compare in: a notebook's and an SVG's, unless it is open as text. Of an
+    /// `.xml`, maybe a diagram, and a `.py`, maybe a marimo notebook, only the `texts` compared
+    /// say so, and until they are read what was last settled stands. A comparison on screen stays
+    /// where it is.
+    fn settle(&self, what: &Comparison, texts: Option<(&str, &str)>) {
+        let (rel, key) = (&what.rel, &what.key);
+        let shown =
+            |w: &Watch| w.what.key == *key && w.what.sides == Sides::Worktree && w.target.shown();
+        if what.sides != Sides::Worktree || self.compares.watches.borrow().iter().any(shown) {
+            return;
+        }
+        let named = path::is_notebook(rel) || crate::look::svg(Path::new(rel));
+        let apart = match (self.hooks.as_text)(key) {
+            Some(text) if named || path::may_be_notebook(rel) => Some(!text),
+            Some(false) if path::may_be_diagram(rel) => Some(true),
+            _ if named => Some(true),
+            _ => texts.map(|(old, new)| {
+                crate::difftab::draws(rel, old, new) || path::holds_notebook(rel, new)
+            }),
+        };
+        if let Some(apart) = apart {
+            self.set_apart(key, apart);
+        }
     }
 
-    /// Note whether `read`, `what`'s sides, draws as a diagram's comparison does, which sends it
-    /// to a tab of its own: a deleted file's index side says so as well as its working tree. A
-    /// read that failed says nothing, and leaves the tab the comparison was last put up in, whose
-    /// Retry asks again.
-    fn choose(&self, what: &Comparison, read: &Option<Result<(Blob, Blob), String>>) {
-        let Some(Ok(sides)) = read else {
-            return;
-        };
-        let drawn = match sides {
-            (Blob::Text(old), Blob::Text(new)) => crate::difftab::draws(&what.rel, old, new),
-            _ => false,
-        };
-        let mut drawings = self.compares.drawings.borrow_mut();
-        match drawn {
-            true => drawings.insert(what.key.clone()),
-            false => drawings.remove(&what.key),
+    fn set_apart(&self, key: &str, apart: bool) {
+        let mut keys = self.compares.apart.borrow_mut();
+        match apart {
+            true => keys.insert(key.to_string()),
+            false => keys.remove(key),
         };
     }
 
@@ -350,9 +356,9 @@ impl Panel {
             self.show_merge(what, None);
             return done();
         }
-        // An `.xml`'s working tree was kept in a tab of its own as a diagram's, and is back as one.
-        if kept != what.key && self.undecided(&what) {
-            self.compares.drawings.borrow_mut().insert(what.key.clone());
+        // A working tree is back in the tab it was compared in, the file's or one of its own.
+        if what.sides == Sides::Worktree {
+            self.set_apart(&what.key, kept != what.key);
         }
         let held = !self.in_file_tab(&what);
         let mut done = Some(done);
@@ -510,7 +516,7 @@ impl Panel {
                 let Some(tab) = tab else {
                     return false;
                 };
-                if shows_alone(&what.sides, &right) {
+                if shows_alone(&what.sides, &what.rel, &right) {
                     tab.offer_alone();
                 }
                 if let Some(drawing) = tab.drawing_face() {
@@ -804,9 +810,14 @@ fn nothing_to_show(sides: &Sides) -> &'static str {
 }
 
 /// Whether a comparison's tab offers its right side alone, Show Changes let go: a file from the
-/// history, as the commit left it, unless the commit deleted it and left nothing to show.
-fn shows_alone(sides: &Sides, right: &str) -> bool {
-    matches!(sides, Sides::Commit { .. }) && !right.is_empty()
+/// history, as the commit left it, unless the commit deleted it and left nothing to show, and a
+/// notebook's working tree, whose cells its text is hard to read for.
+fn shows_alone(sides: &Sides, rel: &str, right: &str) -> bool {
+    match sides {
+        Sides::Commit { .. } => !right.is_empty(),
+        Sides::Worktree => !right.is_empty() && path::holds_notebook(rel, right),
+        _ => false,
+    }
 }
 
 /// What keys the tab, so the comparisons of one file are a tab each and asking twice reveals the
@@ -851,6 +862,14 @@ impl Target {
             Target::Tab(w) => w.strong_count() > 0,
             Target::Diff(w) => w.strong_count() > 0,
             Target::Merge(w) => w.strong_count() > 0,
+        }
+    }
+
+    /// Whether it is open and past its loading page.
+    fn shown(&self) -> bool {
+        match self {
+            Target::Diff(w) => w.upgrade().is_some_and(|tab| tab.filled()),
+            _ => self.alive(),
         }
     }
 }
@@ -996,15 +1015,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_file_a_commit_left_behind_is_shown_alone() {
+    fn only_a_file_a_commit_left_behind_and_a_notebook_are_shown_alone() {
         let commit = Sides::Commit {
             oid: "abc1234".to_string(),
             parent: None,
             orig: None,
         };
-        assert!(shows_alone(&commit, "# Note\n"));
-        assert!(!shows_alone(&commit, ""), "the commit deleted it");
-        assert!(!shows_alone(&Sides::Staged { orig: None }, "# Note\n"));
+        assert!(shows_alone(&commit, "a.md", "# Note\n"));
+        assert!(!shows_alone(&commit, "a.md", ""), "the commit deleted it");
+        let staged = Sides::Staged { orig: None };
+        assert!(!shows_alone(&staged, "a.md", "# Note\n"));
+        assert!(shows_alone(&Sides::Worktree, "a.ipynb", "{}"));
+        assert!(!shows_alone(&Sides::Worktree, "a.svg", "<svg/>"));
     }
 
     #[test]

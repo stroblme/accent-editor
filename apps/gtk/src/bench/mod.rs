@@ -113,10 +113,10 @@ use compare::{
     bench_compare, bench_compare_clicks, bench_compare_conflict, bench_compare_diag,
     bench_compare_drawing, bench_compare_folds, bench_compare_gap, bench_compare_gutter,
     bench_compare_keep, bench_compare_large, bench_compare_left, bench_compare_lines,
-    bench_compare_merge, bench_compare_pads, bench_compare_page, bench_compare_pick,
-    bench_compare_press, bench_compare_reader, bench_compare_released, bench_compare_row,
-    bench_compare_runaway, bench_compare_session, bench_compare_stale, bench_compare_typing,
-    bench_compare_unfold, bench_compare_waiting,
+    bench_compare_merge, bench_compare_notebook, bench_compare_pads, bench_compare_page,
+    bench_compare_pick, bench_compare_press, bench_compare_reader, bench_compare_released,
+    bench_compare_row, bench_compare_runaway, bench_compare_session, bench_compare_stale,
+    bench_compare_typing, bench_compare_unfold, bench_compare_waiting,
 };
 use diagnostics::bench_diagnostics;
 use diagram::bench_diagram;
@@ -284,7 +284,8 @@ use user_commands::bench_commands;
 ///   (working-tree comparisons kept, then restored by the next launch), `drawing:retry:<rel>`
 ///   (its first read failing, under `ACCENT_BENCH_FAIL_GIT_READ`), `waiting:first` then
 ///   `waiting:back` (what a file's tab shows until its comparison is in, on one scratch state),
-///   and `waiting:loose` on `--terminal <repository>`.
+///   and `waiting:loose` on `--terminal <repository>`, `notebook:first` then `notebook:back` (a
+///   changed file whose tab holds no text to compare in, a notebook above all).
 /// - `ACCENT_BENCH_MEMORY=<note>,<code>,<pdf>[,<rounds>]`: object/process and
 ///   resident-memory retention across closes. Requires `/tmp` scratch vault.
 /// - `ACCENT_BENCH_IMAGE=<rel_png>,<rel_other_png>`: zoom and replaced-image
@@ -878,8 +879,17 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         if let Some(rel) = compare {
             // These make a repository in the vault root, or stage and commit in the one there.
             if [
-                "lines:", "row:", "left:", "pads:", "clicks", "typing:", "session:", "merge:",
-                "drawing:", "waiting:",
+                "lines:",
+                "row:",
+                "left:",
+                "pads:",
+                "clicks",
+                "typing:",
+                "session:",
+                "merge:",
+                "drawing:",
+                "waiting:",
+                "notebook:",
             ]
             .iter()
             .any(|mode| rel.starts_with(mode))
@@ -897,6 +907,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if let Some(rel) = rel.strip_prefix("drawing:") {
                 return bench_compare_drawing(&app, rel);
+            }
+            if let Some(step) = rel.strip_prefix("notebook:") {
+                return bench_compare_notebook(&app, step);
             }
             if let Some(step) = rel.strip_prefix("waiting:") {
                 return bench_compare_waiting(&app, step);

@@ -890,9 +890,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Of rows clicked faster than their files are read, the last one opens.
   Its tab is up at once, as a file's is (Loading), and shows the loading page until git has answered.
   A working tree or a merge is the file's own tab, whose read waits for the comparison so it opens on it, and anything else is a tab of its own.
+  So is the working tree of a file whose tab holds no text to compare in, a diagram, a notebook or an SVG, and a tab open on it stays as it is.
   A file open already goes behind the loading page until its comparison is in, as the whole file there reads as if nothing had changed (user request 2026-12-28).
   Where there is nothing to show it is back with its caret, scroll and edits as they were.
-  An `.xml`'s working tree waits for git before its tab is up, since only its text says whether it is a diagram, whose comparison is a tab of its own (Comparison).
+  Only its text says that an `.xml` is a diagram or a `.py` a marimo notebook, so the file's tab is up until git has answered, and the comparison's then takes its place (Comparison).
   Where git finds nothing to compare, the file's tab reads the file and a comparison's tab closes, as one put up for a row clicked past does.
   Where its sides cannot be read, the tab says why with Retry and no toast, as a file's tab whose read fails does, and Retry asks git again (user decision 2026-11-13).
 - A binary file, whose diff would be noise, opens as it is now, as a click on it in the Files tree opens it: an image or a PDF in its viewer, anything else on its Binary File page (Unreadable file).
@@ -2314,6 +2315,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Pressing it again brings the comparison back as it was, and like Show All Unchanged Lines it is never saved.
   A file the commit deleted has nothing to show alone and no toggle.
   A notebook is shown alone in the notebook viewer from its top, read only as its preview tab is, and as its text where it does not read as one.
+- A notebook's working tree is compared in a tab of its own as well, read only and with Show Changes as a commit's.
+  Its right side, titled Working Tree, is the file on disk, so a cell not saved yet joins the comparison and the notebook viewer with the save, about a second after the last key.
+  A notebook or an SVG open as text is compared in that tab instead, as a note is.
 - A diagram's comparison, from any Git row but a merge's, opens on its drawing, with the XML comparison one toggle away under Show Drawing, a toggle at the end of the title row that the palette runs too (user decision 2026-12-07).
   One canvas shows the new version, and Show Old Version beside it, or `o` on the canvas, flips it to the old one, keeping the zoom and the place as draw.io's Compare does.
   The new version marks what was added in green and what changed in amber, the old one what was removed in red and what changed in amber, each a frame and a light wash round a shape or a trace along an arrow, and a mark's tooltip names what changed.
@@ -2327,7 +2331,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Pictures named by a path are drawn as each version's revision has them, read with `git show` on the machine the repository is on, and a working tree's from today's files.
   One missing at its revision is drawn as its box, as a missing file is.
   The XML comparison is built only once Show Drawing is let go, so a large diagram is not diffed as text for nothing.
-- A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a staged change's, a commit's or a diagram's working tree's tab comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
+- A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a tab of its own, a staged change's, a commit's or a notebook's working tree's say, comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
   One that has nothing left to show comes back as the plain note, or not at all, without a word.
   A comparison with a conflict copy or with the disk comes back as the plain note: what it showed may be gone, and where a copy is still there its banner offers the comparison again.
 - A selection in the working-tree comparison puts Stage Selected Lines and Revert Selected Lines on the view's menu, in a section of their own, and one in a staged comparison Unstage Selected Lines: exactly the changed rows the selection covers go in or out, a row with no line on the selection's side going with the line above it.
@@ -2365,6 +2369,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The view ends by itself once git no longer lists the file unmerged — Mark Resolved, Stage on its row, a `git add` in a terminal — and leaves the file in its tab.
 - A merge is part of the session, as a comparison is, and comes back as one while git still lists the file unmerged; otherwise as the plain file, without a word.
 - A conflict that is not two texts — a binary, or a side that deleted the file — opens as the plain file, and a toast says why.
+- A notebook merges as the text it is, there being no merge of cells, and one open as a notebook stays so, a toast pointing to Open as Text.
 
 ### Language servers
 

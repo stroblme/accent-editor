@@ -155,7 +155,7 @@ pub(in crate::bench) fn bench_compare_waiting(app: &Rc<App>, step: &str) {
         print("merge", seen(&app, "conflict.md").await);
         click("nb.ipynb");
         let said = app.toasted.get();
-        print("notebook", seen(&app, "nb.ipynb").await);
+        print("notebook", seen(&app, "diff:worktree:nb.ipynb").await);
         println!(
             "bench compare_waiting notebook toasts={}",
             app.toasted.get() - said
@@ -185,12 +185,12 @@ pub(in crate::bench) fn bench_compare_waiting(app: &Rc<App>, step: &str) {
     });
 }
 
-async fn wait(ms: u64) {
+pub(super) async fn wait(ms: u64) {
     glib::timeout_future(Duration::from_millis(ms)).await
 }
 
 /// What `rel`'s tab shows: its loading page, or its document, compared or not.
-fn shows(app: &Rc<App>, rel: &str) -> &'static str {
+pub(super) fn shows(app: &Rc<App>, rel: &str) -> &'static str {
     let Some(doc) = app.doc_for(rel) else {
         return "none";
     };
@@ -202,6 +202,8 @@ fn shows(app: &Rc<App>, rel: &str) -> &'static str {
         Some("blank") => "blank",
         Some("loading") => "loading",
         Some("failed") => "failed",
+        _ if matches!(doc, Doc::Diff(_)) => "compare",
+        _ if matches!(doc, Doc::Notebook(_)) => "notebook",
         _ => match doc.tab() {
             Some(tab) if tab.comparison().is_some() => "compare",
             Some(tab) if tab.merging().is_some() => "merge",
