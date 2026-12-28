@@ -32,6 +32,8 @@ pub(crate) struct Values {
 struct Painted {
     view: sourceview5::View,
     provider: sourceview5::AnnotationProvider,
+    /// What is up, for the drills.
+    #[cfg(feature = "bench")]
     shown: Rc<RefCell<Shown>>,
     resized: Option<(gtk::Adjustment, glib::SignalHandlerId)>,
 }
@@ -75,6 +77,7 @@ impl Painted {
         Painted {
             view: view.clone(),
             provider,
+            #[cfg(feature = "bench")]
             shown,
             resized,
         }
