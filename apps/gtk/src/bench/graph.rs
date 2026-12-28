@@ -790,7 +790,7 @@ fn digest(part: &accent_core::graph::Part) -> String {
 /// 113, and a search, the file tree and backlinks wait for none of them (54, 0.2 and 0.3 ms
 /// meanwhile). Round the note (668 nodes, 1889 links) the first frame shows it 101 ms after Show
 /// Graph (query 39), a window frame takes 9 ms and a draw 16 ms, and the worst gap, 115 ms, is the
-/// opened note's highlighting (NOTEPAD, PERF). Grown (926, 3457) it shows in 72 ms. The whole
+/// opened note's highlighting. Grown (926, 3457) it shows in 72 ms. The whole
 /// vault (7711, 48889) shows in 283 ms, its answer landing on the main loop in 1.3 ms with a worst
 /// gap of 29 ms, and its tags (8017, 81193) shown or hidden again land in 4 ms. With animations
 /// off round the note it shows in 45 ms, and the whole vault in 226 ms. At 2× (`GDK_SCALE=2`,
@@ -913,8 +913,12 @@ async fn time(app: &Rc<App>) {
     app.open_path(&best);
     until("graph", "note", 30_000, || app.tab_for(&best).is_some()).await;
     // The note's text view lays out and highlights in idle callbacks at first, holding the loop
-    // up to ~190 ms (NOTEPAD, PERF): the graph is timed once that is done.
+    // up to ~190 ms: the graph is timed once that is done.
     glib::timeout_future(Duration::from_secs(2)).await;
+    // One the session brought back would be switched to or from, not opened.
+    for graph in app.graphs() {
+        app.close_page(&graph.page);
+    }
     let budget = |first_ms, frame_ms, worst_ms, frames| Budget {
         first_ms,
         frame_ms,

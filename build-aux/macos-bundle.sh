@@ -7,8 +7,7 @@
 # at, the paths built into them being the build machine's. libpdfium and the remote servers' XZ
 # archives go to Contents/lib/accent, the `../lib/accent` beside the binary where the app looks for
 # them anyway.
-# No spell checking: the packaged enchant looks for its providers under its own prefix only
-# (NOTEPAD.md, macOS).
+# No spell checking: the packaged enchant looks for its providers under its own prefix only.
 #
 # Usage: build-aux/macos-bundle.sh <directory holding accent, accent-cli and accent.icns> <version>
 set -eu
