@@ -40,7 +40,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use vte4::TerminalExt;
 
-use attach::start;
+use attach::{spin, start};
 use holder::{Orphan, facts_after_query, forget_remote, kill_remote, output, take_copies};
 use key::id;
 use links::install_links;
@@ -63,6 +63,8 @@ pub struct Term {
     shell: Shell,
     /// Whether a dropped link ended the shell and the tab is waiting for [`reopen`](Self::reopen).
     lost: Cell<bool>,
+    /// The spinner over a host's shell, until its screen is there (DESIGN.md, Loading).
+    loading: RefCell<Option<gtk::Revealer>>,
     /// Whether the shell has ended, so there is nothing left for [`kill`](Self::kill) to end.
     ended: Cell<bool>,
     /// Last holder facts, in-flight request state and whether one follow-up request is due.
@@ -246,11 +248,10 @@ impl Term {
         });
     }
 
-    /// Reattach a disconnected shell, clearing old output before the holder replays its screen and history.
+    /// Reattach a disconnected shell, its old screen up until the holder's replay takes its place.
     /// Already-attached shells need no action.
     pub fn reopen(self: &Rc<Self>) {
         if self.lost.replace(false) {
-            self.view.reset(true, true);
             start(self);
         }
     }
@@ -408,6 +409,13 @@ pub fn open(
     view.set_cursor_shape(vte4::CursorShape::Underline);
     view.set_cursor_blink_mode(vte4::CursorBlinkMode::System);
     let scroller = scroller(&view);
+    let (child, loading) = match shell {
+        Shell::Remote { .. } => {
+            let (overlay, loading) = crate::loading::over(&scroller);
+            (overlay.upcast::<gtk::Widget>(), Some(loading))
+        }
+        _ => (scroller.upcast(), None),
+    };
 
     // Before the append, which maps the widget when the pane is on screen and would otherwise fire
     // this signal before there was a handler to hear it: that was a first terminal in VTE's own
@@ -416,8 +424,8 @@ pub fn open(
 
     let page = match at {
         // Pinned tabs come first, and nothing else may go among them.
-        Some(at) => tabs.insert(&scroller, at.max(tabs.n_pinned_pages())),
-        None => tabs.append(&scroller),
+        Some(at) => tabs.insert(&child, at.max(tabs.n_pinned_pages())),
+        None => tabs.append(&child),
     };
     page.set_title(
         match (shell, &run) {
@@ -465,6 +473,7 @@ pub fn open(
         view,
         shell: shell.clone(),
         lost: Cell::new(false),
+        loading: RefCell::new(loading),
         ended: Cell::new(false),
         holder: RefCell::default(),
         asking: Cell::new(false),
@@ -478,6 +487,13 @@ pub fn open(
     });
     install_links(&term);
     take_copies(&term);
+    if term.loading.borrow().is_some() {
+        term.view.connect_map(glib::clone!(
+            #[weak]
+            term,
+            move |_| spin(&term)
+        ));
+    }
     start(&term);
     term
 }

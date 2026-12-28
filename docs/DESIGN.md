@@ -1189,10 +1189,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `flatpak-spawn --host` runs the static `accent-cli` the Flatpak ships for this machine by its path on the host (`/.flatpak-info`'s `app-path`), so the holder and its shells live outside the sandbox and outlast the app; VTE's `TERM`, `COLORTERM` and `VTE_VERSION` go along, the host's environment having none.
   It takes `--talk-name=org.freedesktop.Flatpak`, the sandbox's end in all but name, which `--filesystem=host` had already been; revoked, the tab runs the sandbox's shell, unheld, and says so. flatpak-spawn forwards no SIGWINCH, so an `attach` that is not its terminal's foreground process group looks at the size every 100 ms instead.
 - A remote vault's root that is not on the host still gets a shell, at the login's home.
-- A remote shell rides a master — the vault's in a remote vault's window, one per host elsewhere — made ready once per host before the tab spawns, the tab's screen saying so.
+- A remote shell rides a master — the vault's in a remote vault's window, one per host elsewhere — made ready once per host before the tab spawns, under a spinner (Loading).
   Its commands — attach, a close's kill, one queued while the link was down, the Git pane's `git-rpc` — name the server last made ready on the host as they run, so a reconnect after this machine's build changed attaches with what it just put there; that build still reaches a shell an older holder keeps, as long as it lists that holder's version among those it reads.
   A dropped link keeps the tab, saying "Lost the connection to host.
-  Press a key to reconnect."; a key attaches it again with the screen replayed, and every other shell of the window the link took — not another window's, which the reader is not looking at — and a vault window's reconnect does it too. ssh's escape character is off, so `~.` at the start of a line reaches the shell rather than ending the attach.
+  Press a key to reconnect."; a key attaches it again with the screen replayed, and every other shell of the window the link took — not another window's, which the reader is not looking at — and a vault window's reconnect does it too.
+  The old screen stays up meanwhile, "Connecting to host…" under it, until the replay takes its place.
+  ssh's escape character is off, so `~.` at the start of a line reaches the shell rather than ending the attach.
   Close Tab ends the shell on the host; one closed while the link is down is ended once a connection to that host is back, if the app is still running then.
   Closing the window leaves it running.
 - New Remote Terminal… opens a shell on any host from any window (the Open Remote form); New Local Terminal opens one on this machine from a remote vault's window.
@@ -2594,6 +2596,11 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Opened again meanwhile it comes to the front and stays one tab, and closed meanwhile it lets go of what was read, so nothing is built and nothing written.
   A read or a fetch that fails says so in the tab, "Cannot Open paper.pdf" over the reason, with Retry as a failed upload's toast offers it, and opening the file again or the link coming back tries again too, while what waited on the tab, a jump to a match say, is told in a toast.
   A file that is not there closes its tab instead, as it would never have had one, and the toast names it.
+- **A host's shell waits under the same spinner** (user decision 2026-12-28), once its tab has been in front for 160 ms, in a window without a vault too.
+  It covers the connection, the upload of the server binary, the attach and a new shell's way to its prompt, which take some seconds over a slow link, and crossfades to the shell's screen once that shows something, so a quick attach shows none.
+  A prompt of ssh's or the reason a connection failed takes the spinner away as well, and a shell that shows nothing, as a silent command does, loses it 5 s after its attach, so nothing to read or answer stays hidden.
+  The spinner lies over the terminal, which keeps the size the screen is replayed at.
+  A long history scrolls by on a slow link before the screen it ends in.
 - Elsewhere a 16 px `AdwSpinner` beside the control that started the work, unless that would move the layout: a Git command's spinner takes the place of its button's icon or label, at the button's size, so the row keeps its width (Git pane), crossfading in once the command has taken 160 ms and back out, so a quick command does not blink the button; the Code pane's strips keep the spinner's room while it is away (Sidebar, Code).
   The status bar's branch, the same action as Sync, does nothing while a sync runs, looking as it did and saying "Syncing…" in its tooltip.
   While a background fetch runs for its repository, the one on opening the vault included, it dims a step further and its tooltip says "Fetching…" (user decision 2026-12-06), and a press still syncs once the fetch is done.
@@ -3365,7 +3372,8 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 | A wheel notch's scroll | 200 ms | `widgets.rs::WHEEL_MS` |
 | A push past a diagram page's edge rests and is let go | 300 ms | `diagram/geometry.rs::REST_MS` |
 | A diagram link's popover waits for the pointer on its way over | 400 ms | `diagram/link.rs::LEAVE_MS` |
-| A file still opening shows its loading page | 160 ms | `loading.rs::OPENING` |
+| A file still opening, or a host's shell still attaching, shows its loading page | 160 ms | `loading.rs::OPENING` |
+| A host's shell that shows nothing keeps its spinner once attached | 5 s | `terminal/attach.rs::SILENT` |
 | A graph started afresh shows its loading page | 300 ms | `graph/mod.rs::GRACE` |
 | A Git command still running shows its button's spinner | 160 ms | `git/mod.rs::SPIN_AFTER` |
 | A held `Ctrl+Tab` shows its card | 200 ms | `switcher.rs::DELAY` |

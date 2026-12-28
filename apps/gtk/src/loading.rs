@@ -46,6 +46,22 @@ pub(crate) fn page() -> adw::Spinner {
         .build()
 }
 
+/// `content` with the loading [`page`] over it, faded in and out by the revealer it is in: for
+/// content that has to keep its size while it waits, which a stack's hidden child has not, as the
+/// terminal a host's shell is to be drawn in at that size.
+pub(crate) fn over(content: &impl IsA<gtk::Widget>) -> (gtk::Overlay, gtk::Revealer) {
+    let loading = gtk::Revealer::builder()
+        .child(&page())
+        .transition_type(gtk::RevealerTransitionType::Crossfade)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .can_target(false)
+        .build();
+    let overlay = gtk::Overlay::builder().child(content).build();
+    overlay.add_overlay(&loading);
+    (overlay, loading)
+}
+
 /// The child of a tab whose document is not in yet: blank, then the loading [`page`] once
 /// [`OPENING`] has passed, crossfading in.
 pub(crate) fn holder() -> gtk::Stack {

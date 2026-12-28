@@ -83,6 +83,7 @@ mod replace;
 mod retype;
 mod scroll;
 mod search;
+mod shell_loading;
 mod shells;
 mod shots;
 mod sort;
@@ -315,7 +316,9 @@ use user_commands::bench_commands;
 /// - `ACCENT_BENCH_HOLD=open` then `back`: shell persistence and close, using
 ///   one scratch state, and with Restore Terminal Output the output kept across a holder ended
 ///   by SIGTERM in between; `early`: shells closed before startup; `behind` then
-///   `named`: a restored shell's tab behind another titled before it is shown.
+///   `named`: a restored shell's tab behind another titled before it is shown; `remote` then
+///   `waited`: what a slow host's shells show until their screens are there
+///   (`shell_loading::bench_shell_loading`).
 /// - `ACCENT_BENCH_COMMANDS=run`: the user's commands from Run Command and their shortcuts, through
 ///   XTEST; `open` then `back`: on one scratch state, only a command still running comes back;
 ///   `prefs`: Preferences → Commands. Its shells are real: a scratch `HOME`, as for `HOLD`.
@@ -1281,6 +1284,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             return bench_links(&app);
         }
         if let Some(step) = hold {
+            if step == "remote" || step == "waited" {
+                return shell_loading::bench_shell_loading(&app, step == "waited");
+            }
             return bench_hold(&app, &step);
         }
         if let Some(step) = user_commands {

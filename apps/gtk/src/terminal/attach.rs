@@ -3,8 +3,7 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use accent_api::ssh;
 use gtk::prelude::*;
@@ -16,31 +15,39 @@ use super::Term;
 use super::holder::{end_orphans, output, told};
 use super::key::id;
 use super::shell::{Run, Shell, command};
+use crate::loading::OPENING;
+
+/// How long the spinner stays over a host's shell that is attached and shows nothing: a new one's
+/// prompt takes some seconds over a slow link, and a command may never print.
+const SILENT: Duration = Duration::from_secs(5);
 
 /// Start locally at once, or after [`accent_api::link::prepare`] installs the remote server.
-/// Shell-only windows show preparation progress in-place in the tab because they have no connect bar.
+///
+/// A host's shell waits under a spinner until its screen is there, but a lost one keeps its old
+/// screen up meanwhile, with a line under it saying what it is doing.
 pub(super) fn start(term: &Rc<Term>) {
     let Shell::Remote { link, .. } = &term.shell else {
         name_unshown(term);
         return spawn(term);
     };
-    term.view
-        .feed(format!("Connecting to {}…", link.host).as_bytes());
+    match term.loading.borrow().is_some() {
+        true => {
+            // Why the last try failed, if this is another.
+            term.view.reset(true, true);
+            spin(term);
+        }
+        false => term
+            .view
+            .feed(format!("Connecting to {}…", link.host).as_bytes()),
+    }
     let (link, weak) = (link.clone(), Rc::downgrade(term));
     let ctl = ssh::control_path(&link);
-    let view = glib::SendWeakRef::from(term.view.downgrade());
-    // Set once there is an outcome. A line the worker said just before it returned can reach the
-    // main loop after that, and would be drawn over the shell's first prompt.
-    let over = Arc::new(AtomicBool::new(false));
     glib::spawn_future_local(async move {
         let what = format!("connect to {}", link.host);
-        let listening = over.clone();
         let ready = crate::work::attempt(&what, move || {
-            let say = |line: &str, _: Option<f64>| progress(&view, &listening, line);
-            accent_api::link::prepare(&link, &ssh::control_path(&link), false, &say)
+            accent_api::link::prepare(&link, &ssh::control_path(&link), false, &|_, _| {})
         })
         .await;
-        over.store(true, Ordering::Relaxed);
         if ready.is_ok() {
             end_orphans(&ctl);
             let coming = (weak.upgrade()).and_then(|term| term.run.as_ref()?.coming());
@@ -54,7 +61,6 @@ pub(super) fn start(term: &Rc<Term>) {
         let Some(term) = weak.upgrade() else {
             return;
         };
-        term.view.feed(CLEAR_LINE);
         match ready {
             Ok(()) => {
                 name_unshown(&term);
@@ -62,11 +68,76 @@ pub(super) fn start(term: &Rc<Term>) {
             }
             Err(why) => {
                 term.lost.set(true);
-                let line = format!("[{why}. Press a key to try again.]");
+                if let Some(loading) = &*term.loading.borrow() {
+                    uncover(&term.view, loading);
+                }
+                let line = format!("[{why}. Press a key to try again.]\n");
+                term.view.feed(CLEAR_LINE);
                 term.view.feed(line.replace('\n', "\r\n").as_bytes());
             }
         }
     });
+}
+
+/// Put the spinner up over a host's shell whose screen is not there once its tab has been in front
+/// for [`OPENING`]. Asked again whenever the tab comes to the front, as a restored one attaches
+/// only then. The terminal under it is transparent, or its cursor would blink there.
+pub(super) fn spin(term: &Rc<Term>) {
+    let weak = Rc::downgrade(term);
+    glib::timeout_add_local_once(OPENING, move || {
+        if let Some(term) = weak.upgrade()
+            && let Some(loading) = &*term.loading.borrow()
+            && term.view.is_mapped()
+            && !term.lost.get()
+        {
+            loading.set_reveal_child(true);
+            term.view.set_opacity(0.0);
+        }
+    });
+}
+
+/// Take the spinner away once the attach has brought something to read, the shell's screen or a
+/// prompt of ssh's, or [`SILENT`] after it for a shell that shows nothing.
+///
+/// Even such a one brings output, the terminal's reset and an empty replay ([`ssh::attach`]).
+fn until_shown(term: &Rc<Term>) {
+    if term.loading.borrow().is_none() {
+        return;
+    }
+    let weak = Rc::downgrade(term);
+    term.view.connect_contents_changed(move |view| {
+        let Some(term) = weak
+            .upgrade()
+            .filter(|term| term.loading.borrow().is_some())
+        else {
+            return;
+        };
+        let text = view.text_format(vte4::Format::Text);
+        if text.is_some_and(|text| !text.trim().is_empty()) {
+            return loaded(&term);
+        }
+        let weak = weak.clone();
+        glib::timeout_add_local_once(SILENT, move || {
+            if let Some(term) = weak.upgrade() {
+                loaded(&term);
+            }
+        });
+    });
+}
+
+/// Take the spinner away for good.
+fn loaded(term: &Term) {
+    if let Some(loading) = term.loading.take() {
+        uncover(&term.view, &loading);
+    }
+}
+
+/// Crossfade from the spinner to the terminal under it, where it is up.
+fn uncover(view: &vte4::Terminal, loading: &gtk::Revealer) {
+    if loading.reveals_child() {
+        loading.set_reveal_child(false);
+        crate::widgets::fade_in(view);
+    }
 }
 
 /// Title a tab whose attach waits until it is first shown (a restored one behind another) with
@@ -110,18 +181,6 @@ fn name_unshown(term: &Rc<Term>) {
 /// Back to the start of the line, and the line cleared.
 const CLEAR_LINE: &[u8] = b"\r\x1b[2K";
 
-/// Draw one of [`start`]'s progress lines over the last, from the worker making the host ready:
-/// through the main loop, as `pdf::render` hands a page back, and not once `over` is set.
-fn progress(view: &glib::SendWeakRef<vte4::Terminal>, over: &Arc<AtomicBool>, line: &str) {
-    let (view, over, line) = (view.clone(), over.clone(), format!("{line}…"));
-    glib::idle_add_once(move || {
-        if let Some(view) = view.upgrade().filter(|_| !over.load(Ordering::Relaxed)) {
-            view.feed(CLEAR_LINE);
-            view.feed(line.as_bytes());
-        }
-    });
-}
-
 /// Run `shell` in `view` after any previous child exits.
 ///
 /// `accent-cli attach` starts or resumes shell `id` in the holder so it survives tab ptys and
@@ -132,7 +191,7 @@ fn progress(view: &glib::SendWeakRef<vte4::Terminal>, over: &Arc<AtomicBool>, li
 /// new tabs wait for two stable frames. A debugged program behind another tab starts at once, at
 /// VTE's default size, as the adapter is waiting for it, and so does a command taken up again, so
 /// that one which has ended closes its tab before anyone looks for it there.
-fn spawn(term: &Term) {
+fn spawn(term: &Rc<Term>) {
     let (view, shell, id) = (&term.view, term.shell.clone(), id(&term.key).to_string());
     if let Shell::Console = shell {
         return;
@@ -143,6 +202,7 @@ fn spawn(term: &Term) {
         _ => None,
     };
     let resumed = term.run.as_ref().is_some_and(|run| run.resumed.get());
+    let remote = matches!(shell, Shell::Remote { .. }).then(|| Rc::downgrade(term));
     let behind = (program.is_some() || resumed) && !term.page.is_selected();
     let run = move |view: &vte4::Terminal| {
         // Made as it runs: a tab attached once first shown names the server on the host then.
@@ -172,8 +232,13 @@ fn spawn(term: &Term) {
                         Err(e) => Err(e.to_string()),
                     });
                 }
-                if let Err(e) = result {
-                    tracing::warn!("cannot start {named}: {e}");
+                let remote = remote.and_then(|term| term.upgrade());
+                match result {
+                    Ok(_) => remote.iter().for_each(until_shown),
+                    Err(e) => {
+                        tracing::warn!("cannot start {named}: {e}");
+                        remote.iter().for_each(|term| loaded(term));
+                    }
                 }
             },
         );

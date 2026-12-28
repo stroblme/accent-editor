@@ -174,14 +174,16 @@ pub(super) fn bench_keys(app: &Rc<App>) {
 
 /// Where a click on a tab leaves the keyboard, and what the accelerator table makes of it: the
 /// tab in front's label counts as the tab, editing chords and all, and a shell clicked to the
-/// front has the keyboard in its VTE. In a window of its own; the shell starts no process.
+/// front has the keyboard in its VTE. In a window of its own; the shell, a host's with its
+/// spinner's overlay as the page, starts no process.
 async fn bench_tab_focus() {
     let tabs = adw::TabView::new();
     let bar = adw::TabBar::builder().view(&tabs).autohide(false).build();
     let note = gtk::TextView::new();
     let note_page = tabs.append(&note);
     let shell = vte4::Terminal::new();
-    let shell_page = tabs.append(&crate::terminal::scroller(&shell));
+    let (shell_child, _) = crate::loading::over(&crate::terminal::scroller(&shell));
+    let shell_page = tabs.append(&shell_child);
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.append(&bar);
     column.append(&tabs);

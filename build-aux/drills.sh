@@ -631,6 +631,38 @@ drill_editor_remote() {
 		'bench editor back title=Some("held.md") starts=2 preview=false'
 }
 
+# A host's shell shows a spinner once its tab has waited 160 ms, until its screen is there or it
+# says why it did not come, and none where the screen comes at once; a lost link's reconnect keeps
+# the old screen instead (DESIGN.md, Loading). The host is this machine, as in the drill above, and
+# slow by the second in `ssh-wait`, as its shells are to prompt (sh reads `ENV`). They are real, so
+# under a scratch HOME.
+drill_terminal_loading() {
+	export HOME="$dir/home" SHELL=/bin/sh
+	mkdir -p "$HOME" "$dir/bin" "$dir/app/lib/accent"
+	cp "$accent" "$dir/app/accent"
+	cp "$(dirname "$accent")/accent-cli" "$dir/app/lib/accent/accent-cli-$(uname -m)"
+	ln -s "$repo/build-aux/fake-ssh.sh" "$dir/bin/ssh"
+	# shellcheck disable=SC2016 # expanded by the shells
+	echo 'sleep "$(cat "$HOME/ssh-wait")"' >"$HOME/.shrc"
+	for step in remote waited; do
+		env PATH="$dir/bin:$PATH" ENV="$HOME/.shrc" ACCENT_BENCH_HOLD=$step timeout 120 "$dir/app/accent" "ssh://box$vault" \
+			>>"$dir/terminal-loading"
+		rm "$HOME/ssh-wait"
+	done
+	fuser -k "$TMPDIR/accent-$(id -u)/hold-3.lock" >/dev/null 2>&1 || true
+	has "$dir/terminal-loading" \
+		'bench hold new ["blank", "spinner", "text"]' \
+		'bench hold silent ["blank", "spinner", "blank"]' \
+		'bench hold quick ["blank", "text"]' \
+		'bench hold down ["blank", "spinner", "text"]' \
+		'bench hold down "[Cannot connect to down: ssh: connect to host down port 22: No route to host. Press a key to try again.]"' \
+		'bench hold down_again ["blank", "spinner", "text"]' \
+		'bench hold lost old_screen=true spinner=false' \
+		'bench hold back spinner=false' \
+		'bench hold behind spinner=false' \
+		'bench hold switched ["blank", "spinner", "text"]'
+}
+
 # A shell's paths lit under the pointer and opened by Ctrl+click through XTEST. The shell is real,
 # so under a scratch HOME, and `sh` reports no folder (no OSC 7), so the holder is asked for it.
 drill_terminal_links() {
