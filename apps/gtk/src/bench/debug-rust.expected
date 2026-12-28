@@ -11,7 +11,7 @@ bench debug_rust repl (int) $0 = 42
 bench debug_rust complete (int) $1 = 21
 bench debug_rust hover value Ok("21")
 bench debug_rust hover double false
-bench debug_rust step 3 1:value = 21 | 2:twice = 42, va… | 3:twice = 42
+bench debug_rust step 3 1:value = 21 | 2:twice = 42, … | 3:twice = 42
 bench debug_rust ended 0
 bench debug_rust output total 42 Some("a b")
 bench debug_rust test arguments --size "a b" | Start Debugging | Run Without Debugging

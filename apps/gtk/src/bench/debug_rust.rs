@@ -52,8 +52,17 @@ async fn walk(app: &Rc<App>, folder: &str) -> Option<()> {
     // The line it is paused on, once its values are shown.
     let paused = || {
         let line = paused_line(&tab).filter(|_| !shown(app).2.is_empty())?;
-        let values = app.debugger.inline_values();
-        (!values.is_empty()).then(|| (line, values.join(" | ")))
+        let values = app.debugger.inline_values().into_iter();
+        // How much of a value cut short is there is the font's to say.
+        let values = values.map(|value| match value.strip_suffix('…') {
+            Some(cut) => format!(
+                "{}, …",
+                cut.rsplit_once(", ").map_or("", |(whole, _)| whole)
+            ),
+            None => value,
+        });
+        let values = values.collect::<Vec<_>>().join(" | ");
+        (!values.is_empty()).then_some((line, values))
     };
     let line = |of: &str| source.lines().position(|l| l.contains(of)).unwrap_or(0) as u32;
     app.toggle_breakpoint(&tab, line("let twice"));

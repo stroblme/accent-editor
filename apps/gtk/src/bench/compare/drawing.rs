@@ -7,7 +7,7 @@ use crate::diagram::compare::Facts;
 
 /// Open `d.drawio`'s comparison of HEAD with HEAD~1, or with `worktree:<rel>` its working tree's
 /// with the index and then with the file deleted, from a scratch repository (`diagram_repo` in
-/// `build-aux/drills.sh`), and print what the drawing shows as it opens, as Show Old Version
+/// `build-aux/drills/compare.sh`), and print what the drawing shows as it opens, as Show Old Version
 /// flips it, as `o`, `n` and `p` typed on the canvas (XTEST) and Next Change step through it, and
 /// as Show Changes and Show Drawing are let go and pressed again.
 pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
