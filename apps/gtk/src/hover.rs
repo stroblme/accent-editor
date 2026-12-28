@@ -233,6 +233,7 @@ pub(crate) async fn fixes_at(editor: Rc<dyn Editor>, pos: Pos) -> Vec<CodeAction
     vault
         .code_actions(&doc.key(), range, handed, false)
         .await
+        .inspect_err(|e| tracing::debug!("fixes for {}: {e:#}", doc.key()))
         .unwrap_or_default()
 }
 

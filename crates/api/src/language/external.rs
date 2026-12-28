@@ -684,14 +684,18 @@ impl Language for External {
     fn open(&self, rel: &str, language_id: &str, text: String) -> Result<Support> {
         let uri = self.uri(rel)?;
         self.pin(rel)?;
+        // Here before the server hears of it: what it publishes about a file not here is dropped.
+        let doc = Doc {
+            version: 1,
+            text: text.clone(),
+        };
+        locked(&self.docs).insert(rel.to_string(), doc);
         self.client.notify(
             "textDocument/didOpen",
             json!({"textDocument": {
                 "uri": uri, "languageId": language_id, "version": 1, "text": text,
             }}),
         )?;
-        let doc = Doc { version: 1, text };
-        locked(&self.docs).insert(rel.to_string(), doc);
         Ok(self.support())
     }
 

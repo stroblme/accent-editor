@@ -1055,9 +1055,13 @@ impl Languages {
                     });
                 }
             };
-            let mut support = provider.open(&rel, &language_id, text)?;
+            // Here before it is opened: what the provider says of it as it opens is asked about at
+            // once, and a question about a document not here is refused.
+            locked(&me.docs).insert(rel.clone(), (key, provider.clone(), prose));
+            let mut support = provider
+                .open(&rel, &language_id, text)
+                .inspect_err(|_| drop(locked(&me.docs).remove(&rel)))?;
             support.missing = support.missing.or(missing);
-            locked(&me.docs).insert(rel, (key, provider, prose));
             Ok(support)
         })
     }

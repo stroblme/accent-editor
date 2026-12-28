@@ -132,6 +132,13 @@ impl Notes {
             .map_err(|e| accent_core::Error::io(rel, e).into())
     }
 
+    /// Hold the note as it now stands and only then say what is wrong with it, which is asked about
+    /// at once.
+    fn hold(&self, rel: &str, text: String) {
+        locked(&self.docs).insert(rel.to_string(), text.clone());
+        self.publish(rel, &text);
+    }
+
     /// Say what is wrong with the note as it now stands. An empty list is what clears the last one.
     fn publish(&self, rel: &str, text: &str) {
         let items = or_empty("diagnose", self.diagnose(rel, text));
@@ -419,8 +426,7 @@ impl Notes {
 
 impl Language for Notes {
     fn open(&self, rel: &str, _language_id: &str, text: String) -> Result<Support> {
-        self.publish(rel, &text);
-        locked(&self.docs).insert(rel.to_string(), text);
+        self.hold(rel, text);
         // One `[` offers nothing, and nor does a `(` outside a link; `context` is what decides,
         // and it wants the second `[` or the `](` of a link's destination; in org, the second `[`
         // or a `:` in a heading's tags (`org_context`).
@@ -435,8 +441,7 @@ impl Language for Notes {
     }
 
     fn change(&self, rel: &str, text: String) -> Result<()> {
-        self.publish(rel, &text);
-        locked(&self.docs).insert(rel.to_string(), text);
+        self.hold(rel, text);
         Ok(())
     }
 
