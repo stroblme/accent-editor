@@ -526,24 +526,26 @@ impl Ended {
     }
 }
 
+/// Every host asked of so far, by authority.
+static HOSTS: Mutex<Vec<(String, Arc<Host>)>> = Mutex::new(Vec::new());
+
 /// Run `work` unless a compatible attempt completed while this caller waited.
 /// Key by host authority, not socket, so separate vault and terminal masters
 /// cannot upload over each other.
 fn once(authority: &str, ctl: &Path, quiet: bool, work: impl FnOnce() -> Result<()>) -> Result<()> {
-    static HOSTS: Mutex<Vec<(String, Arc<Host>)>> = Mutex::new(Vec::new());
-    let host = {
+    let (host, arrived) = {
         let mut hosts = locked(&HOSTS);
-        match hosts.iter().find(|(a, _)| a == authority) {
+        let host = match hosts.iter().find(|(a, _)| a == authority) {
             Some((_, host)) => host.clone(),
             None => {
                 let host = Arc::new(Host::default());
                 hosts.push((authority.to_string(), host.clone()));
                 host
             }
-        }
+        };
+        let arrived = host.ended.load(Ordering::SeqCst);
+        (host, arrived)
     };
-
-    let arrived = host.ended.load(Ordering::SeqCst);
     // A panic in `work` poisons the lock without counting an end, so the next caller simply makes
     // an attempt of its own.
     let mut last = locked(&host.last);
@@ -569,6 +571,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::tests::{BUDGET, poll_until};
 
     /// Commands on a host name the server last made ready there, not this machine's build
     /// as it is now: a rebuild since is not on the host until the next prepare puts it there.
@@ -738,9 +741,6 @@ mod tests {
         );
     }
 
-    /// Long enough for a caller spawned now to be queued behind the attempt that is running.
-    const QUEUED: Duration = Duration::from_millis(100);
-
     const CTL: &str = "/run/user/1000/accent/0123456789abcdef";
 
     type Outcome = Result<()>;
@@ -764,6 +764,17 @@ mod tests {
         });
         running.recv().unwrap();
         (release, attempt)
+    }
+
+    /// Wait for a caller to be queued behind the attempt running on `authority`: each holds the
+    /// host from the moment it notes how many attempts have ended.
+    fn queued(authority: &str) {
+        let queued = || {
+            let hosts = locked(&HOSTS);
+            let host = hosts.iter().find(|(known, _)| known == authority);
+            host.is_some_and(|(_, host)| Arc::strong_count(host) == 3)
+        };
+        assert!(poll_until(queued, BUDGET), "nobody waits for {authority}");
     }
 
     /// ssh that has ended before its input is written — refused by the host, as a lapsed login is
@@ -798,7 +809,7 @@ mod tests {
         let t = std::time::Instant::now();
         std::thread::scope(|s| {
             s.spawn(|| {
-                std::thread::sleep(QUEUED);
+                std::thread::sleep(Duration::from_millis(100));
                 stop.stop();
             });
             assert!(send(&argv, endless(), u64::MAX, &|_, _| (), &stop).is_err());
@@ -818,7 +829,7 @@ mod tests {
                     panic!("a caller that waited ran an attempt of its own")
                 })
             });
-            std::thread::sleep(QUEUED);
+            queued("a-waited-host");
             release.send(Ok(())).unwrap();
             assert_eq!(first.join().unwrap(), Ok(()));
             assert_eq!(second.join().unwrap(), Ok(()));
@@ -838,7 +849,7 @@ mod tests {
         std::thread::scope(|s| {
             let (release, quiet) = held(s, "a-quiet-host", true);
             let loud = s.spawn(|| once("a-quiet-host", ctl, false, || Ok(())));
-            std::thread::sleep(QUEUED);
+            queued("a-quiet-host");
             release
                 .send(Err(Error::Remote("no agent".to_string())))
                 .unwrap();

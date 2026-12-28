@@ -650,12 +650,11 @@ mod tests {
             command_for_test: Some(vec![
                 "python3".into(),
                 "-c".into(),
-                "import time; time.sleep(2)".into(),
+                "import time; time.sleep(60)".into(),
             ]),
         };
         let began = std::time::Instant::now();
-        // Past a pipe's 64 KiB, so the write blocks, and no more: its serialisation is timed too,
-        // and an unoptimised build's 8 MiB took 0.3 s of CPU, past the bound on a busy machine.
+        // Past a pipe's 64 KiB, so the write blocks until the child ends, a minute on.
         let result: Result<Value> = remote.call(
             "git_stage_text",
             json!(["x".repeat(1024 * 1024)]),
@@ -663,7 +662,7 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(
-            began.elapsed() < std::time::Duration::from_secs(1),
+            began.elapsed() < std::time::Duration::from_secs(30),
             "blocked for {:?}",
             began.elapsed()
         );

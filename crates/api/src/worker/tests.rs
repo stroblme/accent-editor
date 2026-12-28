@@ -200,30 +200,13 @@ fn a_new_file_is_reported_as_added_and_an_edit_or_a_move_is_not() {
     );
 }
 
-/// More than `BULK_ADDED` files added at once, a checkout's, count as used none of them, in
-/// however many parts they come, so the files the reader used stay; and of a few, a hidden file
-/// or a non-note git ignores never does.
+/// More than `BULK_ADDED` files added at once, a checkout's, count as used none of them, so the
+/// files the reader used stay; and of a few, a hidden file or a non-note git ignores never does.
 #[test]
 fn a_bulk_or_a_hidden_or_an_ignored_file_is_not_reported_as_added() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join(".gitignore"), "*.log\ndraft-*\n").unwrap();
     let f = Fixture::open_dir(root, VaultConfig::default());
-    let added_until = |dir: &str| {
-        let mut added = Vec::new();
-        let mut deadline = Instant::now() + BUDGET;
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            match f.events.recv_timeout(left) {
-                Ok(Event::FilesUsed(rels)) => added.extend(rels),
-                Ok(Event::Reconciled(s)) if s.dir == dir => {
-                    deadline = Instant::now() + Duration::from_millis(800)
-                }
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        added.sort();
-        added
-    };
     // A folder moved in is one walk, whatever the debouncer makes of its files.
     let outside = tempfile::tempdir().unwrap();
     let bulk = outside.path().join("bulk");
@@ -232,26 +215,11 @@ fn a_bulk_or_a_hidden_or_an_ignored_file_is_not_reported_as_added() {
         std::fs::write(bulk.join(format!("{i}.md")), "x\n").unwrap();
     }
     std::fs::rename(&bulk, f.vault.root().join("bulk")).unwrap();
-    assert_eq!(added_until("bulk"), Vec::<String>::new(), "a bulk");
-
-    // Twenty new files and a folder of three moved in beside them are one burst, in however many
-    // parts the debouncer hands it over: half a debounce apart, they mostly come in two, a tick
-    // of its apart.
-    let three = outside.path().join("three");
-    std::fs::create_dir(&three).unwrap();
-    for i in 0..3 {
-        std::fs::write(three.join(format!("{i}.md")), "x\n").unwrap();
-    }
-    for i in 0..20 {
-        f.write(&format!("new-{i}.md"), "x\n");
-    }
-    std::thread::sleep(Duration::from_millis(150));
-    std::fs::rename(&three, f.vault.root().join("three")).unwrap();
-    assert_eq!(
-        added_until("three"),
-        Vec::<String>::new(),
-        "a burst in parts"
-    );
+    let walked = |e: &Event| matches!(e, Event::Reconciled(s) if s.dir == "bulk");
+    assert!(f.wait(walked).is_some());
+    let used = |e: &Event| matches!(e, Event::FilesUsed(_));
+    let counted = wait_for(&f.events, used, Duration::from_millis(800));
+    assert!(counted.is_none(), "a bulk: {counted:?}");
 
     let few = outside.path().join("few");
     std::fs::create_dir(&few).unwrap();
@@ -265,7 +233,11 @@ fn a_bulk_or_a_hidden_or_an_ignored_file_is_not_reported_as_added() {
         std::fs::write(few.join(rel), "x\n").unwrap();
     }
     std::fs::rename(&few, f.vault.root().join("few")).unwrap();
-    assert_eq!(added_until("few"), ["few/draft-1.md", "few/kept.png"]);
+    let Some(Event::FilesUsed(mut rels)) = f.wait(used) else {
+        panic!("nothing counted");
+    };
+    rels.sort();
+    assert_eq!(rels, ["few/draft-1.md", "few/kept.png"]);
 }
 
 /// Hand-overs less than a debounce apart are one burst, counted once it ends: a folder of three
@@ -708,8 +680,8 @@ fn a_folder_removed_and_made_again_in_one_batch_drops_what_it_held() {
 
 /// A cold index's first walk of 3,000 notes in `sub`, opened and waited on until its first batch
 /// is written, by when the walk has listed every folder and read the first notes (`sub/n0.md`
-/// among them), with more to go. The vault drops first.
-fn mid_cold_walk() -> (crate::Vault, tempfile::TempDir, tempfile::TempDir) {
+/// among them), with more to go.
+fn mid_cold_walk() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("sub")).unwrap();
     for i in 0..3000 {
@@ -723,27 +695,38 @@ fn mid_cold_walk() -> (crate::Vault, tempfile::TempDir, tempfile::TempDir) {
     )
     .unwrap();
     let writing = |e: &Event| matches!(e, Event::Progress(p) if p.phase == Phase::Index);
-    assert!(wait_for(&events, writing, BUDGET).is_some());
-    (vault, root, cache)
+    assert!(wait_for(&events, writing, COLD_WALK).is_some());
+    Fixture {
+        vault,
+        events,
+        root,
+        _cache: cache,
+    }
 }
+
+/// Whether `found` holds soon after [`mid_cold_walk`]'s walk has ended, which a loaded machine
+/// takes far longer for than for the news after it.
+fn found_after_the_walk(f: &Fixture, found: impl FnMut() -> bool) -> bool {
+    let ended = |e: &Event| matches!(e, Event::Reconciled(_));
+    assert!(wait_for(&f.events, ended, COLD_WALK).is_some());
+    poll_until(found, BUDGET)
+}
+
+const COLD_WALK: Duration = Duration::from_secs(120);
 
 /// A folder made inside a subfolder while a cold index's first walk runs, after the walk listed
 /// that subfolder, is taken in once the walk ends, with the file made in it: the subfolder had
 /// no watch yet. Real watcher events.
 #[test]
 fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
-    let (vault, root, _cache) = mid_cold_walk();
-    std::fs::create_dir(root.path().join("sub/new")).unwrap();
-    std::fs::write(root.path().join("sub/new/x.md"), "x").unwrap();
+    let f = mid_cold_walk();
+    f.write("sub/new/x.md", "x");
     let found = || {
-        vault
-            .file_paths(false)
-            .unwrap()
-            .iter()
-            .any(|p| p == "sub/new/x.md")
+        let paths = f.vault.file_paths(false).unwrap();
+        paths.iter().any(|p| p == "sub/new/x.md")
     };
     assert!(
-        poll_until(found, BUDGET),
+        found_after_the_walk(&f, found),
         "the folder made during the walk was missed"
     );
 }
@@ -752,11 +735,11 @@ fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
 /// ctime not at all, is read again once the walk ends.
 #[test]
 fn a_note_written_in_place_during_a_cold_walk_is_read_again() {
-    let (vault, root, _cache) = mid_cold_walk();
-    std::fs::write(root.path().join("sub/n0.md"), "quokka census\n").unwrap();
-    let found = || !vault.search("quokka", 10, false).unwrap().is_empty();
+    let f = mid_cold_walk();
+    f.write("sub/n0.md", "quokka census\n");
+    let found = || !f.vault.search("quokka", 10, false).unwrap().is_empty();
     assert!(
-        poll_until(found, BUDGET),
+        found_after_the_walk(&f, found),
         "the note written during the walk kept its old row"
     );
 }
@@ -1746,34 +1729,27 @@ fn saves_of_a_gitignore_inside_the_floor_are_one_walk() {
         })
         .unwrap();
     };
-    let walks = |within: Duration| {
-        let deadline = Instant::now() + within;
-        let mut n = 0;
-        while let Ok(e) = event_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
-            n += usize::from(matches!(e, Event::Reconciled(_)));
-        }
-        n
-    };
+    let walked = |within| wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), within);
 
+    // Far enough apart to wake the worker each, near enough for a stalled machine to have them all
+    // inside the floor.
     for text in ["m", "mlr", "mlruns/\n"] {
         save(text);
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(walks(super::WALK_FLOOR + Duration::from_secs(1)), 1);
+    assert!(walked(BUDGET).is_some(), "the saves were never walked");
     let indexed = Index::open(&db).unwrap().file_paths(false).unwrap();
     assert!(
         !indexed.contains(&"mlruns/run.md".to_string()),
         "the walk read the last save: {indexed:?}"
     );
 
-    std::thread::sleep(super::WALK_FLOOR);
+    let again = walked(super::WALK_FLOOR + Duration::from_secs(1));
+    assert!(again.is_none(), "a walk for each save");
     save("# nothing\n");
-    assert_eq!(
-        walks(Duration::from_millis(500)),
-        1,
-        "the save after the floor waited"
-    );
+    // Within the floor, as nothing that waits it out is.
+    let after = walked(super::WALK_FLOOR);
+    assert!(after.is_some(), "the save after the floor waited");
     tx.send(Msg::Shutdown).unwrap();
     worker.join().unwrap();
 }

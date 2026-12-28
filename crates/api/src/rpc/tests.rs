@@ -1609,7 +1609,7 @@ fn a_slow_index_open_keeps_the_hello_waiting() {
     let (client_in, mut server_out) = std::io::pipe().unwrap();
     let server = std::thread::spawn(move || {
         let open = move || {
-            std::thread::sleep(Duration::from_millis(2500));
+            std::thread::sleep(Duration::from_secs(6));
             Local::open_at(&at, &db, VaultConfig::default())
         };
         let (vault, events) = opening(&mut server_out, open).unwrap().unwrap();
@@ -1626,7 +1626,7 @@ fn a_slow_index_open_keeps_the_hello_waiting() {
         "hello",
         json!([VaultConfig::default(), true, true]),
         &Mutex::new(None),
-        Duration::from_millis(1500),
+        Duration::from_secs(5),
     );
     assert!(hello.is_ok(), "{hello:?}");
     assert!(
@@ -1651,9 +1651,9 @@ fn a_window_gone_while_the_index_opens_ends_the_server() {
         }
     }
     let t = Instant::now();
-    let opened = opening(&mut Gone, || std::thread::sleep(Duration::from_secs(3)));
+    let opened = opening(&mut Gone, || std::thread::sleep(Duration::from_secs(60)));
     assert!(matches!(opened, Err(Error::Lost(_))), "{opened:?}");
-    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(t.elapsed() < Duration::from_secs(30));
 }
 
 /// A round trip past `SLOW` is said once it has stayed there for `SLOW_FOR`, and unsaid at the
