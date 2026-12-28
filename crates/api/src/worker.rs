@@ -1379,12 +1379,13 @@ impl Worker {
     }
 
     /// Whether a file added at `rel` counts as used: not a hidden one (a dot name, or one inside
-    /// a dot folder, as an editor's swap file), nor SyncTeX's `main.synctex(busy)` a TeX build
-    /// writes and renames, a conflict copy, or a file git ignores that is no note, which
-    /// `Index::recent_files` leaves out too.
+    /// a dot folder, as an editor's swap file) or an editor's backup (`Note.md~`), nor SyncTeX's
+    /// `main.synctex(busy)` a TeX build writes and renames, a conflict copy, or a file git ignores
+    /// that is no note, which `Index::recent_files` leaves out too.
     fn counts(&self, rel: &str) -> bool {
         !rel.split('/').any(|part| part.starts_with('.'))
             && !rel.ends_with("(busy)")
+            && !rel.ends_with('~')
             && conflict_original_rel(rel).is_none()
             && (is_note(rel) || !walk::ignored_file(&self.root, rel))
     }

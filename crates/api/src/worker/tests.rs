@@ -1185,6 +1185,39 @@ fn a_conflict_copy_emits_conflict_and_stays_out_of_search() {
     );
 }
 
+/// A note renamed away and written anew is still the note, its tab staying with it: Emacs makes
+/// its backup so, and Syncthing its conflict copy of what it is about to replace, which is told
+/// as any other. Depends on real inotify events.
+#[test]
+fn a_note_renamed_to_make_room_for_its_new_version_stays_the_note() {
+    for aside in ["Note.md~", CONFLICT] {
+        let f = Fixture::open(VaultConfig::default());
+        f.write("Note.md", "one");
+        assert!(f.wait(|e| matches!(e, Event::FilesUsed(_))).is_some());
+
+        let at = |rel: &str| f.vault.root().join(rel);
+        std::fs::rename(at("Note.md"), at(aside)).unwrap();
+        f.write(".syncthing.Note.md.tmp", "two");
+        std::fs::rename(at(".syncthing.Note.md.tmp"), at("Note.md")).unwrap();
+
+        let mut told = Vec::new();
+        let ended = |e: &Event| matches!(e, Event::DirsChanged(_));
+        while !told.last().is_some_and(ended) {
+            told.push(f.events.recv_timeout(BUDGET).unwrap());
+        }
+        let told = |pred: fn(&Event) -> bool| told.iter().any(pred);
+        assert!(told(
+            |e| matches!(e, Event::FileChanged(rel) if rel == "Note.md")
+        ));
+        assert!(!told(|e| matches!(e, Event::FileRenamed { .. })), "{aside}");
+        let conflict =
+            |e: &Event| matches!(e, Event::Conflict { original, .. } if original == "Note.md");
+        assert_eq!(told(conflict), aside == CONFLICT);
+        let used = |e: &Event| matches!(e, Event::FilesUsed(_));
+        assert!(wait_for(&f.events, used, Duration::from_secs(1)).is_none());
+    }
+}
+
 /// Verify temp-plus-rename `Remove`/`Create` events do not report a note
 /// removed while it remains on disk, which would close its tab.
 #[test]

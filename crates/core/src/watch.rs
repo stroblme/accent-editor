@@ -6,6 +6,7 @@
 //! macOS has one FSEvents stream over the root that reports the same ([`fsevents`]).
 
 use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -418,6 +419,14 @@ fn appeared(path: &Path) -> VaultEvent {
     }
 }
 
+/// Whether a file renamed `from` → `to` made room for another that has its name now, which is no
+/// move of the note a tab shows: Emacs makes its backup so, and Syncthing its conflict copy of
+/// what it replaces. Not where the two names are one file's, on a filesystem that ignores case.
+fn remade(from: &Path, to: &Path) -> bool {
+    let id = |path: &Path| path.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
+    id(from).is_some_and(|now| Some(now) != id(to))
+}
+
 /// Map one debounced notify event to zero or more vault events.
 fn classify(ev: &notify::Event) -> Vec<VaultEvent> {
     if ev.need_rescan() {
@@ -444,6 +453,9 @@ fn classify(ev: &notify::Event) -> Vec<VaultEvent> {
         EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if ev.paths.len() == 2 => {
             let (from, to) = (&ev.paths[0], &ev.paths[1]);
             match (ignored(from), ignored(to)) {
+                (false, false) if remade(from, to) => {
+                    vec![VaultEvent::Removed(from.clone()), appeared(to)]
+                }
                 (false, false) => vec![VaultEvent::Renamed {
                     from: from.clone(),
                     to: to.clone(),
