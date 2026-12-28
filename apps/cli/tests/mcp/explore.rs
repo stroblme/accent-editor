@@ -308,6 +308,8 @@ fn explore_says_where_a_name_nothing_declares_is_written() {
          std::env::var(\"APP_DRILL\");\n}\n",
     )
     .unwrap();
+    let other = "struct Shelf;\n\nimpl Shelf {\n    fn restock(&self) {}\n}\n";
+    std::fs::write(scratch.dir.join("vault/shelf.rs"), other).unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
     for (query, is) in [
@@ -328,6 +330,15 @@ fn explore_says_where_a_name_nothing_declares_is_written() {
         let said = c.call("explore", json!({ "query": query })).0.remove(0);
         assert!(said.contains(is), "{is:?} not in {said}");
         assert!(said.contains("### `lib.rs`"), "{said}");
+    }
+    // A method its type does not have is answered with those that have its name.
+    let said = c.call("explore", json!({"query": "App::restock"}));
+    let answer = &said.0[0];
+    for is in [
+        "Nothing is declared as `App::restock`.\n",
+        "- `Shelf::restock` method (shelf.rs:4)",
+    ] {
+        assert!(answer.contains(is), "{is:?} not in {answer}");
     }
     c.close();
 }

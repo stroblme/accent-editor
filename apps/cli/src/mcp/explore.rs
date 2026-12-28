@@ -621,7 +621,10 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                     match (few(places), few(longer)) {
                         (Some(places), _) => q.said.push(format!("`{token}` is {is}{places}.")),
                         (_, Some(longer)) => q.said.push(format!("`{token}` begins {longer}.")),
-                        _ => undeclared.push(token),
+                        _ => {
+                            undeclared.push(token);
+                            q.names.extend(names::elsewhere(s, token)?);
+                        }
                     }
                     written.extend(at.into_iter().map(|w| (w.rel, Some(w.line))));
                 }
@@ -630,7 +633,9 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
         } else if token.contains('/') && named_file(token) {
             unfound.push(token);
         }
-        plain |= said(token) && !USES.contains(&token) && q.names.iter().all(|n| n.token != token);
+        let whole = |rest: &str| rest.is_empty() || rest.ends_with([':', '.']);
+        let named = |n: &Name| token.strip_suffix(n.token.as_str()).is_some_and(whole);
+        plain |= said(token) && !USES.contains(&token) && !q.names.iter().any(named);
         // `Index::backlinks` is searched for as its two words.
         for part in token.split("::").flat_map(|p| p.split('.')) {
             let word = match codey(token) || USES.contains(&part) {

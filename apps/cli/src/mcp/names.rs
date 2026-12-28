@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use accent_api::{CodeSymbol, SymbolKind};
 use accent_core::code::{self, Lang};
 
+use super::graph::closeness;
 use super::{Shared, fail};
 
 /// Files asked of the index for one name or path tail, and declarations of one name.
@@ -194,6 +195,30 @@ fn types(s: &Shared, before: &[&str]) -> Result<Vec<CodeSymbol>, String> {
     let mut found = s.vault.symbols_named(&ty, "", DECLARED).map_err(fail)?;
     found.retain(|c| under(before, &c.rel_path) && s.shown(&c.rel_path));
     Ok(found)
+}
+
+/// The declarations called what `name` ends in, where the type before it has none of that name:
+/// each `rename` for `Index::rename`, those nearest the type first.
+pub(super) fn elsewhere(s: &Shared, name: &str) -> Result<Option<Name>, String> {
+    let parts: Vec<&str> = name.split([':', '.']).filter(|p| !p.is_empty()).collect();
+    let Some((bare, before)) = parts.split_last() else {
+        return Ok(None);
+    };
+    let types = types(s, before)?;
+    let Named::Declared(mut found) = find(s, bare, true)? else {
+        return Ok(None);
+    };
+    let near = |c: &CodeSymbol| {
+        let to = types.iter().map(|t| closeness(&t.rel_path, &c.rel_path));
+        to.fold(0.0, f64::max)
+    };
+    found.sort_by(|a, b| near(b).total_cmp(&near(a)));
+    Ok((!types.is_empty()).then(|| Name {
+        token: bare.to_string(),
+        close: found.len(),
+        found,
+        weak: false,
+    }))
 }
 
 /// Where a name nothing declares is written, and the type it is a field of there.
