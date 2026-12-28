@@ -147,23 +147,12 @@ glib::wrapper! {
 
 impl Minimap {
     /// A map of `view`, following its buffer and whichever vertical adjustment it has; a wheel
-    /// over it eases the view's scroll by `wheel`. While `cover`, a bar laid over the view's top
-    /// (the sticky title), shows, the page starts under it, and so does the map.
-    pub fn new(
-        view: &sourceview5::View,
-        cover: &impl IsA<gtk::Widget>,
-        wheel: crate::widgets::Wheel,
-    ) -> Self {
+    /// over it eases the view's scroll by `wheel`.
+    pub fn new(view: &sourceview5::View, wheel: crate::widgets::Wheel) -> Self {
         let map: Self = glib::Object::builder()
             .property("accessible-role", gtk::AccessibleRole::Presentation)
             .build();
         let _ = map.imp().eased.set(wheel);
-        map.imp().cover.set(Some(cover.upcast_ref()));
-        cover.connect_visible_notify(glib::clone!(
-            #[weak]
-            map,
-            move |_| map.queue_draw()
-        ));
         map.imp().attach(view);
         map
     }
@@ -489,19 +478,13 @@ impl imp::Minimap {
             band,
             pace,
         }));
-        // Nothing above the rule under the cover, which is where the page starts while it shows,
-        // nor on the line the scroller draws across the map at an edge with more of the page
+        // Nothing on the line the scroller draws across the map at an edge with more of the page
         // beyond it, which GTK draws while the value falls short of that end.
-        let cover = self
-            .cover
-            .upgrade()
-            .filter(|cover| cover.is_visible())
-            .map_or(0.0, |cover| f64::from(cover.height()));
         let (above, below) = view.vadjustment().map_or((false, false), |a| {
             (a.value() > a.lower(), a.value() < a.upper() - a.page_size())
         });
         let line = |drawn: bool| if drawn { 1.0 } else { 0.0 };
-        let (start, end) = (cover.max(line(above)), height - line(below));
+        let (start, end) = (line(above), height - line(below));
         snapshot.push_clip(&rect(0.0, start, width, (end - start).max(0.0)));
         if total > 0.0 {
             let lines = model.line_at_row(offset).0..model.line_at_row(offset + rows).0 + 1;
@@ -893,8 +876,6 @@ mod imp {
     #[derive(Default)]
     pub struct Minimap {
         pub view: glib::WeakRef<sourceview5::View>,
-        /// The bar over the view's top, under which the map starts while it shows.
-        pub cover: glib::WeakRef<gtk::Widget>,
         pub model: RefCell<Model>,
         /// A texture per [`CHUNK`] lines, `None` until it is drawn again.
         pub chunks: RefCell<Vec<Option<gsk::RenderNode>>>,

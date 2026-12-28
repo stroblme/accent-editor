@@ -945,9 +945,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Once the document is taller than the map, the map scrolls itself in step with the band, which then runs from its top to its bottom as the view goes from the first screen to the last.
   A comparison or a merge hides it, since their columns have no room to spare, and the scrollbar stands in until the editor is alone again.
   It rests at 55 % and comes up to full strength under the pointer and while its band is held, on the chrome's fade, so the text stays in front until the map is reached for (user decision 2026-11-03).
-  It runs between the page's rules, from the one under a pinned sticky title, else the one above the page, down to the status bar's, and a document shorter than the map is drawn from its top.
+  It runs between the page's rules, from the one above the page down to the status bar's, and a document shorter than the map is drawn from its top.
   It lies over the end of the page, so those rules run across the map as they run across the text, which keeps clear of it.
-  The sticky title's rule cuts the map without moving it, so a title coming and going as a code tab scrolls does not shake it.
+  A sticky title's bar ends at the map's left edge, its rule 6 px short of it, so the map always has its full height, and nothing on it is hidden or moves as a title comes and goes (user decision 2026-12-28).
   GtkSourceMap, which it replaced, painted no band on GTK 4.22, laid the whole document out a second time and followed the adjustment its view had when it was set.
 - **Git's conflict markers are decorated as VS Code decorates them**, in every text tab: a block's current side tinted green and its incoming side blue, each marker line more strongly than its side, a diff3 base grey and `=======` bare.
   Accept Current, Accept Incoming and Accept Both sit in a band the `<<<<<<<` line is given above itself, the comparison's `.osd` row of buttons, and each replaces the block with what it keeps as one undo step.

@@ -1456,7 +1456,8 @@ drill_outline_hover() {
 # the view, with the heading up then or only once the caret's line is at the top, Up onto the line
 # under the heading and a held Up past the top of the view, with GTK's scroll animations off and
 # on, the held Up clear on every frame while they are off. Page Up keeps the caret where it was on
-# screen, and an edit not typed leaves the view where it was (DESIGN.md, Editor).
+# screen, and an edit not typed leaves the view where it was. The minimap beside the heading is
+# drawn whole, the heading's bar ending where it starts (DESIGN.md, Editor).
 drill_sticky() {
 	# GTK applied a key's scroll in the paint, warning of the scrollbar and the title drawn without
 	# an allocation, in about half the runs.
@@ -1472,7 +1473,9 @@ drill_sticky() {
 	grep -q '^bench sticky held animate=false hidden=0 ' "$dir/sticky" &&
 		grep -q '^bench sticky unpinned animate=false before=false ' "$dir/sticky" &&
 		grep -q '^bench sticky page moved=true kept=true ' "$dir/sticky" &&
-		grep -qx 'bench sticky edit scrolled=false' "$dir/sticky" || { cat "$dir/sticky"; return 1; }
+		grep -qx 'bench sticky edit scrolled=false' "$dir/sticky" &&
+		grep -q '^bench sticky map whole=true under_title=true ' "$dir/sticky" ||
+		{ cat "$dir/sticky"; return 1; }
 }
 
 # A zoom while the view still coasts from a fling, whose offset GTK writes every frame in the pixels

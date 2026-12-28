@@ -4,8 +4,9 @@
 //! under the heading and Up held past the top of the view each end with the caret's line clear
 //! of the heading (`clear=`), a held Up on every frame while animations are off (`hidden=`
 //! counts the frames it was not). Page Up keeps the caret where it was on
-//! screen, and an edit that was not typed leaves the view where it was. Writes `Sticky.md` into
-//! the vault, a scratch one.
+//! screen, and an edit that was not typed leaves the view where it was. With the minimap on, its
+//! band near the top while the heading is up is drawn from its top edge, and the heading's bar
+//! ends where the map starts (`map`). Writes `Sticky.md` into the vault, a scratch one.
 
 use super::*;
 
@@ -59,6 +60,7 @@ pub(super) fn bench_sticky(app: &Rc<App>) {
         }
         page(&tab).await;
         edit(&tab).await;
+        map(&app, &tab).await;
         bench_quit(&app);
     });
 }
@@ -165,6 +167,43 @@ async fn edit(tab: &Rc<Tab>) {
     tab.buffer.insert(&mut at, "y");
     rest(tab).await;
     println!("bench sticky edit scrolled={}", scrolled(tab) != value);
+}
+
+/// The minimap on and the view a few lines into the first section, so the map's band starts above
+/// the end of the heading's bar: the band's top against the first row drawn from there down in the
+/// middle of the map (`drawn=`), and how far the bar reaches over the map (`over=`), in pixels.
+async fn map(app: &Rc<App>, tab: &Rc<Tab>) {
+    tab.set_minimap(true);
+    // The keys typed before faded it out with the chrome.
+    app.show_chrome();
+    glib::timeout_future(Duration::from_millis(300)).await;
+    top_at(tab, 3).await;
+    let map = tab.minimap().downcast_ref::<crate::minimap::Minimap>();
+    let (Some(map), Some(title)) = (map, tab.title_on_map()) else {
+        return println!("bench sticky map none");
+    };
+    let top = map.band_px().map_or(f64::NAN, |(top, _)| top.ceil());
+    let drawn = drawn_from(map, top as usize);
+    let (over, end) = (title.x() + title.width(), title.y() + title.height());
+    println!(
+        "bench sticky map whole={} under_title={} band={top} drawn={drawn:?} over={over}",
+        drawn == Some(top as usize) && over == 0.0,
+        top < f64::from(end)
+    );
+}
+
+/// The first row of `map` from `top` down with anything drawn in its middle.
+fn drawn_from(map: &crate::minimap::Minimap, top: usize) -> Option<usize> {
+    let (w, h) = (map.width() as usize, map.height() as usize);
+    let snapshot = gtk::Snapshot::new();
+    gtk::WidgetPaintable::new(Some(map)).snapshot(&snapshot, w as f64, h as f64);
+    let (node, renderer) = (snapshot.to_node()?, map.native()?.renderer()?);
+    let shown = graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let mut pixels = vec![0; w * h * 4];
+    renderer
+        .render_texture(&node, Some(&shown))
+        .download(&mut pixels, w * 4);
+    (top..h).find(|y| pixels[(y * w + w / 2) * 4..][..4] != [0; 4])
 }
 
 fn caret_at(tab: &Tab, line: i32) {

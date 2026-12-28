@@ -561,6 +561,14 @@ impl Tab {
         Some((self.sticky.text().to_string(), top, end))
     }
 
+    /// The sticky title's bar while it is up, in the minimap's pixels. Only `ACCENT_BENCH_STICKY`
+    /// reads it.
+    #[cfg(feature = "bench")]
+    pub fn title_on_map(&self) -> Option<gtk::graphene::Rect> {
+        let up = self.sticky_bar.is_visible();
+        up.then(|| self.sticky_bar.compute_bounds(&self.map))?
+    }
+
     /// Which line the gutter drew the caret's highlight on when it last painted, 0-based. Beside
     /// the caret's own line this says whether the column is following it; `ACCENT_BENCH_DIAG`
     /// prints the pair.
@@ -594,7 +602,7 @@ impl Tab {
         let map = if on { crate::minimap::WIDTH } else { 0 };
         self.clamp.set_margin_end(map);
         self.width.set_margin_end(map);
-        self.sticky.set_margin_end(GUTTER + map);
+        self.sticky_bar.set_margin_end(map);
         self.scroller.hscrollbar().set_margin_end(map);
     }
 
