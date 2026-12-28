@@ -197,30 +197,70 @@ fn decls(lang: Lang, masked: &str, text: &str) -> Vec<Decl> {
     out
 }
 
-/// The Rust test 0-based `line` of `text` is in, an attribute of it included, by its path in the
-/// file as `cargo test` names it: `tests::adds`.
-pub fn rust_test(text: &str, line: u32) -> Option<String> {
-    let masked = mask(Lang::Rust, text);
+/// A Rust test by its `path` in the file, as `cargo test` names it (`tests::adds`), on 0-based
+/// `lines`, its attributes included. One of rstest's with `cases` is no test itself: each case is
+/// one, named under its path (`tests::adds::case_1`).
+pub struct RustTest {
+    pub path: String,
+    pub lines: Range<u32>,
+    pub cases: bool,
+}
+
+/// The tests of a Rust file, in their order.
+pub fn rust_tests(text: &str) -> Vec<RustTest> {
+    static CASES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"#\[(?:[\w:]+::)?(?:case|values|files)\b").expect("a valid regex")
+    });
+    let masked = plain_attributes(&mask(Lang::Rust, text));
     let decls = decls(Lang::Rust, &masked, text);
-    let marked = |d: &&Decl| {
-        if d.kind != SymbolKind::Function {
-            return false;
-        }
+    let test = |d: &Decl| {
         // Its attributes follow what the declaration before it ends with.
         let before = &masked[..d.range.start];
         let head = before.rfind(['{', '}', ';']).map_or(0, |at| at + 1);
         let blank = before[head..].len() - before[head..].trim_start().len();
         let first = masked[..head + blank].matches('\n').count() as u32;
         let body = masked[d.range.start..].find('{').unwrap_or_default();
-        (first..d.end_line).contains(&line)
-            && RUST_TEST.is_match(&masked[head..d.range.start + body])
+        let head = &masked[head..d.range.start + body];
+        if d.kind != SymbolKind::Function || !RUST_TEST.is_match(head) {
+            return None;
+        }
+        let modules = decls
+            .iter()
+            .filter(|m| m.kind == SymbolKind::Module && m.range.contains(&d.range.start));
+        let path: Vec<&str> = modules.chain([d]).map(|d| d.name.as_str()).collect();
+        Some(RustTest {
+            path: path.join("::"),
+            lines: first..d.end_line,
+            cases: CASES.is_match(head),
+        })
     };
-    let test = decls.iter().rfind(marked)?;
-    let modules = decls
-        .iter()
-        .filter(|m| m.kind == SymbolKind::Module && m.range.contains(&test.range.start));
-    let path: Vec<&str> = modules.chain([test]).map(|d| d.name.as_str()).collect();
-    Some(path.join("::"))
+    decls.iter().filter_map(test).collect()
+}
+
+/// The path of the Rust test 0-based `line` of `text` is in.
+pub fn rust_test(text: &str, line: u32) -> Option<String> {
+    let mut tests = rust_tests(text).into_iter();
+    Some(tests.rfind(|test| test.lines.contains(&line))?.path)
+}
+
+/// `masked`, as [`mask`] leaves Rust, with the `{`, `}` and `;` inside its attributes blanked too:
+/// those of `#[case(Point { x: 1 }, [0; 3])]` end no declaration.
+fn plain_attributes(masked: &str) -> String {
+    // The brackets open in the attribute being read, none outside one.
+    let (mut open, mut before) = (0, ' ');
+    let plain = masked.chars().map(|c| {
+        match c {
+            '[' if open > 0 || before == '#' => open += 1,
+            ']' if open > 0 => open -= 1,
+            _ => {}
+        }
+        before = c;
+        match c {
+            '{' | '}' | ';' if open > 0 => ' ',
+            _ => c,
+        }
+    });
+    plain.collect()
 }
 
 /// Where the stretch `within` of `masked`, as [`mask`] leaves it, calls a name — `name(`,

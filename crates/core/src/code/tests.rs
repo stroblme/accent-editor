@@ -154,6 +154,20 @@ mod tests {
         #[tokio::test(flavor = "multi_thread")]
         async fn waits() {}
     }
+
+    #[rstest]
+    #[case(Point { x: 1 }, [0; 3])]
+    fn placed(#[case] at: Point, #[case] by: [u8; 3]) {
+        assert!(at.x > by.len());
+    }
+
+    #[rstest]
+    fn valued(#[values(Point { x: 1 }, Point { x: 2 })] at: Point) {
+        assert!(at.x > 0);
+    }
+
+    #[rstest]
+    fn alone() {}
 }
 "##;
     let at = |of: &str| {
@@ -174,6 +188,16 @@ mod tests {
     assert_eq!(at("fn helper"), None);
     assert_eq!(at("#[tokio").as_deref(), Some("tests::slow::waits"));
     assert_eq!(at("async fn").as_deref(), Some("tests::slow::waits"));
+    for line in ["#[case(Point", "fn placed", "by.len()"] {
+        assert_eq!(at(line).as_deref(), Some("tests::placed"), "{line}");
+    }
+    for line in ["fn valued", "at.x > 0"] {
+        assert_eq!(at(line).as_deref(), Some("tests::valued"), "{line}");
+    }
+    assert_eq!(at("fn alone").as_deref(), Some("tests::alone"));
+    let tests = rust_tests(text).into_iter();
+    let cases: Vec<String> = tests.filter(|t| t.cases).map(|t| t.path).collect();
+    assert_eq!(cases, ["tests::placed", "tests::valued"]);
 }
 
 #[test]

@@ -249,10 +249,18 @@ pub(super) async fn command(file: &Path, test: Option<&str>) -> Result<super::Co
     let mut args = vec![cargo.as_std().get_program().to_string_lossy().into_owned()];
     args.extend([program.command, "--package", &program.package].map(String::from));
     args.extend(programs.iter().flat_map(|p| p.select.clone()));
-    if test.is_some() {
+    if let Some(test) = test {
+        // rstest names each case under the test's path, which `--exact` would find none by. Asked
+        // of cargo as a session asks, that would be a build before the terminal shows one.
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let mut tests = accent_core::code::rust_tests(&text).into_iter();
+        let cases = tests.any(|t| t.path == test && t.cases);
         args.push("--".to_string());
-        args.extend(programs.iter().filter_map(|p| p.test.clone()));
-        args.extend(ONE.map(String::from));
+        for name in programs.iter().filter_map(|p| p.test.clone()) {
+            args.push(if cases { name + "::" } else { name });
+        }
+        let how = ONE.into_iter().filter(|flag| !cases || *flag != "--exact");
+        args.extend(how.map(String::from));
     }
     Ok(super::Command {
         args,
@@ -468,6 +476,26 @@ mod tests {
         package["targets"] = json!([package["targets"][0]]);
         let none = of(&package, "src/lib.rs").unwrap_err();
         assert!(none.contains("has no program"), "{none}");
+    }
+
+    /// Without rstest, whose `#[case]` is all that is read of it here.
+    #[test]
+    fn a_test_run_without_its_debugger_is_named_with_its_cases() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = "[package]\nname = \"demo\"\nedition = \"2024\"\n[workspace]\n";
+        std::fs::write(root.path().join("Cargo.toml"), manifest).unwrap();
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        let file = root.path().join("src/lib.rs");
+        let source = "mod tests {\n    #[rstest]\n    #[case(1)]\n    fn cased(#[case] n: i32) {}\n\n    #[rstest]\n    fn alone() {}\n}\n";
+        std::fs::write(&file, source).unwrap();
+        let told = |test: &str| {
+            let command = accent_lsp::runtime().block_on(command(&file, Some(test)));
+            let args = command.unwrap().args;
+            let at = args.iter().position(|arg| arg == "--").unwrap();
+            args[at + 1..].join(" ")
+        };
+        assert_eq!(told("tests::cased"), "tests::cased:: --nocapture");
+        assert_eq!(told("tests::alone"), "tests::alone --exact --nocapture");
     }
 
     /// The next of session `id`'s news that `want` takes.
