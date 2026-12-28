@@ -110,6 +110,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - A web address pasted over a selection makes the link the desktop makes, in one Undo step (DESIGN.md, Editing).
 - Paste writes formatted text another app copied beside its plain text, a browser's or an office suite's, as the note's Markdown or org, as the desktop's `Ctrl+V` does (DESIGN.md, Editing).
   The plain text goes in where the HTML marks nothing, in a code block, the front matter or a table row, in a file that is no note, and where text is dropped.
+  Paste as Plain Text puts the text in as it is, from the end of the text menu while the clipboard holds formatted text and with `Ctrl+Shift+V` at any time.
 
 ### PDF
 

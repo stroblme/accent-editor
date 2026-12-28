@@ -1,5 +1,7 @@
 package io.github.stroblme.accent.ui
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -15,6 +17,8 @@ import android.webkit.WebView.HitTestResult
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.OutputTransformation
@@ -26,7 +30,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -648,11 +660,24 @@ document.addEventListener('DOMContentLoaded', function () {
 private fun Editor(model: VaultModel, rel: String) {
     val colors = MaterialTheme.colorScheme
     val styling = remember(colors, rel) { Styling(colors.onSurface, colors.primary, colors.onSurfaceVariant, rel) }
-    val paste = remember(model.buffer, rel) { NotePaste(model.buffer, rel) }
+    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
+    val paste = remember(model.buffer, rel) { NotePaste(model.buffer, rel, clipboard) }
+    val asPlainText = stringResource(android.R.string.paste_as_plain_text)
 
     BasicTextField(
         state = model.buffer,
         modifier = Modifier.contentReceiver(paste)
+            .appendTextContextMenuComponents {
+                if (paste.formatted()) item(android.R.id.pasteAsPlainText, asPlainText) {
+                    paste.plain()
+                    close()
+                }
+            }
+            .onPreviewKeyEvent {
+                val plain = it.key == Key.V && it.isCtrlPressed && it.isShiftPressed
+                if (plain && it.type == KeyEventType.KeyDown) paste.plain()
+                plain
+            }
             .fillMaxSize().padding(horizontal = Gutter).verticalScroll(rememberScrollState()),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
@@ -667,7 +692,22 @@ private fun Editor(model: VaultModel, rel: String) {
  * field, which pastes its plain text: another clipboard, a drop and whatever a keyboard sends.
  */
 @OptIn(ExperimentalFoundationApi::class)
-private class NotePaste(private val buffer: TextFieldState, private val rel: String) : ReceiveContentListener {
+private class NotePaste(
+    private val buffer: TextFieldState,
+    private val rel: String,
+    private val clipboard: ClipboardManager,
+) : ReceiveContentListener {
+    /** Whether the clipboard holds formatted text, asked without reading it, which Android tells the reader of. */
+    fun formatted(): Boolean =
+        clipboard.primaryClipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) == true
+
+    /** Paste as Plain Text: the clipboard's text as it is, joined as the field joins several. */
+    fun plain() {
+        val clip = clipboard.primaryClip ?: return
+        val texts = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text }
+        buffer.pasteOver { _, _ -> texts.joinToString("\n").ifEmpty { null } }
+    }
+
     override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
         val item = transferableContent.clipEntry.clipData.takeIf {
             transferableContent.source == TransferableContent.Source.Clipboard && it.itemCount == 1
