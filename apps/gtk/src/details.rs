@@ -100,7 +100,7 @@ impl App {
             let asked = key.clone();
             let etag = work::off_thread("stat", move || match vault {
                 Some(vault) => vault.stat(&asked).ok().flatten(),
-                None => Etag::of(Path::new(&asked)).ok(),
+                None => Etag::of(&doc::loose_path(&asked)).ok(),
             })
             .await
             .flatten();

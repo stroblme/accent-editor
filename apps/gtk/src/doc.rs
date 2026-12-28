@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use accent_api::kernel;
 use accent_core::path::{FileType, file_type};
 use gtk::gio;
 
@@ -295,6 +296,16 @@ pub fn host_file_key(path: &str) -> Option<String> {
 pub fn host_file_path(key: &str) -> Option<&str> {
     let path = key.strip_prefix("host-file:")?;
     Path::new(path).is_absolute().then_some(path)
+}
+
+/// Where this app reads the local loose file `key`: text in the host's `/usr`, which a language
+/// server or a shell there names, below `/run/host` in the Flatpak, the key keeping the host's
+/// name for it. A PDF or an image, which may be written at its path, is left there.
+pub fn loose_path(key: &str) -> PathBuf {
+    match kind_of(key) {
+        Kind::Note | Kind::Text => kernel::on_host(kernel::host_root(), key),
+        _ => PathBuf::from(key),
+    }
 }
 
 /// Return the final path segment used as the tab title.

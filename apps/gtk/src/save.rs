@@ -274,6 +274,11 @@ impl App {
                 },
                 (Some(vault), Over::File(expected)) => vault.save(&rel, text, expected),
                 (Some(vault), Over::Nothing) => vault.save_new(&rel, text),
+                // The host's own `/usr`, which the Flatpak only reads.
+                (None, _) if path.starts_with(accent_api::kernel::HOST) => {
+                    let refused = std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem);
+                    Err(Core::io(path.display(), refused).into())
+                }
                 (None, Over::File(expected)) => {
                     accent_core::fs::write_note(&path, text, expected).map_err(Into::into)
                 }

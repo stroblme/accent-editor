@@ -30,7 +30,7 @@ use crate::{Error, Event, Local, Result, Vault};
 pub use debug::Cells;
 pub(crate) use debug::{DebugInfo, Debuggee, DumpCell};
 use session::Session;
-pub use spec::{Spec, Specs, of_language, pick};
+pub use spec::{HOST, Spec, Specs, host_root, of_language, on_host, pick};
 
 /// What to start a kernel for: a notebook, vault-relative, and the kernelspec it runs on by its
 /// name, `None` for the vault's Python with ipykernel.

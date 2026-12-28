@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Where `--filesystem=host` mounts the host's `/usr` in the Flatpak.
+pub const HOST: &str = "/run/host";
+
 /// A kernel a notebook can run on, as its `kernel.json` describes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
@@ -65,6 +68,20 @@ pub(crate) fn find(root: &Path) -> Specs {
     }
 }
 
+/// What the host's `/usr` is under: [`HOST`] in the Flatpak, whose own is its runtime's.
+pub fn host_root() -> &'static str {
+    crate::flatpak::sandbox().map_or("", |_| HOST)
+}
+
+/// Where this app reads `path`, which the host names: below `root` ([`host_root`]) if it is in the
+/// host's `/usr`, else as it is.
+pub fn on_host(root: &str, path: &str) -> PathBuf {
+    match path.starts_with("/usr/") {
+        true => PathBuf::from(format!("{root}{path}")),
+        false => PathBuf::from(path),
+    }
+}
+
 /// The folders holding `kernels/`, in jupyter_core's order (`jupyter_path`): each of
 /// `JUPYTER_PATH`, the user's data folder, the vault's virtual environments' `share/jupyter`
 /// (where `--sys-prefix` installs one), then the system's. In the Flatpak (`sandbox`) the data
@@ -97,12 +114,8 @@ fn dirs(var: impl Fn(&str) -> Option<String>, sandbox: bool, venvs: &[PathBuf]) 
         ],
         false => &["/usr/local/share/jupyter", "/usr/share/jupyter"],
     };
-    let host = if sandbox { "/run/host" } else { "" };
-    dirs.extend(
-        system
-            .iter()
-            .map(|dir| PathBuf::from(format!("{host}{dir}"))),
-    );
+    let host = if sandbox { HOST } else { "" };
+    dirs.extend(system.iter().map(|dir| on_host(host, dir)));
     dirs
 }
 
@@ -237,6 +250,21 @@ mod tests {
         assert_eq!(found[0], path("/h/.local/share/jupyter"));
         assert!(found.contains(&path("/run/host/usr/share/jupyter")));
         assert!(!found.contains(&path("/usr/share/jupyter")));
+    }
+
+    #[test]
+    fn only_the_hosts_usr_is_read_below_the_root() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().to_str().unwrap();
+        let read = |path| on_host(root, path);
+        assert_eq!(
+            read("/usr/include/stdio.h"),
+            Path::new(root).join("usr/include/stdio.h")
+        );
+        for path in ["/usr", "/usrlocal/a.h", "/home/u/usr/a.h", "/opt/a.h"] {
+            assert_eq!(read(path), Path::new(path));
+        }
+        assert_eq!(on_host("", "/usr/a.h"), Path::new("/usr/a.h"));
     }
 
     #[test]

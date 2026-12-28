@@ -1144,7 +1144,9 @@ pub fn show_in_files(ops: &Rc<Ops>, rel: &str) {
 /// with no vault can still show where a loose file lives.
 #[cfg(not(target_os = "macos"))]
 pub fn reveal(window: &adw::ApplicationWindow, path: &Path, toast: impl Fn(&str) + 'static) {
-    let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+    // The portal takes a file as this app has it open, and knows the host's by where it is here.
+    let seen = (path.to_str()).map_or_else(|| path.to_path_buf(), crate::doc::loose_path);
+    let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(seen)));
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

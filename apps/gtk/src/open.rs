@@ -1274,7 +1274,7 @@ impl App {
                 .then(|| (key.to_string(), PathBuf::from(path)));
         }
         if doc::is_loose_key(key) {
-            let path = PathBuf::from(key);
+            let path = doc::loose_path(key);
             return path.is_file().then(|| (key.to_string(), path));
         }
         // A window with no vault has nothing to be relative to, so only absolute keys open.
