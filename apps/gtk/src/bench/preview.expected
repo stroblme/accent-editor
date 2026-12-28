@@ -112,6 +112,7 @@ bench preview find ["1 of 3", "2 of 3", "1 of 3", "1 of 2"] selected="side" pain
 bench preview find typed "1 of 2" selected="side"
 bench preview find cells ["1 of 2", "2 of 2", "1 of 2"] selected=Some("second") painted=1 page="second"
 bench preview code busy coloured=["fn", "u8", "1"]
+bench preview code long sliced=[false, false, true] lines=901 coloured=true same=true
 bench preview table rules end at its last column=true
 bench preview centred ["middle  logo ", "empty", "middle Title", "middle Docs and text", "middle  ", "empty", "edge After"]
 bench preview html "https://example.org/a" goes=Some("leave https://example.org/a") as_markdown=true

@@ -9,7 +9,7 @@
 
 mod code;
 #[cfg(feature = "bench")]
-pub use code::colouring;
+pub use code::{SLICED, colouring};
 mod figure;
 mod find;
 mod formula;
@@ -969,6 +969,7 @@ impl Page {
             frame.scroller.vadjustment().set_value(0.0);
         }
         let mut laid = laid.into_iter().peekable();
+        let mut long: Option<code::Slices> = None;
         let mut first = true;
         let page = Rc::downgrade(self);
         glib::idle_add_local(move || {
@@ -979,14 +980,26 @@ impl Page {
             if !page.defer.get() && page.attach_some(started) {
                 return glib::ControlFlow::Continue;
             }
-            let mut end = page.buffer.end_iter();
             while started.elapsed() < BATCH {
-                let Some(next) = laid.next() else { break };
-                let shown = page.write(&mut end, next, &source);
-                page.shown.borrow_mut().push(shown);
+                if long.is_none() {
+                    let Some(next) = laid.next() else { break };
+                    let mut end = page.buffer.end_iter();
+                    let shown = match code::long(&next) {
+                        Some((head, rest)) => {
+                            long = Some(rest);
+                            let head = page.write(&mut end, head, &source);
+                            Shown { laid: next, ..head }
+                        }
+                        None => page.write(&mut end, next, &source),
+                    };
+                    page.shown.borrow_mut().push(shown);
+                }
+                if long.as_mut().is_some_and(|rest| rest.turn(&page)) {
+                    long = None;
+                }
             }
             page.land_pending();
-            if laid.peek().is_some() {
+            if laid.peek().is_some() || long.is_some() {
                 if std::mem::take(&mut first) {
                     page.defer.set(true);
                 }

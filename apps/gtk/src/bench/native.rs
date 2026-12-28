@@ -477,6 +477,7 @@ async fn render(app: &Rc<App>) {
     }
     find(&rendered, &tab).await;
     busy(&rendered).await;
+    long_code(&rendered).await;
     narrow(&rendered).await;
     centred(&rendered).await;
     raw_html(&rendered).await;
@@ -496,6 +497,55 @@ async fn busy(rendered: &crate::rendered::Rendered) {
         let coloured = tagged(&preview.buffer(), |n| n.starts_with("code:"));
         println!("bench preview code busy coloured={coloured:?}");
     }
+}
+
+/// A long code block is the same text under the same tags put in by slices, its runs kept from the
+/// first time, as put in whole then and coloured after: a comment across the slices, a line that
+/// wraps by character, and what comes after the block. A line inside it scrolls to the same place.
+async fn long_code(rendered: &crate::rendered::Rendered) {
+    let code: String = (0..900)
+        .map(|i| match i {
+            200 => "/* a comment\n".to_string(),
+            500 => "of many lines */\n".to_string(),
+            600 => format!("let long = \"{}\";\n", "x".repeat(4000)),
+            _ => format!("fn f{i}() -> u8 {{ {i} }} // \u{fffc}\n"),
+        })
+        .collect();
+    let note = format!("```rust\n{code}```\n\nAfter\n");
+    let (mut seen, mut sliced) = (Vec::new(), Vec::new());
+    for (rel, text) in [("long.md", &*note), ("other.md", ""), ("long.md", &note)] {
+        crate::preview::SLICED.take();
+        if let Some(preview) = rendered.preview().as_ref() {
+            preview.render(rel, text);
+        }
+        let t = Instant::now();
+        while (!rendered.preview().as_ref().is_some_and(|n| n.settled())
+            || crate::preview::colouring())
+            && t.elapsed() < Duration::from_secs(20)
+        {
+            glib::timeout_future(Duration::from_millis(5)).await;
+        }
+        sliced.push(crate::preview::SLICED.get() > 0);
+        rendered.scroll_to_line(700);
+        glib::timeout_future(Duration::from_millis(300)).await;
+        if let Some(preview) = rendered.preview().as_ref() {
+            let buffer = preview.buffer();
+            let (mut at, mut runs) = (buffer.start_iter(), Vec::new());
+            while !at.is_end() {
+                runs.push((at.offset(), at.tags()));
+                at.forward_to_tag_toggle(None::<&gtk::TextTag>);
+            }
+            let text = buffer.slice(&buffer.start_iter(), &buffer.end_iter(), true);
+            let coloured = tagged(&buffer, |n| n.starts_with("code:")).len();
+            seen.push((text, runs, coloured, preview.top_line()));
+        }
+    }
+    println!(
+        "bench preview code long sliced={sliced:?} lines={} coloured={} same={}",
+        seen[0].0.lines().count(),
+        seen[0].2 > 900,
+        seen[0] == seen[2]
+    );
 }
 
 /// A README's `align="center"`: what a block of HTML so set holds stands in the middle, and so do
