@@ -17,6 +17,7 @@ use accent_dap::types::{
 use accent_dap::{Client, Incoming, Incomings};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
 use super::{
     Attach, Breakpoint, Candidate, Category, Context, Debugs, Evaluated, ExceptionFilter, Frame,
@@ -39,8 +40,13 @@ pub(super) struct Session {
 /// Why a kernel's cells cannot be debugged where it names them otherwise.
 const NAMED_OTHERWISE: &str = "the kernel names its cells in a way Accent does not read";
 
-/// Files' breakpoints and the exceptions to stop at, as a session is configured with them.
-type Configuration = (Vec<(String, Vec<Breakpoint>)>, Vec<String>);
+/// Files' breakpoints and the exceptions to stop at, as a session is configured with them, and
+/// what says it was.
+type Configuration = (
+    Vec<(String, Vec<Breakpoint>)>,
+    Vec<String>,
+    oneshot::Sender<()>,
+);
 
 /// A file's breakpoints, each with the id the adapter's `breakpoint` events name it by.
 type Held = Vec<(Option<i64>, Placed)>;
@@ -67,7 +73,8 @@ pub(super) async fn start(
     let stop_at = told(&debugs, id, capabilities, &launch.exceptions);
     // Before `launch`: the adapter asks for the program to be run while it is out, and is
     // configured once it says `initialized`.
-    let configuration = Some((launch.breakpoints, stop_at));
+    let (done, configured) = oneshot::channel();
+    let configuration = Some((launch.breakpoints, stop_at, done));
     let session = register(&debugs, id, client, incomings, None, configuration).await?;
     let arguments = json!({
         "name": "accent",
@@ -87,6 +94,9 @@ pub(super) async fn start(
         session.stop().await;
         return Err(failed(&argv[0], &session.client, e));
     }
+    // lldb-dap may answer `launch` before it is configured (18 to 21 do), debugpy after. Until it
+    // is, a breakpoint changed would be set again as it was; an adapter that died says so itself.
+    let _ = configured.await;
     Ok(())
 }
 
@@ -267,19 +277,22 @@ async fn forward(
         };
         match event.as_str() {
             "initialized" => {
-                if let (Some(session), Some((files, exceptions))) =
+                if let (Some(session), Some((files, exceptions, done))) =
                     (session.upgrade(), configuration.take())
                 {
                     session.configure(files, exceptions, &emit).await;
+                    let _ = done.send(());
                 }
             }
             "stopped" => {
                 if let Some(stopped) = read::<StoppedEventBody>(body) {
+                    let thread = stopped.thread_id;
+                    let (reason, text, description) = why(stopped);
                     emit(News::Stopped {
-                        thread: stopped.thread_id,
-                        reason: stopped.reason,
-                        text: stopped.text,
-                        description: stopped.description,
+                        thread,
+                        reason,
+                        text,
+                        description,
                     });
                 }
             }
@@ -545,21 +558,13 @@ impl Session {
             arguments["frameId"] = frame.into();
         }
         let answer: CompletionsResponse = self.client.request("completions", arguments).await?;
-        // The characters before the column that make up `length` units.
-        let replaces = |length: u32| {
-            let (mut units, mut chars) = (0, 0);
-            for c in before.iter().rev() {
-                if units >= length as usize {
-                    break;
-                }
-                (units, chars) = (units + c.len_utf16(), chars + 1);
+        let candidates = answer.targets.into_iter().map(|t| {
+            let text = t.text.unwrap_or_else(|| t.label.clone());
+            Candidate {
+                replaces: replaced(&before, t.length, &text),
+                text,
+                label: t.label,
             }
-            chars
-        };
-        let candidates = answer.targets.into_iter().map(|t| Candidate {
-            replaces: replaces(t.length),
-            text: t.text.unwrap_or_else(|| t.label.clone()),
-            label: t.label,
         });
         Ok(candidates.collect())
     }
@@ -616,6 +621,40 @@ impl Session {
     }
 }
 
+/// The characters at the end of `before` that a candidate `text` overwrites: those making up its
+/// `length` UTF-16 units, else, lldb-dap 21 giving none, the word it completes.
+fn replaced(before: &[char], length: u32, text: &str) -> u32 {
+    if length == 0 {
+        let word = |c: &&char| c.is_alphanumeric() || **c == '_';
+        let typed = before.iter().rev().take_while(word).count();
+        let completes =
+            text.starts_with(&before[before.len() - typed..].iter().collect::<String>());
+        return if completes { typed as u32 } else { 0 };
+    }
+    let (mut units, mut chars) = (0, 0);
+    for c in before.iter().rev() {
+        if units >= length as usize {
+            break;
+        }
+        (units, chars) = (units + c.len_utf16(), chars + 1);
+    }
+    chars
+}
+
+/// Why the program stopped: the reason, the exception's or the signal's words, and what else the
+/// adapter says of it. lldb-dap calls a signal an exception, and a pause the signal it is made
+/// with, and a breakpoint by its number, which says nothing to a reader.
+fn why(stopped: StoppedEventBody) -> (String, Option<String>, Option<String>) {
+    let said = stopped.description.as_deref().unwrap_or_default();
+    if stopped.reason == "exception" && said.starts_with("signal ") {
+        let text = (said != "signal SIGSTOP").then(|| said.to_string());
+        return ("signal".to_string(), text, None);
+    }
+    let numbered = said.starts_with("breakpoint ");
+    let description = stopped.description.filter(|_| !numbered);
+    (stopped.reason, stopped.text, description)
+}
+
 /// A breakpoint as `setBreakpoints` asks for it: its line, 1-based, and what was set beside it.
 fn asked(b: &Breakpoint) -> Value {
     let mut asked = json!({"line": b.line + 1});
@@ -669,5 +708,45 @@ mod tests {
         };
         let moved = placed(&answer, &set).breakpoint;
         assert_eq!(moved, Breakpoint { line: 6, ..set });
+    }
+
+    /// lldb-dap 21 gives no length, debugpy one, 0 where nothing is typed yet.
+    #[test]
+    fn a_candidate_without_a_length_replaces_the_word_it_completes() {
+        let replaces = |before: &str, length, text| {
+            let before: Vec<char> = before.chars().collect();
+            replaced(&before, length, text)
+        };
+        assert_eq!(replaces("hol", 0, "holder"), 3);
+        assert_eq!(replaces("holder.it", 0, "items"), 2);
+        assert_eq!(replaces("é + x.bi", 2, "bit_count"), 2);
+        assert_eq!(replaces("holder.it", 9, "holder.items"), 9);
+        assert_eq!(replaces("x.", 0, "bit_count"), 0);
+        assert_eq!(replaces("x[a", 0, "b"), 0, "not what was typed");
+    }
+
+    #[test]
+    fn a_signal_is_no_exception_and_a_pause_is_only_a_pause() {
+        let said = |reason: &str, description: &str| {
+            let stopped = StoppedEventBody {
+                reason: reason.to_string(),
+                description: Some(description.to_string()),
+                ..Default::default()
+            };
+            let (reason, text, description) = why(stopped);
+            (reason, text.unwrap_or_default(), description.is_some())
+        };
+        let own =
+            |reason: &str, text: &str, tooltip| (reason.to_string(), text.to_string(), tooltip);
+        let pause = "signal SIGSTOP";
+        assert_eq!(said("exception", pause), own("signal", "", false));
+        let crash = "signal SIGSEGV: address not mapped to object";
+        assert_eq!(said("exception", crash), own("signal", crash, false));
+        assert_eq!(
+            said("breakpoint", "breakpoint 2.1"),
+            own("breakpoint", "", false)
+        );
+        // debugpy's are the adapter's to word.
+        assert_eq!(said("exception", "ValueError"), own("exception", "", true));
     }
 }

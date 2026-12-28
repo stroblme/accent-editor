@@ -369,6 +369,7 @@ impl App {
                     ("breakpoint", _) => "Paused on breakpoint".to_string(),
                     ("exception", Some(text)) => format!("Paused on exception: {text}"),
                     ("exception", None) => "Paused on exception".to_string(),
+                    ("signal", Some(text)) => format!("Paused on {text}"),
                     _ => "Paused".to_string(),
                 };
                 run.paused.replace((line, description));

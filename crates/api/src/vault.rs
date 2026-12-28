@@ -890,6 +890,8 @@ mod tests {
                 .await
                 .unwrap();
         });
+        // Answered `launch` first, as lldb-dap does, a start still waits for the configuration.
+        assert!(f.root.path().join("configurationDone").exists());
         let super::Backend::Local(local) = &f.vault.backend else {
             unreachable!()
         };

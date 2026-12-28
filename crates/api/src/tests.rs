@@ -108,9 +108,10 @@ pub(crate) fn has_ipykernel() -> bool {
 }
 
 /// A debug adapter that needs no debugpy, for what happens around the protocol: `python3`
-/// answering every request with an empty success but `evaluate`, which it never answers, like a
-/// console running `while True: pass`. In its folder it leaves a file named for each request it
-/// reads, answers nothing while a `hold` file is there, and leaves `ended` once its input closes.
+/// answering every request with an empty success, and `launch` with `initialized` after it, but
+/// never `evaluate`, like a console running `while True: pass`. In its folder it leaves a file
+/// named for each request it reads, answers nothing while a `hold` file is there, and leaves
+/// `ended` once its input closes.
 pub(crate) fn fake_adapter() -> accent_core::config::DebugConfig {
     const ADAPTER: &str = r#"
 import json, os, sys, time
@@ -131,11 +132,15 @@ while True:
         time.sleep(0.01)
     if request["command"] == "evaluate":
         continue
-    seq += 1
-    answer = json.dumps({"seq": seq, "type": "response", "request_seq": request["seq"],
-                         "command": request["command"], "success": True, "body": {}}).encode()
-    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(answer) + answer)
-    sys.stdout.buffer.flush()
+    answers = [{"type": "response", "request_seq": request["seq"],
+                "command": request["command"], "success": True, "body": {}}]
+    if request["command"] == "launch":
+        answers.append({"type": "event", "event": "initialized"})
+    for answer in answers:
+        seq += 1
+        body = json.dumps({"seq": seq, **answer}).encode()
+        sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        sys.stdout.buffer.flush()
 open("ended", "w").close()
 "#;
     let argv = ["python3", "-c", ADAPTER].map(String::from).to_vec();
