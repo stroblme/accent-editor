@@ -236,6 +236,9 @@ pub(super) fn bench_preview(app: &Rc<App>, arg: &str) {
         });
         return;
     }
+    if arg == "fonts" {
+        return super::fonts::bench_fonts(app);
+    }
     if arg == "tasks" {
         scratch_only(app, "ACCENT_BENCH_PREVIEW=tasks");
         let app = app.clone();

@@ -458,13 +458,18 @@ pub(crate) fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     }
 }
 
-/// Put `css` on the display in place of the provider `slot` holds, keeping the new one there, or
-/// with `None` only take the old one off. Replaced rather than stacked: a rule written again on
-/// every font or theme change would otherwise grow the display's provider list for good.
+/// Put `css` on the display through the provider `slot` holds, or a new one kept there, or with
+/// `None` take that one off. Of two providers at one priority GTK takes the one added last,
+/// whatever their selectors, so a rule written again stays where it was among the others: the
+/// display's document font would otherwise win over every tab's own from then on.
 pub(crate) fn replace_display_css(slot: &RefCell<Option<gtk::CssProvider>>, css: Option<&str>) {
     let Some(display) = gdk::Display::default() else {
         return;
     };
+    let held = slot.borrow().clone();
+    if let (Some(held), Some(css)) = (&held, css) {
+        return held.load_from_string(css);
+    }
     if let Some(old) = slot.take() {
         gtk::style_context_remove_provider_for_display(&display, &old);
     }

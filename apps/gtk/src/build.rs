@@ -1432,7 +1432,8 @@ pub fn install_document_font() {
         "textview.accent-doc, label.accent-doc",
         1.0,
     );
-    // Once per window as well as on every font change, each time in place of the last rule.
+    // Once per window as well as on every font change, each time in the place of the last rule,
+    // ahead of every tab's own.
     FONT.with(|slot| crate::widgets::replace_display_css(slot, Some(&css)));
 }
 

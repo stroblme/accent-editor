@@ -978,6 +978,18 @@ drill_preamble() {
 		"bench preview preamble step=created drawn=2 warned=0"
 }
 
+# Every text of a window with a note and its preview, a code file, a notebook and a comparison
+# keeps its font as another window opens, whether on one of the vault's notes or on another vault.
+drill_fonts() {
+	launch 90 ACCENT_BENCH_PREVIEW=fonts >"$dir/fonts"
+	for pass in default chosen; do
+		has "$dir/fonts" "bench fonts $pass two=true" \
+			"bench fonts $pass apart read=true changed={}" \
+			"bench fonts $pass vault read=true changed={}" \
+			"bench fonts $pass system read=true changed={}"
+	done
+}
+
 drill_saved() {
 	launch 60 ACCENT_BENCH_PREVIEW=saved >"$dir/saved"
 	expect saved "preview saved"
