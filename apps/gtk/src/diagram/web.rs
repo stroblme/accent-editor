@@ -278,6 +278,8 @@ mod tests {
         let read = context
             .with_thread_default(|| {
                 context.block_on(async {
+                    // As `bibliography::web::session` does for the tests.
+                    gio::Vfs::default();
                     let session = soup::Session::new();
                     session.set_timeout(5);
                     let mut read = Vec::new();

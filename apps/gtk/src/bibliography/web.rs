@@ -7,6 +7,10 @@ use accent_api::link::Stop;
 use soup::prelude::*;
 
 pub(crate) fn session() -> soup::Session {
+    // GIO's first look for a proxy and its first file wait for each other for good on two threads
+    // (GLib 2.88.0). GTK opens a file long before a download, which the tests run without.
+    #[cfg(test)]
+    gio::Vfs::default();
     let session = soup::Session::new();
     session.set_timeout(30);
     session.set_user_agent("Accent/2 bibliography");
