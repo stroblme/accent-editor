@@ -29,7 +29,7 @@ const HANDLES: &str = r#"<mxfile host="accent">
 /// back; the elbow a double click on an elbow arrow's handle turns, Undo after,
 /// and the label a double click elsewhere on it opens; then the box a right handle dragged with
 /// Shift held leaves, and where a band held on the sheet's corner leaves the canvas, and where a
-/// box lands that was held at the canvas's bottom edge for a second.
+/// box lands that was held at the canvas's bottom edge while that scrolled.
 pub(super) fn handles(app: &Rc<App>, rel: &str) {
     std::fs::write(app.root().join(rel), HANDLES).expect("write the diagram");
     let (app, rel) = (app.clone(), rel.to_string());
@@ -194,12 +194,28 @@ pub(super) fn handles(app: &Rc<App>, rel: &str) {
         let edge = f64::from(canvas.height()) - 5.0;
         let screen = |x: f64, y: f64| on_screen(&app, &canvas, x, y).unwrap_or_default();
         let steps = format!(
-            "move {}; down; move {}; move {}; sleep 1; up",
+            "move {}; down; move {}; move {}",
             screen(bx, by),
             screen(bx, by + 10.0),
             screen(bx, edge)
         );
         xtest(&steps).await;
+        // Held until the page has gone up by the whole box and more, however slow the frames.
+        let went = || {
+            origin.y
+                - tab
+                    .to_widget(&accent_drawio::Rect::new(0.0, 0.0, 0.0, 0.0))
+                    .y
+        };
+        until("handles", "the scroll", 10_000, || went() > r.h + 20.0).await;
+        xtest("up").await;
+        until("handles", "the drop", 5_000, || {
+            page()
+                .cell("b")
+                .and_then(|c| Some(c.geometry.as_ref()?.y > end))
+                == Some(true)
+        })
+        .await;
         let b = page().cell("b").and_then(|c| c.geometry.clone());
         let beyond = b.as_ref().is_some_and(|g| g.y > end);
         let r = tab.to_widget(&tab.frame_of("b").unwrap_or_default());
