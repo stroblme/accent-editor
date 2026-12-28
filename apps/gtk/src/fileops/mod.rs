@@ -86,8 +86,9 @@ pub struct Ops {
     /// the folder a trash or a move is about to take: a path here is a subtree, not only a key,
     /// and "" is the vault root, every tab.
     pub flush: Box<dyn Fn(&[String])>,
-    /// Reload these paths' tabs from disk, returning how many were left alone because their
-    /// buffer still holds unsaved edits (those get the changed-on-disk banner instead).
+    /// Read these paths' tabs again from disk, returning how many have the changed-on-disk banner
+    /// up. A tab with unsaved edits has the rewrite merged into them once the news of it comes, and
+    /// only asks where a change of one meets a change of the other (`App::rewritten`).
     pub reload: Box<dyn Fn(&[String]) -> usize>,
     /// Point every tab at or under the first path at the same place under the second: a move of
     /// our own, followed before the notes it rewrote are reloaded by the paths they have now.

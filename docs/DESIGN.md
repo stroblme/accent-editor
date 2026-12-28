@@ -2663,7 +2663,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A tab keeps its text from one asking to the next and reads only what was edited since from the buffer again (`edited::Kept`), as GTK takes some 12 ms to copy 1 MB, and the change bars of a text above 16 KB are compared on a worker.
   On the generated 1 MB note a key then holds AMCOMP's main loop for some 0.7 ms and a pause for some 2 ms, where reading the whole note held it for some 23 ms a key, and copying and comparing it in a repository for some 29 ms a pause.
   A note opened or put back is tagged whole before it is shown, since its caret may not yet be where the reader looks.
-  Opening the generated 1 MB note so, a piece at a time (Loading), holds AMCOMP's main loop for some 45 ms at most, where tagging it as its tab was built held it for some 250 ms.
+  Opening the generated 1 MB note so, a piece at a time (Loading), holds AMCOMP's main loop for some 45 ms in the median run and 56 ms in the longest one seen, and an 8 MB note for 97 ms, where tagging the 1 MB note as its tab was built held it for some 250 ms.
   A file read again from disk has only the lines that differ replaced, in up to 256 places, so the others keep their tags and their layout.
   With one line changed that holds AMCOMP's main loop for some 80 ms on the generated 1 MB note, where putting its text in whole held it for some 630 ms.
   A pass applies and removes tags only where they changed, since GTK lays out again whatever range a tag is applied to or removed from, there or not.
