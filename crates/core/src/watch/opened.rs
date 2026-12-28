@@ -304,8 +304,40 @@ fn named(path: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use std::io::Write as _;
+    use std::process::{Child, Command, Stdio};
 
     const BUDGET: Duration = Duration::from_secs(20);
+
+    /// A file held open by a program of its own: one this process has open, a `git` another test
+    /// starts just then holds as well until it runs, and with it the news of its close.
+    struct Writer(PathBuf, Child);
+
+    impl Writer {
+        fn open(path: &Path) -> Writer {
+            let script = r#"exec > "$1"; while read -r line; do printf %s "$line"; done"#;
+            let mut sh = Command::new("sh");
+            let sh = sh
+                .args(["-c", script, "sh"])
+                .arg(path)
+                .stdin(Stdio::piped());
+            Writer(path.into(), sh.spawn().unwrap())
+        }
+
+        fn write(&mut self, text: &str) {
+            writeln!(self.1.stdin.as_ref().unwrap(), "{text}").unwrap();
+            until(|| std::fs::read_to_string(&self.0).is_ok_and(|held| held.ends_with(text)));
+        }
+
+        fn close(mut self) {
+            assert!(self.1.wait().unwrap().success());
+        }
+    }
+
+    fn write(path: &Path, text: &str) {
+        let mut writer = Writer::open(path);
+        writer.write(text);
+        writer.close();
+    }
 
     /// `a.md` and `b.md`, both opened, in a folder of their own.
     fn opened(patience: Duration) -> (tempfile::TempDir, Opened, Receiver<News>) {
@@ -317,7 +349,7 @@ mod tests {
         };
         let both = ["a.md", "b.md"].map(|rel| (rel, dir.path().join(rel)));
         for (_, path) in &both {
-            std::fs::write(path, "old").unwrap();
+            write(path, "old");
         }
         for (rel, path) in &both {
             opened.add(rel, path);
@@ -327,7 +359,7 @@ mod tests {
 
     /// Everything told until `b.md`, written now, is.
     fn told(dir: &tempfile::TempDir, rx: &Receiver<News>) -> Vec<News> {
-        std::fs::write(dir.path().join("b.md"), "last").unwrap();
+        write(&dir.path().join("b.md"), "last");
         std::iter::from_fn(|| Some(rx.recv_timeout(BUDGET).expect("b.md was not told of")))
             .take_while(|news| *news != News::Written("b.md".into()))
             .collect()
@@ -349,9 +381,9 @@ mod tests {
         let (a, new) = (dir.path().join("a.md"), dir.path().join(".new"));
         let written = [News::Written("a.md".into())];
 
-        std::fs::write(&a, "in place").unwrap();
+        write(&a, "in place");
         assert_eq!(told(&dir, &rx), written);
-        std::fs::write(&new, "renamed").unwrap();
+        write(&new, "renamed");
         std::fs::rename(&new, &a).unwrap();
         assert_eq!(told(&dir, &rx), written);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "renamed");
@@ -368,14 +400,14 @@ mod tests {
         let (a, files) = (dir.path().join("a.md"), opened.files());
         assert!(!files.holds(&a));
 
-        let mut writer = std::fs::File::create(&a).unwrap();
-        writer.write_all(b"half").unwrap();
+        let mut writer = Writer::open(&a);
+        writer.write("half");
         until(|| files.holds(&a));
         assert!(!files.holds(&dir.path().join("b.md")));
         assert_eq!(told(&dir, &rx), []);
 
-        writer.write_all(b" and half").unwrap();
-        drop(writer);
+        writer.write("and half");
+        writer.close();
         let (written, due) = (News::Written("a.md".into()), News::Due(a.clone()));
         assert_eq!(told(&dir, &rx), [written, due]);
         assert!(!files.holds(&a));
@@ -386,16 +418,16 @@ mod tests {
     fn a_file_kept_open_is_held_for_a_while_alone() {
         let (dir, opened, rx) = opened(PATIENCE);
         let (a, files) = (dir.path().join("a.md"), opened.files());
-        let mut log = std::fs::File::create(&a).unwrap();
-        log.write_all(b"one").unwrap();
+        let mut log = Writer::open(&a);
+        log.write("one");
         until(|| files.holds(&a));
         assert_eq!(rx.recv_timeout(BUDGET), Ok(News::Due(a.clone())));
 
-        log.write_all(b"two").unwrap();
+        log.write("two");
         assert_eq!(told(&dir, &rx), []);
         assert!(!files.holds(&a));
 
-        drop(log);
+        log.close();
         assert_eq!(told(&dir, &rx), [News::Written("a.md".into())]);
     }
 
@@ -412,17 +444,17 @@ mod tests {
             watcher.as_mut().unwrap().unwatch(&folder).is_ok()
         };
         opened.remove("a.md");
-        std::fs::write(&a, "closed").unwrap();
+        write(&a, "closed");
         assert_eq!(told(&dir, &rx), []);
 
-        let mut writer = std::fs::File::create(&b).unwrap();
-        writer.write_all(b"half").unwrap();
+        let mut writer = Writer::open(&b);
+        writer.write("half");
         until(|| opened.files().holds(&b));
         opened.remove("b.md");
         assert_eq!(rx.recv_timeout(BUDGET), Ok(News::Due(b.clone())));
         assert!(!watched());
 
-        drop(writer);
+        writer.close();
         opened.add("b.md", &b);
         assert_eq!(told(&dir, &rx), []);
         assert!(watched());
@@ -437,7 +469,7 @@ mod tests {
         std::fs::create_dir(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink("../a.md", &link).unwrap();
         opened.add("sub/link.md", &link);
-        std::fs::write(&link, "through").unwrap();
+        write(&link, "through");
         let both = ["a.md", "sub/link.md"].map(|rel| News::Written(rel.into()));
         assert_eq!(told(&dir, &rx), both);
     }
