@@ -4,7 +4,8 @@
 # each `ACCENT_BENCH_*` value exercises.
 #
 # Usage: build-aux/drills.sh <accent binary> <libpdfium> [drill…]
-# Without drill names it runs every `drill_*` function below, in order.
+# Without drill names it runs every `drill_*` function below, in order. One that fails ends no other:
+# they are named at the end, and the exit status is 1.
 set -eu
 accent=$1 pdfium=$2
 shift 2
@@ -2032,8 +2033,10 @@ if [ -n "${HEADLESS_DIR-}" ]; then
 else
 	# shellcheck disable=SC2046 # one word per drill name
 	[ $# -gt 0 ] || set -- $(sed -n 's/^drill_\([a-z_]*\)() {$/\1/p' "$0")
+	failed=
 	for drill; do
 		echo "drill $drill"
-		"$repo/build-aux/headless.sh" "$0" "$accent" "$pdfium" "$drill"
+		"$repo/build-aux/headless.sh" "$0" "$accent" "$pdfium" "$drill" || failed="$failed $drill"
 	done
+	[ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
 fi
