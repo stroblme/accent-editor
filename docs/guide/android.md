@@ -5,6 +5,10 @@ The Android app works with a folder of files on your device, like a desktop [vau
 Choose that folder on first launch and allow file access when asked.
 If you keep a vault on several devices, sync its folder with a separate app such as Syncthing.
 
+The start screen lists the vaults you opened before.
+Swipe one sideways to take it off the list, and tap **Undo** if you change your mind.
+Its files stay on your device, so you can choose its folder again later.
+
 ## Find your way around
 
 Tap **Browse** to open Search, Files, Tags, Links and Command.
