@@ -626,6 +626,10 @@ impl Debug {
         }
     }
 
+    pub(super) fn follow_breakpoints(&self, key: &str, moves: &[(u32, u32)]) {
+        self.breakpoint_rows.follow(key, moves);
+    }
+
     pub(super) fn set_breakpoints(&self, rows: &[Row], supports: Supports) {
         self.breakpoint_rows.set(rows, supports);
         self.breakpoints.set_count(Some(rows.len()));

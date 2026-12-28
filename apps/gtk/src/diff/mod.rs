@@ -283,6 +283,20 @@ pub(crate) fn follow(old: &str, stretches: &[(Range<usize>, String)], places: &[
     to
 }
 
+/// Whether the line each of `places` in `old` is on goes with `stretches`, nothing coming for it.
+pub(crate) fn gone(old: &str, stretches: &[(Range<usize>, String)], places: &[i32]) -> Vec<bool> {
+    if places.is_empty() {
+        return Vec::new();
+    }
+    let starts = line_starts(old);
+    let taken = |at: &i32| {
+        (stretches.iter()).any(|(lines, new)| {
+            new.is_empty() && (starts[lines.start]..starts[lines.end]).contains(at)
+        })
+    };
+    places.iter().map(taken).collect()
+}
+
 /// Where `a` and `b` differ, in characters: how much they share at the start, and where in each
 /// what they share at the end begins.
 fn differing(a: &str, b: &str) -> (usize, usize, usize) {

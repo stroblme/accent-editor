@@ -150,6 +150,8 @@ pub(crate) struct Breakpoint {
     mark: sourceview5::Mark,
     /// Its `line` is where it was set; the mark says where it is now.
     set: debug::Breakpoint,
+    /// The line its Breakpoints row names, until that line goes from the file ([`unlist`]).
+    listed: Option<u32>,
     unbound: bool,
     why: Option<String>,
 }
@@ -166,6 +168,7 @@ impl Breakpoint {
         let mark = tab.buffer().create_source_mark(None, category, start);
         Breakpoint {
             mark,
+            listed: Some(start.line().max(0) as u32),
             set,
             unbound,
             why,
@@ -324,6 +327,25 @@ pub(crate) fn follow(tab: &Tab, to: &[i32]) {
     if !to.is_empty() {
         redraw(tab);
     }
+}
+
+/// The lines of the breakpoints for which `gone`, one for each of [`places`], is true go from the
+/// file: the row each has and what is being typed under it go too.
+pub(crate) fn unlist(tab: &Tab, gone: &[bool]) {
+    for (b, gone) in tab.breakpoints.borrow_mut().iter_mut().zip(gone) {
+        b.listed = b.listed.filter(|_| !gone);
+    }
+}
+
+/// The line each of `tab`'s breakpoints was last listed on, and the one it is on now and listed
+/// on from here on.
+pub(crate) fn relist(tab: &Tab) -> Vec<(u32, u32)> {
+    let mut moves = Vec::new();
+    for b in tab.breakpoints.borrow_mut().iter_mut() {
+        let now = b.now(tab).line;
+        moves.extend(b.listed.replace(now).map(|was| (was, now)));
+    }
+    moves
 }
 
 /// Replace `tab`'s breakpoints with where the adapter holds them: a dot for each it bound, a ring

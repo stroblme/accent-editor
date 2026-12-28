@@ -66,9 +66,8 @@ struct Line {
 
 /// The fields open under a row, as a row of their own.
 struct Editing {
-    key: String,
-    /// The breakpoint as it was when the editor opened; the fields overwrite what they show.
-    set: Breakpoint,
+    /// The breakpoint's row, which moves with its line; the fields overwrite what they show of it.
+    of: gtk::ListBoxRow,
     row: gtk::ListBoxRow,
     fields: Vec<(Setting, adw::EntryRow)>,
     /// The window's focus moving out of the editor commits it.
@@ -104,8 +103,28 @@ impl Rows {
         rows
     }
 
+    /// The breakpoints of file `key` are each on the second line of one of `moves`, and were on the
+    /// first when their rows were [`set`](Self::set): the rows go along, an open editor too, and
+    /// one whose breakpoint is in none of them goes.
+    pub(super) fn follow(&self, key: &str, moves: &[(u32, u32)]) {
+        let mut lines = Vec::new();
+        for mut line in self.lines.take() {
+            let to = moves.iter().find(|(was, _)| *was == line.set.line);
+            match to {
+                _ if line.key != key => {}
+                Some((_, now)) => line.set.line = *now,
+                None => {
+                    self.forget(line);
+                    continue;
+                }
+            }
+            lines.push(line);
+        }
+        self.lines.replace(lines);
+    }
+
     /// Show `rows`, updating those already shown in place: an open editor stays while its
-    /// breakpoint does, and goes, committing what it holds, with it.
+    /// breakpoint does, and goes with it.
     pub(super) fn set(self: &Rc<Self>, rows: &[Row], supports: Supports) {
         self.supports.set(Some(supports));
         let mut old = std::mem::take(&mut *self.lines.borrow_mut())
@@ -141,13 +160,8 @@ impl Rows {
 
     /// Take away a row whose breakpoint is gone, and its editor with it.
     fn forget(&self, gone: Line) {
-        let edited = self
-            .editing
-            .borrow()
-            .as_ref()
-            .map(|e| (e.key.clone(), e.set.line));
-        if edited == Some((gone.key.clone(), gone.set.line)) {
-            self.close(true);
+        if self.edited().as_ref() == Some(&gone.row) {
+            self.close(false);
         }
         self.list.remove(&gone.row);
     }
@@ -176,10 +190,10 @@ impl Rows {
         line.append(&button);
         let row = gtk::ListBoxRow::builder().child(&line).build();
         let weak = Rc::downgrade(self);
-        let (key_, line_) = (key.to_string(), set.line);
-        button.connect_clicked(move |_| {
-            if let Some(rows) = weak.upgrade() {
-                rows.toggle_editor(&key_, line_);
+        button.connect_clicked(move |button| {
+            let row = button.ancestor(gtk::ListBoxRow::static_type());
+            if let (Some(rows), Some(row)) = (weak.upgrade(), row.and_downcast()) {
+                rows.toggle_editor(&row);
             }
         });
         Line {
@@ -193,25 +207,26 @@ impl Rows {
         }
     }
 
-    /// Open the editor under the breakpoint on `line` of `key`, committing one open elsewhere;
-    /// or commit its own, open already.
-    fn toggle_editor(self: &Rc<Self>, key: &str, line: u32) {
-        let open = self
-            .editing
-            .borrow()
-            .as_ref()
-            .map(|e| (e.key.clone(), e.set.line));
+    /// The breakpoint's row the editor is open under.
+    fn edited(&self) -> Option<gtk::ListBoxRow> {
+        self.editing.borrow().as_ref().map(|e| e.of.clone())
+    }
+
+    /// Open the editor under the breakpoint of row `of`, committing one open elsewhere; or commit
+    /// its own, open already.
+    fn toggle_editor(self: &Rc<Self>, of: &gtk::ListBoxRow) {
+        let open = self.edited();
         if open.is_some() {
             self.close(true);
         }
-        if open != Some((key.to_string(), line)) {
-            self.open_editor(key, line);
+        if open.as_ref() != Some(of) {
+            self.open_editor(of);
         }
     }
 
-    fn open_editor(self: &Rc<Self>, key: &str, line: u32) {
+    fn open_editor(self: &Rc<Self>, of: &gtk::ListBoxRow) {
         let lines = self.lines.borrow();
-        let Some(at) = lines.iter().find(|l| l.key == key && l.set.line == line) else {
+        let Some(at) = lines.iter().find(|l| l.row == *of) else {
             return;
         };
         let Some(supports) = self.supports.get() else {
@@ -258,7 +273,7 @@ impl Rows {
             glib::Propagation::Stop
         });
         row.add_controller(keys);
-        self.list.insert(&row, at.row.index() + 1);
+        self.list.insert(&row, of.index() + 1);
         drop(lines);
         if let Some((_, first)) = fields.first() {
             first.grab_focus();
@@ -287,8 +302,7 @@ impl Rows {
             (window, id)
         });
         self.editing.replace(Some(Editing {
-            key: key.to_string(),
-            set,
+            of: of.clone(),
             row,
             fields,
             focus,
@@ -309,24 +323,21 @@ impl Rows {
             window.disconnect(id);
         }
         self.list.remove(&editing.row);
-        let line = editing.set.line;
-        if had_keyboard
-            && let Some(at) = self
-                .lines
-                .borrow()
-                .iter()
-                .find(|l| l.key == editing.key && l.set.line == line)
-        {
-            at.row.grab_focus();
+        let lines = self.lines.borrow();
+        let Some(line) = lines.iter().find(|l| l.row == editing.of) else {
+            return;
+        };
+        if had_keyboard {
+            line.row.grab_focus();
         }
         if commit {
-            let mut edited = editing.set;
+            let (key, mut edited) = (line.key.clone(), line.set.clone());
             for (setting, field) in &editing.fields {
                 let text = field.text().trim().to_string();
                 *setting(&mut edited) = (!text.is_empty()).then_some(text);
             }
             let edit = self.edit.clone();
-            glib::idle_add_local_once(move || edit(&editing.key, edited));
+            glib::idle_add_local_once(move || edit(&key, edited));
         }
     }
 
@@ -344,10 +355,10 @@ impl Rows {
         shown.collect()
     }
 
-    /// Edit the breakpoint on 0-based `line` of `key` as a reader does: its button, `values`
-    /// typed into the fields with those titles, and Enter in the first.
+    /// Edit the breakpoint on 0-based `line` of `key` as a reader does: its button, and `values`
+    /// typed into the fields with those titles.
     #[cfg(feature = "bench")]
-    pub(super) fn edit_as_typed(self: &Rc<Self>, key: &str, line: u32, values: &[(&str, &str)]) {
+    pub(super) fn type_in(self: &Rc<Self>, key: &str, line: u32, values: &[(&str, &str)]) {
         let button = self
             .lines
             .borrow()
@@ -366,9 +377,17 @@ impl Rows {
                 field.set_text(value);
             }
         }
-        if let Some(first) = fields.first() {
+    }
+
+    /// Enter in the first field of the editor, or false when none is open.
+    #[cfg(feature = "bench")]
+    pub(super) fn enter(&self) -> bool {
+        let first =
+            (self.editing.borrow().as_ref()).and_then(|e| Some(e.fields.first()?.1.clone()));
+        if let Some(first) = &first {
             first.emit_by_name::<()>("entry-activated", &[]);
         }
+        first.is_some()
     }
 }
 

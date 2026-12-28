@@ -279,7 +279,9 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
 /// text is on a `reload_ms` line of its own. Then, with a caret, a selection, a second caret,
 /// a folded section and the page scrolled, it changes the lines around each and says where they
 /// are (`stays`), and where three breakpoints, the paused line's arrow and the Breakpoints rows are
-/// (`marks`), last once a line is taken out by hand (`typed`). Writes the file; use a scratch vault.
+/// (`marks`), last once a line is taken out by hand (`typed`), and whether an Edit Breakpoint editor
+/// is still open as its breakpoint's line moves or goes, and what Enter in it sets (`edit`). Writes
+/// the file; use a scratch vault.
 pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
     scratch_only(app, "ACCENT_BENCH_ANSWER");
     let (app, rel) = (app.clone(), rel.to_string());
@@ -500,6 +502,34 @@ pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, mine: bool) {
                 print_marks(app, tab, drill, &format!("{case}_again"));
             }
         }
+    }
+    // An Edit Breakpoint editor with something typed in it, as its breakpoint moves onto the line
+    // the next one was on, and as its line goes.
+    let (rel, sidebar) = (tab.rel(), app.sidebar.get().expect("a sidebar"));
+    for (case, on, from, to) in [
+        ("moved", "line 1", "# Note\n", "# Note\n\nnew one\n"),
+        ("gone", "beta", "beta\n", ""),
+    ] {
+        begin().await;
+        if mine {
+            let mut at = buffer.iter_at_line(line_of("line 1")).expect("line 1");
+            buffer.insert(&mut at, "mine\n");
+        }
+        set_marks(app, tab, &["beta", "line 1", "line 3"].map(line_of));
+        let line = line_of(on) as u32;
+        sidebar.type_in_breakpoint_row(&rel, line, &[("Condition", "typed")]);
+        put(&base.replacen(from, to, 1)).await;
+        let open = sidebar.enter_breakpoint_row();
+        glib::timeout_future(Duration::from_millis(100)).await;
+        let text = tab.text();
+        let rows = sidebar.breakpoint_rows().into_iter().filter_map(|row| {
+            let row = row.strip_prefix(&format!("{rel}:"))?;
+            let (at, set) = row.split_once(' ').unwrap_or((row, ""));
+            let line = text.lines().nth(at.parse::<usize>().ok()? - 1)?;
+            Some(format!("{line}: {set}"))
+        });
+        let rows: Vec<String> = rows.collect();
+        println!("bench {drill} edit {case} open={open} rows={rows:?}");
     }
     if mine {
         buffer.add_selection_clipboard(&primary);

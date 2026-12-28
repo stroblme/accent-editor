@@ -978,6 +978,9 @@ impl App {
         let Some(sidebar) = self.sidebar.get() else {
             return;
         };
+        for tab in self.open_tabs() {
+            sidebar.follow_breakpoint_rows(&tab.rel(), &super::breakpoints::relist(&tab));
+        }
         let mut rows: Vec<sidebar::BreakpointRow> = Vec::new();
         for (key, set) in self.debugger.saved(self) {
             let notebook = self.debuggable_notebook(&key);

@@ -74,7 +74,8 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         // A logpoint on the call's print, set through its row: line 4 of the code cells joined.
         app.toggle_cell_breakpoint(&tab, call, 1);
         if let Some(sidebar) = app.sidebar.get() {
-            sidebar.edit_breakpoint_row(&rel, 4, &[("Log Message", "total is {total}")]);
+            sidebar.type_in_breakpoint_row(&rel, 4, &[("Log Message", "total is {total}")]);
+            sidebar.enter_breakpoint_row();
         }
         let logged = || {
             let marks = tab.marks_of(call)?;

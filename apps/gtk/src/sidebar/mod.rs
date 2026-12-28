@@ -560,6 +560,14 @@ impl Sidebar {
         }
     }
 
+    /// The breakpoints of open file `key` moved from the first line of each of `moves` to the
+    /// second since their rows were set.
+    pub fn follow_breakpoint_rows(&self, key: &str, moves: &[(u32, u32)]) {
+        if let Some(debug) = &self.code.debug {
+            debug.follow_breakpoints(key, moves);
+        }
+    }
+
     /// The Breakpoints rows as they read, `path:line` and what is set beside it.
     #[cfg(feature = "bench")]
     pub fn breakpoint_rows(&self) -> Vec<String> {
@@ -567,13 +575,20 @@ impl Sidebar {
         debug.map_or_else(Vec::new, |d| d.breakpoint_rows().shown())
     }
 
-    /// Edit a breakpoint through its row as a reader does: its button, `values` typed into the
-    /// fields with those titles, and Enter.
+    /// Edit a breakpoint through its row as a reader does: its button, and `values` typed into the
+    /// fields with those titles.
     #[cfg(feature = "bench")]
-    pub fn edit_breakpoint_row(&self, key: &str, line: u32, values: &[(&str, &str)]) {
+    pub fn type_in_breakpoint_row(&self, key: &str, line: u32, values: &[(&str, &str)]) {
         if let Some(debug) = &self.code.debug {
-            debug.breakpoint_rows().edit_as_typed(key, line, values);
+            debug.breakpoint_rows().type_in(key, line, values);
         }
+    }
+
+    /// Enter in the breakpoint's editor that is open, or false when none is.
+    #[cfg(feature = "bench")]
+    pub fn enter_breakpoint_row(&self) -> bool {
+        let debug = self.code.debug.as_ref();
+        debug.is_some_and(|d| d.breakpoint_rows().enter())
     }
 
     /// The notebook in front's kernel in the Code pane: its strip showing `shown`, or put away

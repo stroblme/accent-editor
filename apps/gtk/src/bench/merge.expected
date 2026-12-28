@@ -76,6 +76,8 @@ bench merge marks all dots=["beta ", "a line 60-covered", "    deep one"] arrow=
 bench merge back all ours=true carets=["beta|", "gamm|a"] selected="ta" alert=Some(Compare)
 bench merge marks all_back dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
 bench merge marks all_again dots=["beta ", "a line 60-covered", "    deep one"] arrow=Some("a line 60") rows=["beta ", "a line 60", "    deep one"]
+bench merge edit moved open=true rows=["beta: ", "line 1: typed", "line 3: "]
+bench merge edit gone open=false rows=["gamma: ", "line 1: ", "line 3: "]
 bench merge spaces_saved buffer=[] file=[] modified=false alert=None toasts=0 base=true
 bench merge code_saved buffer=["one theirs", "three mine"] file=["one theirs", "three mine"] modified=false alert=None toasts=1 base=true
 bench merge code spaces=Some(4)

@@ -747,6 +747,7 @@ impl Tab {
         let folds = folded.len();
         let pairs = [folded, carets].concat();
         let marks = breakpoints::places(self);
+        breakpoints::unlist(self, &crate::diff::gone(old, &stretches, &marks));
         let places: Vec<i32> = std::iter::once(top)
             .chain(marks.iter().copied())
             .chain(pairs.iter().flat_map(|(a, b)| [*a, *b]))

@@ -75,7 +75,8 @@ pub(super) fn bench_debug(app: &Rc<App>, arg: &str) {
         for (at, field, value) in [HELD_BACK, LOGGED] {
             app.toggle_breakpoint(&tab, at);
             if let Some(sidebar) = app.sidebar.get() {
-                sidebar.edit_breakpoint_row(&rel, at, &[(field, value)]);
+                sidebar.type_in_breakpoint_row(&rel, at, &[(field, value)]);
+                sidebar.enter_breakpoint_row();
             }
             let edited = || {
                 let shown = breakpoints::shown(&tab);
