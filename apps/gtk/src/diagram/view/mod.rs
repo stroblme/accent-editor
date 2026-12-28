@@ -580,19 +580,19 @@ impl DiagramView {
         self.imp().pull.get()
     }
 
-    /// Scroll a frame at a time while a drag rests near the canvas's edge or past it, as the
-    /// Outline's strip does (`scrollable::edge_speed`), and grow the canvas right or down to
-    /// scroll on into past the drawing, as draw.io's `scrollPointToVisible` does with
-    /// `autoExtend`, so what is dragged can be dropped beyond what the canvas had.
+    /// Scroll on while a drag rests near the canvas's edge or past it, as the Outline's strip does
+    /// (`scrollable::edge_scroll`), and grow the canvas right or down to scroll on into past the
+    /// drawing, as draw.io's `scrollPointToVisible` does with `autoExtend`, so what is dragged can
+    /// be dropped beyond what the canvas had.
     fn edge_scroll(&self) {
         if self.imp().ticking.replace(true) {
             return;
         }
-        self.add_tick_callback(|view, _| {
+        scrollable::edge_scroll(self, |view, seconds| {
             let imp = view.imp();
             let (x, y) = imp.at.get();
             let (w, h) = (f64::from(view.width()), f64::from(view.height()));
-            let by = (edge_speed(x, w), edge_speed(y, h));
+            let by = (edge_speed(x, w) * seconds, edge_speed(y, h) * seconds);
             let dragging = !matches!(
                 *imp.drag.borrow(),
                 None | Some(Drag::Click { .. } | Drag::Pan { .. })

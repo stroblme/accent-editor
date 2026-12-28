@@ -15,7 +15,7 @@ use crate::pdf::tools::{
     snap_angle, turn_matrix, width_of,
 };
 use crate::pdf::{Span, Unit};
-use crate::scrollable::edge_speed;
+use crate::scrollable::{self, edge_speed};
 
 impl PdfView {
     /// The pointer's controllers: hover, a drag that selects, draws, erases or adjusts by the
@@ -455,9 +455,9 @@ impl PdfView {
         }
     }
 
-    /// Scroll the view a frame at a time while a drag that has gone `(dx, dy)` from its press,
-    /// with Shift held or not, rests near its edge or past it, as a diagram's canvas does
-    /// (`scrollable::edge_speed`), taking the drag up again each frame. Only once it is a drag,
+    /// Scroll the view on while a drag that has gone `(dx, dy)` from its press, with Shift held or
+    /// not, rests near its edge or past it, as a diagram's canvas does
+    /// (`scrollable::edge_scroll`), taking the drag up again each frame. Only once it is a drag,
     /// so a click near the edge scrolls nothing.
     fn edge_scroll(&self, dx: f64, dy: f64, shift: bool) {
         let imp = self.imp();
@@ -468,7 +468,7 @@ impl PdfView {
         if imp.ticking.replace(true) {
             return;
         }
-        self.add_tick_callback(|view, _| {
+        scrollable::edge_scroll(self, |view, seconds| {
             let imp = view.imp();
             let (Some(((dx, dy), shift)), Some((x, y))) = (imp.reach.get(), imp.drag_from.get())
             else {
@@ -476,7 +476,8 @@ impl PdfView {
                 return glib::ControlFlow::Break;
             };
             let (w, h) = (f64::from(view.width()), f64::from(view.height()));
-            let by = (edge_speed(x + dx, w, EDGE), edge_speed(y + dy, h, EDGE));
+            let speed = (edge_speed(x + dx, w, EDGE), edge_speed(y + dy, h, EDGE));
+            let by = (speed.0 * seconds, speed.1 * seconds);
             let from = view.scroll_offset();
             imp.scroll.set_scroll(view.kept_to_page(from, by));
             // At rest away from the edge, or as far as it may scroll.

@@ -19,7 +19,7 @@ use gtk::{gdk, glib, graphene};
 
 use crate::doc::Kind;
 use crate::pdf::geometry::{Layout, PageRect, gap_at, gap_middle, page_at};
-use crate::scrollable::edge_speed;
+use crate::scrollable::{edge_scroll, edge_speed};
 use crate::widgets::Hook;
 
 /// How near the strip's top or bottom edge a drag scrolls it, in pixels.
@@ -200,7 +200,8 @@ pub struct Organize {
     /// The gap a drop would put the dragged pages into, where the bar shows. `None` where the
     /// drop would leave them where they are.
     gap: Cell<Option<usize>>,
-    /// How fast a drag near an edge is scrolling the strip, and whether a tick is doing it.
+    /// How fast a drag near an edge is scrolling the strip, in pixels a second, and whether a tick
+    /// is doing it.
     speed: Cell<f64>,
     ticking: Cell<bool>,
 }
@@ -703,14 +704,14 @@ impl Organize {
         }
     }
 
-    /// Scroll the strip a frame at a time while a drag rests near one of its edges: GTK does not,
+    /// Scroll the strip on while a drag rests near one of its edges: GTK does not,
     /// and a page is otherwise only ever dropped where the strip already shows.
     fn autoscroll(self: &Rc<Self>) {
         if self.ticking.replace(true) {
             return;
         }
         let weak = Rc::downgrade(self);
-        self.canvas.add_tick_callback(move |_, _| {
+        edge_scroll(&self.canvas, move |_, seconds| {
             let Some(o) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
@@ -719,7 +720,7 @@ impl Organize {
                 return glib::ControlFlow::Break;
             }
             let adjustment = o.strip.vadjustment();
-            adjustment.set_value(adjustment.value() + o.speed.get());
+            adjustment.set_value(adjustment.value() + o.speed.get() * seconds);
             // The pointer stayed put and the pages moved under it.
             o.aim(o.pointer.get());
             glib::ControlFlow::Continue

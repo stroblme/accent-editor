@@ -3,7 +3,7 @@
 //! [`Adjustments`] follows adjustments weakly and configures their content bounds. Widgets
 //! still declare the four `GtkScrollable` properties because GObject accesses them by name.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -75,11 +75,35 @@ impl Adjustments {
     }
 }
 
-/// How fast a drag at a view's very edge, or past it, scrolls the view, in pixels a frame: the
+/// How fast a drag at a view's very edge, or past it, scrolls the view, in pixels a second: the
 /// Outline's thumbnail strip and a diagram's canvas alike.
-const EDGE_SPEED: f64 = 12.0;
+const EDGE_SPEED: f64 = 720.0;
 
-/// How fast a drag at `at` along a view `length` long scrolls it, in pixels a frame: nothing
+/// The longest step of an [`edge_scroll`], in seconds, so a view that stalled goes on from where
+/// it was and leaps nowhere.
+const LONGEST_STEP: f64 = 0.1;
+
+/// Call `step` on `widget` each frame with the seconds to scroll for, until it breaks, so a drag
+/// at the edge scrolls as fast whatever the frame rate.
+pub fn edge_scroll<W: IsA<gtk::Widget>>(
+    widget: &W,
+    step: impl Fn(&W, f64) -> glib::ControlFlow + 'static,
+) {
+    let last = Cell::new(None);
+    widget.add_tick_callback(move |widget, clock| {
+        let now = clock.frame_time();
+        step(widget, step_seconds(last.replace(Some(now)), now))
+    });
+}
+
+/// How long the frame at `now` scrolls for, `last` being the frame before, both in microseconds.
+/// Never nothing, as a step that moves a view nowhere ends its scroll: the first is a 60th.
+fn step_seconds(last: Option<i64>, now: i64) -> f64 {
+    let passed = last.map_or(1.0 / 60.0, |last| (now - last) as f64 / 1e6);
+    passed.clamp(0.001, LONGEST_STEP)
+}
+
+/// How fast a drag at `at` along a view `length` long scrolls it, in pixels a second: nothing
 /// further than `zone` from the edges, up to [`EDGE_SPEED`] at them and past them, negative
 /// towards the start.
 pub fn edge_speed(at: f64, length: f64, zone: f64) -> f64 {
@@ -95,4 +119,26 @@ fn configure(adjustment: Option<gtk::Adjustment>, upper: f64, page: f64) {
     };
     let value = adjustment.value().min((upper - page).max(0.0));
     adjustment.configure(value, 0.0, upper.max(page), page * 0.1, page * 0.9, page);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A second at the edge scrolls as far at 144 Hz as at 60 Hz and at 20, and a stall no
+    /// further than its longest step.
+    #[test]
+    fn an_edge_scroll_goes_as_fast_at_any_frame_rate() {
+        let speed = edge_speed(0.0, 500.0, 20.0);
+        assert_eq!(speed, -EDGE_SPEED);
+        let scrolled = |hz: i64| -> f64 {
+            let step = |i| step_seconds(Some((i - 1) * 1_000_000 / hz), i * 1_000_000 / hz);
+            (1..=hz).map(|i| speed * step(i)).sum()
+        };
+        for hz in [20, 60, 144] {
+            assert!((scrolled(hz) + EDGE_SPEED).abs() < 1e-6, "{hz} Hz");
+        }
+        assert_eq!(step_seconds(Some(0), 3_000_000), LONGEST_STEP);
+        assert!(step_seconds(None, 0) > 0.0 && step_seconds(Some(5), 5) > 0.0);
+    }
 }
