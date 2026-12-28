@@ -77,6 +77,7 @@ mod pdf_turned;
 mod pdf_windows;
 mod pdf_words;
 mod pdf_zoom;
+mod prefs;
 mod present;
 mod preview;
 mod quickfix;
@@ -104,6 +105,7 @@ mod toasts;
 mod toggle;
 mod typed;
 mod user_commands;
+mod wait;
 mod wheel;
 
 pub(crate) use answer::{OFFLINE_WRITE, REFUSED_WRITE, SLOW_RELOAD_MS, SLOW_WRITE_MS, hold};
@@ -182,6 +184,7 @@ use pdf_remote::{
     bench_pdf_closed, bench_pdf_deleted, bench_pdf_dropped, bench_pdf_failed, bench_pdf_renaming,
     bench_pdf_stale,
 };
+use prefs::bench_prefs;
 use replace::bench_replace;
 use scroll::bench_scroll;
 use search::bench_search;
@@ -193,6 +196,8 @@ use style::{
 };
 use tags::bench_tags;
 use user_commands::bench_commands;
+pub(crate) use wait::{First, Ready, opened_tab, until, until_every, until_or_stop_kernels};
+use wait::{bench_pump, diagnosed, pumped};
 
 /// Install opt-in headless drills that print timings or state, then quit.
 /// Use a generated scratch vault and isolated state; drills may write files,
@@ -1530,148 +1535,6 @@ fn cpu() -> u64 {
         .unwrap_or(0)
 }
 
-/// Time five Preferences presentations, the fourth after another vault was opened, which needs no
-/// new page, and the fifth after a value it shows moved: `open_ms`, `first_frame_ms`, frame count,
-/// `worst_frame_ms`, total `layout_ms` and median `paint_ms`. Cairo paints the
-/// whole window in software under Xvfb. Verify external config changes update
-/// the retained dialog while closed or open, and Restore Defaults reuses it.
-fn bench_prefs(app: &Rc<App>) {
-    /// libadwaita's floating dialog takes 300 ms to present; a little more catches its last frame.
-    const ANIMATION: Duration = Duration::from_millis(400);
-    let app = app.clone();
-    glib::spawn_future_local(async move {
-        glib::timeout_future(Duration::from_millis(1500)).await;
-        let Some(clock) = app.window.frame_clock() else {
-            return bench_quit(&app);
-        };
-        for round in 0..5 {
-            // The fourth opening follows a change the dialog does not show, another vault opened,
-            // and the fifth one it does, as Toggle Minimap is.
-            if round == 3 {
-                app.config
-                    .borrow_mut()
-                    .touch_recent(Path::new("/tmp/accent-bench-other"));
-            }
-            if round == 4 {
-                let minimap = app.config.borrow().minimap;
-                app.config.borrow_mut().minimap = !minimap;
-            }
-            // Each phase's end, by its first letter: connected after GTK's own handlers, so an
-            // update's mark is where the frame's styling and layout start, a layout's where they
-            // end and its painting starts, and a paint's where that ends.
-            let marks = Rc::new(RefCell::new(Vec::new()));
-            let mark = |phase: char| {
-                let marks = marks.clone();
-                move |_: &gdk::FrameClock| marks.borrow_mut().push((phase, Instant::now(), cpu()))
-            };
-            let handlers = [
-                clock.connect_update(mark('u')),
-                clock.connect_layout(mark('l')),
-                clock.connect_paint(mark('p')),
-            ];
-            let (t0, cpu0) = (Instant::now(), cpu());
-            let _ = WidgetExt::activate_action(&app.window, "win.preferences", None);
-            let (open, open_cpu) = (ms_since(t0), (cpu() - cpu0) as f64 / 1e6);
-            glib::timeout_future(ANIMATION).await;
-            let animation_cpu = (cpu() - cpu0) as f64 / 1e6;
-            for handler in handlers {
-                clock.disconnect(handler);
-            }
-            let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
-            let marks = marks.take();
-            let between = |from: char, to: char| -> Vec<f64> {
-                marks
-                    .windows(2)
-                    .filter(|w| w[0].0 == from && w[1].0 == to)
-                    .map(|w| ms(w[0].1, w[1].1))
-                    .collect()
-            };
-            let paints: Vec<Instant> = marks.iter().filter(|m| m.0 == 'p').map(|m| m.1).collect();
-            let first = paints.first().map_or(f64::NAN, |&t| ms(t0, t));
-            let first_cpu =
-                (marks.iter().find(|m| m.0 == 'p')).map_or(f64::NAN, |m| (m.2 - cpu0) as f64 / 1e6);
-            let gap = paints
-                .windows(2)
-                .map(|w| ms(w[0], w[1]))
-                .fold(0.0, f64::max);
-            let mut painting = between('l', 'p');
-            painting.sort_by(f64::total_cmp);
-            println!(
-                "bench prefs round={round} open_ms={open:.1} first_frame_ms={first:.1} \
-                 frames={} worst_frame_ms={gap:.1} layout_ms={:.1} paint_ms={:.1} \
-                 open_cpu_ms={open_cpu:.1} first_frame_cpu_ms={first_cpu:.1} \
-                 cpu_ms={animation_cpu:.1}",
-                paints.len(),
-                between('u', 'l').iter().sum::<f64>(),
-                painting
-                    .get(painting.len() / 2)
-                    .copied()
-                    .unwrap_or(f64::NAN),
-            );
-            if let Some(dialog) = app.window.visible_dialog() {
-                dialog.force_close();
-            }
-            glib::timeout_future(Duration::from_millis(800)).await;
-        }
-        let column_width = |app: &Rc<App>| {
-            app.window
-                .visible_dialog()
-                .and_then(|d| {
-                    find_widget(d.upcast_ref(), &|w| {
-                        w.downcast_ref::<adw::SpinRow>()
-                            .is_some_and(|row| row.title() == "Column Width")
-                    })
-                })
-                .and_downcast::<adw::SpinRow>()
-                .map_or(0.0, |row| row.value())
-        };
-        for (case, width) in [("closed", 70), ("open", 80)] {
-            let mut edited = app.config.borrow().clone();
-            edited.column_width = width;
-            if let Err(e) = edited.write(&accent_core::config::config_path()) {
-                eprintln!("writing config.toml: {e:#}");
-            }
-            // The watcher's news, and its taking the file in.
-            glib::timeout_future(Duration::from_millis(1500)).await;
-            if case == "closed" {
-                let _ = WidgetExt::activate_action(&app.window, "win.preferences", None);
-                glib::timeout_future(ANIMATION).await;
-            }
-            println!(
-                "bench prefs_edited {case} wrote={width} shows={}",
-                column_width(&app)
-            );
-        }
-        // Restore Defaults, answered: a page of defaults in the same dialog.
-        let before = app.window.visible_dialog();
-        let restore = before.as_ref().and_then(|d| {
-            find_widget(d.upcast_ref(), &|w| {
-                w.downcast_ref::<adw::ButtonRow>()
-                    .is_some_and(|row| row.title() == "Restore Defaults")
-            })
-        });
-        if let Some(row) = restore {
-            row.emit_by_name::<()>("activated", &[]);
-        }
-        glib::timeout_future(Duration::from_millis(500)).await;
-        if let Some(alert) = app
-            .window
-            .visible_dialog()
-            .and_downcast::<adw::AlertDialog>()
-        {
-            alert.emit_by_name::<()>("response", &[&crate::dialogs::CONFIRM]);
-            alert.close();
-        }
-        glib::timeout_future(ANIMATION).await;
-        println!(
-            "bench prefs_restored same_dialog={} shows={}",
-            app.window.visible_dialog() == before,
-            column_width(&app)
-        );
-        bench_quit(&app);
-    });
-}
-
 /// Every row the palette in `dialog` lists, those its list has not been handed yet too
 /// (`palette::grow`).
 fn palette_rows(dialog: &adw::Dialog) -> Option<gio::ListModel> {
@@ -1762,134 +1625,6 @@ fn press_key(entry: &gtk::Entry, key: gdk::Key) {
             &[&key.into_glib(), &0u32, &gdk::ModifierType::empty()],
         );
     }
-}
-
-/// Dispatch pending main-loop work so idle find highlighting reaches the buffer.
-fn bench_pump() {
-    let context = glib::MainContext::default();
-    for _ in 0..10_000 {
-        if !context.iteration(false) {
-            return;
-        }
-    }
-}
-
-/// [`bench_pump`] for a drill that is a future: until the main loop has run what it has ready,
-/// told by a low-priority idle, which runs once nothing above it is left. A pump there would poll
-/// whichever other future is ready from inside this one, which glib refuses (`EnterError`).
-async fn pumped() {
-    let (done, idle) = futures_channel::oneshot::channel();
-    let mut done = Some(done);
-    glib::idle_add_local_full(glib::Priority::LOW, move || {
-        if let Some(done) = done.take() {
-            let _ = done.send(());
-        }
-        glib::ControlFlow::Break
-    });
-    let _ = idle.await;
-}
-
-/// What `ready` answers once it has an answer, asked every 50 ms for up to `ms`, past which
-/// `bench <drill> timeout <what>` says what never came.
-pub(crate) async fn until<R: Ready>(
-    drill: &str,
-    what: &str,
-    ms: u64,
-    ready: impl Fn() -> R,
-) -> Option<R::Found> {
-    until_every(drill, what, ms, 50, First::Look, ready).await
-}
-
-/// [`until`] asking every `every` ms, which a wait timing a paint or a race shortens, and with
-/// [`First::Sleep`] only once the first interval has passed, for what holds until the change it
-/// waits on has begun.
-pub(crate) async fn until_every<R: Ready>(
-    drill: &str,
-    what: &str,
-    ms: u64,
-    every: u64,
-    first: First,
-    ready: impl Fn() -> R,
-) -> Option<R::Found> {
-    let (t, every) = (Instant::now(), Duration::from_millis(every));
-    if first == First::Sleep {
-        glib::timeout_future(every).await;
-    }
-    loop {
-        if let Some(found) = ready().found() {
-            return Some(found);
-        }
-        if t.elapsed() > Duration::from_millis(ms) {
-            println!("bench {drill} timeout {what}");
-            return None;
-        }
-        glib::timeout_future(every).await;
-    }
-}
-
-/// Whether [`until_every`] asks before its first interval or after it.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum First {
-    Look,
-    Sleep,
-}
-
-/// What [`until`] waits on: an `Option` that turns `Some`, or a `bool` that turns true.
-pub(crate) trait Ready {
-    type Found;
-    fn found(self) -> Option<Self::Found>;
-}
-
-impl Ready for bool {
-    type Found = ();
-    fn found(self) -> Option<()> {
-        self.then_some(())
-    }
-}
-
-impl<T> Ready for Option<T> {
-    type Found = T;
-    fn found(self) -> Option<T> {
-        self
-    }
-}
-
-/// The text tab `rel` opens in, once it is open, for up to `ms` ([`until`]).
-pub(crate) async fn opened_tab(app: &Rc<App>, drill: &str, rel: &str, ms: u64) -> Option<Rc<Tab>> {
-    app.open_path(rel);
-    until(drill, &format!("tab {rel}"), ms, || app.tab_for(rel)).await
-}
-
-/// [`until`] for a drill with kernels running: past `ms`, say what the toasts said and quit, the
-/// kernels stopped first, as a quit drops no vault and so stops nothing else.
-pub(crate) async fn until_or_stop_kernels<T>(
-    app: &Rc<App>,
-    drill: &str,
-    what: &str,
-    ms: u64,
-    ready: impl Fn() -> Option<T>,
-) -> Option<T> {
-    let found = until(drill, what, ms, ready).await;
-    if found.is_none() {
-        for said in app.toasts.shown() {
-            println!("bench {drill} toast {said}");
-        }
-        for tab in app.notebooks() {
-            app.stop_kernel(&tab);
-        }
-        glib::timeout_future(Duration::from_millis(2500)).await;
-        bench_quit(app);
-    }
-    found
-}
-
-/// Until what `doc`'s server last published is about its text as it is
-/// ([`crate::lang::Document::diagnosed`]), for ten seconds, past which
-/// `bench <drill> timeout diagnostics <key>` says so. Code actions are asked with the diagnostics
-/// last published, so a drill waits here after an edit before asking again.
-async fn diagnosed(drill: &str, doc: &crate::lang::Document) {
-    let what = format!("diagnostics {}", doc.key());
-    until(drill, &what, 10_000, || doc.diagnosed()).await;
 }
 
 /// Exit 2 unless the vault is under `/tmp` (`make vault VAULT=/tmp/<name>`).
