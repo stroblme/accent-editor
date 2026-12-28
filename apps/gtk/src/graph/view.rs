@@ -29,11 +29,11 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
 
 use super::camera::{self, Arrow, Camera};
-use super::model::{self, Changes, Graph, Paint};
 use super::raster::{self, Colours, Light, Rgba};
 use super::worker::{Cmd, Picture, Worker};
 use crate::theme;
 use accent_core::graph::layout::Spread;
+use accent_core::graph::model::{self, Changes, Graph, Paint};
 
 /// The most names drawn in a frame, a whole vault zoomed in included.
 const LABELS_MAX: usize = 400;

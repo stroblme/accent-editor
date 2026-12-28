@@ -1,5 +1,5 @@
-//! The graph the canvas shows: the vault's answer kept in the order the force layout holds its
-//! nodes, and what each new answer changes in it. Pure, so it is tested without a window.
+//! The graph a canvas shows, the desktop's and Android's: the vault's answer kept in the order the
+//! force layout holds its nodes, and what each new answer changes in it.
 //!
 //! An answer is a whole [`Part`]; [`Graph::changes`] diffs it by key against what is shown, so a
 //! node that stays keeps its index, and with it its place in the layout. [`Ready`] does that
@@ -9,8 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use accent_core::graph::{Edge, EdgeKind, Node, NodeKind, Part};
-use accent_core::query::Doc;
+use super::{Edge, EdgeKind, Node, NodeKind, Part};
+use crate::query::Doc;
 
 #[derive(Default)]
 pub struct Graph {
@@ -73,7 +73,7 @@ pub enum Paint {
     /// A note, in the foreground.
     Ink,
     /// Code, a PDF, a diagram, a notebook or an image, in one of the five hues after the accent
-    /// (`highlight::lane_colour`).
+    /// (the desktop's `highlight::lane_colour`).
     Lane(usize),
     /// Text, or a file of no kind, in the foreground at 60 %.
     Faint,
@@ -83,7 +83,7 @@ pub enum Paint {
     Ghost,
 }
 
-pub(super) fn paint_of(kind: NodeKind) -> Paint {
+pub fn paint_of(kind: NodeKind) -> Paint {
     match kind {
         NodeKind::File(Some(Doc::Note)) => Paint::Ink,
         NodeKind::File(Some(Doc::Code)) => Paint::Lane(1),
@@ -98,19 +98,19 @@ pub(super) fn paint_of(kind: NodeKind) -> Paint {
 }
 
 /// A node's radius in the layout's units, growing with its links: 4 alone, 12 at most.
-pub(super) fn radius(degree: usize) -> f32 {
+pub fn radius(degree: usize) -> f32 {
     (4.0 + 1.5 * (degree as f32).sqrt()).min(12.0)
 }
 
 /// Whether each of `nodes` is shown: every one without a query, else those `filter` keeps.
-pub(super) fn shown(nodes: &[Node], filter: Option<&HashSet<String>>) -> Vec<bool> {
+pub fn shown(nodes: &[Node], filter: Option<&HashSet<String>>) -> Vec<bool> {
     (nodes.iter())
         .map(|n| filter.is_none_or(|keys| keys.contains(&n.key)))
         .collect()
 }
 
 /// `key` once `from`, a file or a folder, has moved to `to`; `None` for a key it does not hold.
-pub(super) fn moved(key: &str, from: &str, to: &str) -> Option<String> {
+pub fn moved(key: &str, from: &str, to: &str) -> Option<String> {
     match key.strip_prefix(from) {
         Some("") => Some(to.to_string()),
         Some(rest) if rest.starts_with('/') => Some(format!("{to}{rest}")),
@@ -120,10 +120,10 @@ pub(super) fn moved(key: &str, from: &str, to: &str) -> Option<String> {
 
 /// What a node is called on the canvas and in find: a file's whole name, `.md` and all, and a
 /// tag as written.
-pub(super) fn label(node: &Node) -> &str {
+pub fn label(node: &Node) -> &str {
     match node.kind {
         NodeKind::Tag => &node.key,
-        _ => accent_core::path::basename(&node.key),
+        _ => crate::path::basename(&node.key),
     }
 }
 

@@ -11,7 +11,6 @@
 
 mod camera;
 mod find;
-mod model;
 mod raster;
 mod view;
 mod window;
@@ -20,7 +19,7 @@ mod worker;
 use super::*;
 use accent_core::config::GraphView as Saved;
 use accent_core::graph::layout::Spread;
-use accent_core::graph::{NodeKind, Part, Shown};
+use accent_core::graph::{NodeKind, Part, Shown, model};
 use view::GraphView;
 
 /// The graph tab's key, which names no file: what the session keeps it by.

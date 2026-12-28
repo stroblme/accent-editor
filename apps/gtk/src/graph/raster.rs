@@ -17,8 +17,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::camera::{self, Camera};
-use super::model::{self, Paint};
 use crate::theme;
+use accent_core::graph::model::{self, Paint};
 
 /// Straight red, green, blue and alpha.
 pub type Rgba = [f32; 4];

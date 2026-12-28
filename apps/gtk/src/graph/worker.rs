@@ -24,8 +24,8 @@ use accent_core::graph::layout::{Layout as Force, Spread};
 use gtk::{gdk, glib};
 
 use super::camera::{self, Camera};
-use super::model::{self, Paint};
 use super::raster::{self, Scene, View};
+use accent_core::graph::model::{self, Paint};
 
 /// The most steps a settle takes, which a cold layout of any size settles well within (300).
 const MAX_SETTLE: usize = 1000;

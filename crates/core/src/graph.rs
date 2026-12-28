@@ -1,11 +1,12 @@
 //! The vault as a graph of files and what joins them, as the Graph tab draws it (DESIGN.md,
-//! Graph). The index answers a [`Part`] of it (`Index::graph_around`, `Index::graph_all`) and
-//! [`layout`] places its nodes; neither knows anything of how they are painted.
+//! Graph). The index answers a [`Part`] of it (`Index::graph_around`, `Index::graph_all`),
+//! [`model`] keeps what of it is shown and [`layout`] places its nodes; none of them draws.
 
 use crate::query::Doc;
 use serde::{Deserialize, Serialize};
 
 pub mod layout;
+pub mod model;
 
 /// What a node stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
