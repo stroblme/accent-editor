@@ -130,13 +130,13 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
 /// An HTML label (`html=1`) in a font of `size` as runs. `math` is the page's `math` switch.
 ///
 /// Bold, italic, underline, the monospace face, colour and size come from the tags and inline
-/// styles that set them; `<br>` and the edges of blocks break lines, and a list, a paragraph, a heading and a block with
-/// a margin or an alignment of its own start a [`Block`]. Everything else (font family, links,
-/// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
-/// `white-space: normal` has it, and there is no break at either end. A table is a [`Block`], but
-/// one in another's cell and any in a label whose tables are too large to lay out ([`SLOTS`]) is
-/// lines of text. Beside a table, a paragraph or a `<div>` with a background, a border or a padding
-/// is a table of that one cell, where none has a table in it.
+/// styles that set them; `<br>` and the edges of blocks break lines, and a list, a paragraph, a
+/// heading and a block with a margin or an alignment of its own start a [`Block`]. Everything else
+/// (font family, links, sub- and superscript) is ignored and its text kept. Whitespace collapses as
+/// CSS `white-space: normal` has it, and there is no break at either end. A table is a [`Block`],
+/// but one in another's cell and any in a label whose tables are too large to lay out ([`SLOTS`])
+/// is lines of text. Beside a table, a paragraph or a `<div>` with a background, a border or a
+/// padding is a table of that one cell, where none has a table in it.
 pub fn html_runs(html: &str, size: f64, math: bool) -> Vec<Run> {
     read(html, size, math, true, html.contains("<table"))
         .or_else(|| read(html, size, math, true, false))
