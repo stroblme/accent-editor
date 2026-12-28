@@ -2506,6 +2506,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   With the caret in a test, Start and Play run that test alone (user decision 2026-12-28), and the program's tab takes its name.
   accent finds it by its attribute and names it as `cargo test` does, `tests::adds` after its file's module, then looks for it in the file's own test or example, else in the library and after that in the programs.
   One of rstest's runs with all its cases, which Play reads from `#[case]`, `#[values]` and `#[files]`, since cargo names them only once it has built them (11 s for a crate of ten tests, measured 2026-12-28).
+  One marked `#[ignore]` runs as well, as rust-analyzer runs it, since the caret in it asks for it.
 - **A Rust program is built first**, by `cargo build` where the vault is.
   What cargo says goes to the Debug Console, which opens with the build in its place beside the program's tab to be, and the strip says "Building…".
   Stop ends cargo with its compilers, and a build that fails brings the console to the front under the toast.

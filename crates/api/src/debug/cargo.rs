@@ -269,8 +269,8 @@ pub(super) async fn command(file: &Path, test: Option<&str>) -> Result<super::Co
 }
 
 /// What a built test program is told beside the names of the tests to run: no others whose names
-/// hold theirs, and what they print shown.
-const ONE: [&str; 2] = ["--exact", "--nocapture"];
+/// hold theirs, one marked `#[ignore]` too, as the reader asked for it, and what they print shown.
+const ONE: [&str; 3] = ["--exact", "--include-ignored", "--nocapture"];
 
 /// How rustc's reader finds the variant an enum holds, set right: lldb names each by the low 32
 /// bits of its tag, which the reader compares with all 64, so `None` of an `Option<String>` showed
@@ -494,8 +494,14 @@ mod tests {
             let at = args.iter().position(|arg| arg == "--").unwrap();
             args[at + 1..].join(" ")
         };
-        assert_eq!(told("tests::cased"), "tests::cased:: --nocapture");
-        assert_eq!(told("tests::alone"), "tests::alone --exact --nocapture");
+        assert_eq!(
+            told("tests::cased"),
+            "tests::cased:: --include-ignored --nocapture"
+        );
+        assert_eq!(
+            told("tests::alone"),
+            "tests::alone --exact --include-ignored --nocapture"
+        );
     }
 
     /// The next of session `id`'s news that `want` takes.
