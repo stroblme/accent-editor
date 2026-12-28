@@ -1,6 +1,6 @@
 //! The Outline pane following the caret, and the numbers its rows and thumbnails show.
 
-use super::git::xtest_now;
+use super::git::{xtest, xtest_now};
 use super::*;
 
 /// Caret positions covering section changes and returns to the top, clamped to note length.
