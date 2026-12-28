@@ -134,7 +134,7 @@ fn carets(
         .downcast_ref::<multicaret::View>()
         .filter(|view| view.has_carets())?;
     // A column of carets takes Return and Tab before the list helpers below ever see them,
-    // which is one of the ways a note stops continuing its lists (NOTEPAD). A column nobody
+    // which is one of the ways a note stops continuing its lists. A column nobody
     // meant to leave behind looks like no column at all on screen, so say where the carets
     // are: the primary one first, then the extras.
     if matches!(

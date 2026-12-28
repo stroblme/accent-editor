@@ -1049,8 +1049,8 @@ pub fn trashed_with(trashed: &str, key: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// There is no Undo: `gio` has no untrash, so the toast never offers a button that cannot work
-/// (NOTEPAD.md records it). Deleting for good is therefore asked about, every time.
+/// There is no Undo: `gio` has no untrash, so the toast never offers a button that cannot work.
+/// Deleting for good is therefore asked about, every time.
 fn confirm_delete(ops: &Rc<Ops>, rels: Vec<String>) {
     let body = format!(
         "{} cannot be moved to the trash{}. Deleting {} cannot be undone.",

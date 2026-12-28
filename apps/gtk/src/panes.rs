@@ -1103,7 +1103,7 @@ mod tests {
         order.get(cycle_to(order.len(), 0, forward)).copied()
     }
 
-    /// NOTEPAD's own example: tabs A, B and C, A opened first, then a jump to C. Closing C shows
+    /// Tabs A, B and C, A opened first, then a jump to C. Closing C shows
     /// A, where the reader was before it, not the neighbour B that `AdwTabView` would pick.
     #[test]
     fn a_close_falls_back_to_the_last_tab_used() {
