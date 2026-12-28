@@ -528,7 +528,7 @@ const CENTRE_FRAMES: u32 = 10;
 /// not laid out yet (a pane just shown) wherever it lands. GTK places a row it has only estimated,
 /// one far off or just listed, a row or more from where it lands, even out of view, so the row is
 /// put right from where it was laid out, every frame until it stays.
-fn centre(view: &gtk::ListView, row: gtk::TreeListRow) {
+pub fn centre(view: &gtk::ListView, row: gtk::TreeListRow) {
     let frames = Cell::new(0);
     view.add_tick_callback(move |view, _| {
         frames.set(frames.get() + 1);
@@ -544,6 +544,10 @@ fn centre(view: &gtk::ListView, row: gtk::TreeListRow) {
             .map(|b| (f64::from(b.y()), f64::from(b.height())))
             .filter(|&(_, height)| page > 0.0 && height > 0.0);
         let Some((top, height)) = laid_out else {
+            // GTK lays out the rows in view alone.
+            if page > 0.0 {
+                view.scroll_to(row.position(), gtk::ListScrollFlags::NONE, None);
+            }
             return glib::ControlFlow::Continue;
         };
         let to = centred(a.value(), page, a.lower(), a.upper(), top, height);

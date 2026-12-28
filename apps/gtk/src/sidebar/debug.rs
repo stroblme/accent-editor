@@ -372,6 +372,7 @@ pub(super) struct Debug {
     controls: Controls,
     pub(super) stack: Section,
     stack_body: gtk::Stack,
+    stack_list: gtk::ListView,
     stack_line: gtk::Label,
     calls: Tree,
     pub(super) variables: Section,
@@ -424,7 +425,8 @@ impl Debug {
                 }
             }
         });
-        let (stack_body, stack_line) = body(&tree_view(&calls, None), "");
+        let stack_list = tree_view(&calls, None);
+        let (stack_body, stack_line) = body(&stack_list, "");
         let stack = Section::new("Call Stack", &stack_body);
 
         let children = data.children.clone();
@@ -481,6 +483,7 @@ impl Debug {
             controls,
             stack,
             stack_body,
+            stack_list,
             stack_line,
             calls,
             variables,
@@ -553,6 +556,12 @@ impl Debug {
             .calls
             .find(|item| matches!(item, Item::Frame(f) if f.id == id))
         {
+            // Below the library's own at a panic; one the reader clicked is in view.
+            if self.calls.selection.selected() != at
+                && let Some(row) = self.calls.model.row(at)
+            {
+                crate::tree::centre(&self.stack_list, row);
+            }
             self.selecting.set(true);
             self.calls.selection.set_selected(at);
             self.selecting.set(false);
