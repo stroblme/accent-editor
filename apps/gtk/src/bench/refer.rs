@@ -210,11 +210,8 @@ pub(super) fn bench_refer(app: &Rc<App>, _arg: &str) {
 
         // A notebook: a link in a markdown cell, the path from the notebook in a code cell.
         app.open_path(NOTEBOOK);
-        until("refer", "notebook", WAIT, || {
-            front().as_deref() == Some(NOTEBOOK)
-        })
-        .await;
-        let Some(book) = app.notebook_of(&app.pane()) else {
+        let book = || app.notebook_of(&app.pane());
+        let Some(book) = until("refer", "notebook", WAIT, book).await else {
             return bench_quit(&app);
         };
         let mut cells = Vec::new();
