@@ -1,6 +1,6 @@
 //! What a diagram draws with files of draw.io's own that accent does not ship: the stencil packs
 //! its library shapes are in, and the pictures of draw.io's sidebar (`image=img/lib/…` and
-//! [`GEAR`]). Each is known by its size and digest, and kept in the user's data folder
+//! [`GEARS`]). Each is known by its size and digest, and kept in the user's data folder
 //! ([`library::set_dir`]).
 
 use std::collections::{HashMap, HashSet};
@@ -14,9 +14,12 @@ use crate::shapes::{self, Stencil, library};
 /// its lines are.
 const LISTED: &str = include_str!("downloads.txt");
 
-/// The picture in the image, icon and label templates of draw.io's sidebar, which lies with the
-/// packs.
-const GEAR: &str = "stencils/clipart/Gear_128x128.png";
+/// The picture in the image, icon and label templates of draw.io's sidebar, as the app writes it
+/// and as its plain editor does.
+const GEARS: [&str; 2] = [
+    "img/clipart/Gear_128x128.png",
+    "stencils/clipart/Gear_128x128.png",
+];
 
 /// A file to download from draw.io's repository, and what it has to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +105,7 @@ pub fn list(repository: &str, text: &'static str) {
 
 /// Whether `src`, an `image=` value, may name a picture of draw.io's sidebar.
 fn is_own(src: &str) -> bool {
-    src.starts_with("img/lib/") || src == GEAR
+    src.starts_with("img/lib/") || GEARS.contains(&src)
 }
 
 /// Where the picture `src` names in draw.io's sidebar is kept once downloaded, `None` for any
@@ -204,13 +207,14 @@ mod tests {
         write("stencils/eip.xml", &pack(["Aggregator", "Splitter"]));
         library::reread();
         assert!(of(&file).is_empty());
-        // The picture of the sidebar's image, icon and label templates lies with the packs, under
-        // their licence.
-        let gear = "stencils/clipart/Gear_128x128.png";
-        assert_eq!(picture(gear), Some(dir.join(gear)));
-        (file.pages[0].cells).push(cell(&format!("icon;html=1;image={gear}")));
-        std::fs::remove_file(dir.join(licences[1])).unwrap();
-        assert_eq!(of(&file), [gear, licences[1]]);
+        // The picture of the sidebar's image, icon and label templates comes with the licence of
+        // the folder it is in.
+        for (gear, licence) in GEARS.into_iter().zip(licences) {
+            assert_eq!(picture(gear), Some(dir.join(gear)));
+            file.pages[0].cells = vec![cell(&format!("icon;html=1;image={gear}"))];
+            std::fs::remove_file(dir.join(licence)).unwrap();
+            assert_eq!(of(&file), [gear, licence]);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
