@@ -28,6 +28,10 @@ pub const PAGE_ACTIONS: [&str; 3] = [
     "win.pdf-delete-page",
 ];
 
+/// How long a document is out of sight before it lets go of what the file gives again
+/// ([`PdfTab::rest`]): longer than a look at a note and back.
+const REST: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The editor of a text typed onto the page.
 pub(super) type TextEditor = crate::diagram::label::LabelEditor<super::typed::Typing>;
 
@@ -184,6 +188,8 @@ pub struct PdfTab {
     pub(super) spot: Cell<Option<(usize, pdf::Rect)>>,
     /// The write a stroke schedules, which a burst of strokes shares.
     pub(super) autosave: Debounce,
+    /// Runs [`PdfTab::rest`] once nobody has looked at the document for [`REST`].
+    resting: Debounce,
     /// A write of this document is on its way somewhere else — the ssh upload of a remote
     /// vault's copy — and whether another save landed while it was. See [`PdfTab::claim_upload`].
     pub(super) uploading: Cell<bool>,
@@ -384,6 +390,7 @@ pub fn open(
         without_synctex: Cell::new(false),
         spot: Cell::new(None),
         autosave: Debounce::new(crate::editor::AUTOSAVE),
+        resting: Debounce::new(REST),
         uploading: Cell::new(false),
         upload_again: Cell::new(false),
         conflict_told: Cell::new(false),
@@ -430,6 +437,11 @@ pub fn open(
         monitor: RefCell::default(),
     });
 
+    tab.view.connect_unmap(glib::clone!(
+        #[weak]
+        tab,
+        move |_| tab.rest_soon()
+    ));
     tab.view.set_zoom(place.zoom);
     tab.restyle();
     tab.wire(&view);
@@ -753,6 +765,46 @@ impl PdfTab {
         (self.view.unrendered().len(), self.view.unsharp(), rendered)
     }
 
+    /// Select the text of the first `pages` pages, as a drag across them would. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn select_pages(self: &Rc<Self>, pages: usize) {
+        let last = pages.min(self.page_count()).saturating_sub(1);
+        let end = self.view.page_size(last).unwrap_or_default();
+        self.selected_between(pdfview::Span {
+            from: (0, (0.0, 0.0)),
+            to: (last, end),
+            unit: pdfview::Unit::Char,
+        });
+    }
+
+    /// How many pages on screen the reading view last painted without a stand-in. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn blank(&self) -> usize {
+        let shown = self.view.visible_pages();
+        let lacking = self.view.unrendered();
+        let pages = lacking.iter().filter_map(|want| want.parse().ok());
+        pages.filter(|page: &usize| shown.contains(page)).count()
+    }
+
+    /// The text selected. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn selection(&self) -> String {
+        self.selected.borrow().clone()
+    }
+
+    /// What the tab holds of the document, in kB, and of how many pages. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn held(&self) -> String {
+        let (tiles, lowres) = self.view.cache().borrow().held();
+        let glyphs = self.glyphs.borrow();
+        let text: usize = glyphs.values().map(|g| size_of_val(&g[..])).sum();
+        let (tiles, lowres, text) = (tiles >> 10, lowres >> 10, text >> 10);
+        format!(
+            "tiles={tiles},standins={lowres},glyphs={text}/{}",
+            glyphs.len()
+        )
+    }
+
     /// How many tiles on screen the reading view and how many pages on screen the strip last
     /// painted other than sharp. Only drills ask.
     #[cfg(feature = "bench")]
@@ -788,6 +840,7 @@ impl PdfTab {
     /// The note links that highlight this document, as the index reports them. Painting them
     /// needs the pages' glyphs, so the render thread answers.
     pub fn set_note_links(self: &Rc<Self>, links: Vec<PdfLink>) {
+        self.rest_soon();
         *self.notes.borrow_mut() = links.clone();
         self.ask(Request::Highlights(links));
     }
@@ -1388,6 +1441,29 @@ impl PdfTab {
         self.on_matches.emit(self);
         self.show_status(message);
         self.on_open.emit(self);
+    }
+
+    /// Let go of what the document holds for being read, once it has been out of sight for
+    /// [`REST`]. Called as it is hidden, and as anything has it read again, hidden or not.
+    pub(super) fn rest_soon(self: &Rc<Self>) {
+        let tab = Rc::downgrade(self);
+        self.resting.call(move || {
+            if let Some(tab) = tab.upgrade().filter(|tab| !tab.view.is_mapped()) {
+                tab.rest();
+            }
+        });
+    }
+
+    /// Let go of the glyphs but for the pages selected on, which Copy Link reads, and have the
+    /// render thread do its part ([`Request::Rest`]).
+    pub fn rest(&self) {
+        let ranges = self.ranges.borrow();
+        let selected = |page| ranges.iter().any(|sel| sel.page == page);
+        // A selection still waiting for its pages wants every one of them.
+        if self.pending_select.get().is_none() {
+            (self.glyphs.borrow_mut()).retain(|page, _| selected(*page));
+        }
+        self.ask(Request::Rest);
     }
 
     pub(super) fn ask(&self, request: Request) {

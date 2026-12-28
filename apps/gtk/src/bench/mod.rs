@@ -69,6 +69,7 @@ mod pdf_outline;
 mod pdf_picture;
 mod pdf_remote;
 mod pdf_reread;
+mod pdf_rest;
 mod pdf_scroll;
 mod pdf_select;
 mod pdf_text;
@@ -287,7 +288,9 @@ use user_commands::bench_commands;
 ///   and `waiting:loose` on `--terminal <repository>`, `notebook:first` then `notebook:back` (a
 ///   changed file whose tab holds no text to compare in, a notebook above all).
 /// - `ACCENT_BENCH_MEMORY=<note>,<code>,<pdf>[,<rounds>]`: object/process and
-///   resident-memory retention across closes. Requires `/tmp` scratch vault.
+///   resident-memory retention across closes; `pdfs:<seconds>,<screens>,<select>,<note>,<pdf>…`:
+///   what open PDFs hold in front and hidden, and how soon each is sharp again
+///   (`memory::bench_pdfs`). Requires `/tmp` scratch vault.
 /// - `ACCENT_BENCH_IMAGE=<rel_png>,<rel_other_png>`: zoom and replaced-image
 ///   reload; `zoom:<rel_svg>,…`: SVG zoom sources; `copy:<rel>,…`: the image's menu and Copy
 ///   Image.
@@ -382,6 +385,9 @@ use user_commands::bench_commands;
 ///   `compact` (two strokes drawn and one undone and a page deleted, then Compact PDF from the
 ///   tab's menu: the file shrinks to what is left, Undo empties, and a second Compact PDF has
 ///   nothing to drop; writes and removes `compact-drill.pdf`),
+///   `rest` (a stroke, a search, a selection over three pages and the place kept while the document
+///   is hidden and lets go of what it can make again, and Undo after it; writes and removes
+///   `rest-drill.pdf` and `rest-drill.md`),
 ///   `turned` (on a page turned by `/Rotate` and shown from a box whose corner is not 0 0, its
 ///   line selected by an XTEST drag, a pen stroke and a text of the Text tool each in the file
 ///   where the pointer put them and drawn there; writes and removes `turned-drill.pdf`),
@@ -1025,6 +1031,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "compact" {
                 return pdf_compact::run(&app);
+            }
+            if rel == "rest" {
+                return pdf_rest::run(&app);
             }
             if rel == "windows" {
                 return pdf_windows::bench_pdf_windows(&app);

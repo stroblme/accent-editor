@@ -14,6 +14,9 @@ pub(super) fn bench_memory(app: &Rc<App>, arg: &str) {
         return;
     }
     scratch_only(app, "ACCENT_BENCH_MEMORY");
+    if let Some(list) = arg.strip_prefix("pdfs:") {
+        return bench_pdfs(app, list);
+    }
     let parts: Vec<String> = arg.split(',').map(str::to_string).collect();
     let [note, code, pdf, ..] = parts.as_slice() else {
         eprintln!("ACCENT_BENCH_MEMORY=<note>,<code>,<pdf>[,<rounds>]");
@@ -205,6 +208,102 @@ async fn read_through(app: &Rc<App>, pdf: &str, note: &str) {
         heap()
     );
     close(app, note);
+}
+
+/// `ACCENT_BENCH_MEMORY=pdfs:<seconds>,<screens>,<select>,<note>,<pdf>…`: each PDF opened in turn,
+/// read for `screens` steps of three screens, everything within reach landed, and the text of its
+/// first `select` pages selected. `bench memory pdfs` says [`heap`] and what the tabs hold of it
+/// (`PdfTab::held`) at the first, the fifth, the tenth and the last one: in front, behind `note`
+/// for a second, and at the last for `seconds`. Then each is brought back five times as it is and
+/// five after it let go of what it can make again (`PdfTab::rest`), with the times until all it
+/// shows is sharp and the most pages it first painted with nothing.
+fn bench_pdfs(app: &Rc<App>, list: &str) {
+    let parts: Vec<String> = list.split(',').map(str::to_string).collect();
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
+        let [seconds, screens, select, note, pdfs @ ..] = parts.as_slice() else {
+            eprintln!("ACCENT_BENCH_MEMORY=pdfs:<seconds>,<screens>,<select>,<note>,<pdf>…");
+            return bench_quit(&app);
+        };
+        let number = |s: &String| s.parse::<usize>().unwrap_or(0);
+        let (seconds, screens, select) = (number(seconds), number(screens), number(select));
+        wait(2000).await;
+        open(&app, note).await;
+        println!("bench memory pdfs start [{}]", heap());
+        let said = |n: usize, at: &str| {
+            let held: Vec<String> = app.pdfs().iter().map(|pdf| pdf.held()).collect();
+            println!("bench memory pdfs open={n} {at} [{}]", heap());
+            println!("bench memory pdfs open={n} {at} held=[{}]", held.join(" "));
+        };
+        for (n, rel) in (1..).zip(pdfs) {
+            let Some(Doc::Pdf(tab)) = open(&app, rel).await else {
+                println!("bench memory pdfs {rel} not_opened");
+                continue;
+            };
+            let landed = || tab.unrendered().0.is_empty();
+            for _ in 0..screens {
+                if tab.current_page() + 1 >= tab.page_count() {
+                    break;
+                }
+                tab.scroll_by(3.0);
+                until_every("memory", "pdfs tiles", 5000, 10, First::Sleep, landed).await;
+            }
+            // Under load the frame of the last step is painted only after the first look at it.
+            until_every("memory", "pdfs last", 5000, 500, First::Sleep, landed).await;
+            let telling = matches!(n, 1 | 5 | 10) || n == pdfs.len();
+            if telling {
+                said(n, "front");
+            }
+            if select > 0 {
+                tab.select_pages(select);
+                let selected = || !tab.selection().is_empty();
+                until_every("memory", "pdfs selected", 20_000, 50, First::Look, selected).await;
+                if telling {
+                    said(n, "selected");
+                }
+            }
+            app.open_path(note);
+            wait(1200).await;
+            if telling {
+                said(n, "hidden");
+            }
+        }
+        wait(seconds as u64 * 1000).await;
+        said(pdfs.len(), "later");
+        for rel in pdfs {
+            let Some(Doc::Pdf(tab)) = app.doc_for(rel) else {
+                continue;
+            };
+            for rested in [false, true] {
+                let (mut took, mut blank) = (Vec::new(), 0);
+                for _ in 0..5 {
+                    if rested {
+                        tab.rest();
+                        wait(200).await;
+                    }
+                    let t0 = Instant::now();
+                    app.open_path(rel);
+                    let painted = || tab.unsharp().0 > 0;
+                    until_every("memory", "back painted", 1000, 2, First::Look, painted).await;
+                    blank = blank.max(tab.blank());
+                    let sharp = || tab.unsharp().0 == 0;
+                    until_every("memory", "back sharp", 5000, 2, First::Look, sharp).await;
+                    took.push(ms_since(t0));
+                    wait(300).await;
+                    app.open_path(note);
+                    wait(300).await;
+                }
+                took.sort_by(f64::total_cmp);
+                let took: Vec<String> = took.iter().map(|ms| format!("{ms:.0}")).collect();
+                println!(
+                    "bench memory pdfs back {rel} rested={rested} blank={blank} sharp_ms=[{}]",
+                    took.join(",")
+                );
+            }
+        }
+        bench_quit(&app);
+    });
 }
 
 /// Something that should be gone, and how to tell whether it still is not.

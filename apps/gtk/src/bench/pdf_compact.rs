@@ -12,7 +12,7 @@ use accent_core::pdf::PdfDoc;
 const NAME: &str = "compact-drill.pdf";
 
 /// Three pages of 300 × 200 points, each saying its number in Helvetica.
-fn objects() -> Vec<String> {
+pub(super) fn objects() -> Vec<String> {
     let mut objects = vec![
         "<</Type/Catalog/Pages 2 0 R>>".to_string(),
         "<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>".to_string(),

@@ -292,8 +292,10 @@ impl PdfDoc {
     }
 
     /// pdfium opened again over the base and the session's update as it now stands: what every
-    /// edit ends in. Whatever pdfium generated into the document it closes goes with it.
-    pub(super) fn reopen(&mut self) -> Result<()> {
+    /// edit ends in. Whatever pdfium generated into the document it closes goes with it, and so
+    /// does all it kept of it, the page last rendered with its decoded pictures and every object it
+    /// parsed, which is what a document nobody is looking at does it for.
+    pub fn reopen(&mut self) -> Result<()> {
         let section = Arc::new(match self.cos.update.is_empty() {
             true => Vec::new(),
             false => self.cos.update.section(),

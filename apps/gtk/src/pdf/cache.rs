@@ -1,10 +1,13 @@
-//! The rendered tiles a page is painted from, under a budget, least recently used dropped first.
+//! The rendered tiles a page is painted from, every open document's under one budget, least
+//! recently used dropped first.
 
 use accent_core::pdf::Theme;
 use adw::prelude::*;
 use gtk::{gdk, glib, graphene};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
+use std::rc::{Rc, Weak};
 
 /// Tile edge in device pixels. 512 is 1 MiB of RGBA, small enough that a scroll never waits on
 /// one page-sized render and large enough that a screen is a handful of them.
@@ -13,13 +16,25 @@ pub const TILE: i32 = 512;
 /// Width of the low-resolution stand-in, in device pixels. Also what the thumbnail strip paints.
 pub const LOWRES_W: i32 = 256;
 
-/// Tile bytes held before the least recently used are dropped.
+/// Tile bytes held, every open document's together, before the least recently used are dropped.
 const BUDGET: usize = 256 << 20;
 
-/// Low-resolution texture budget, one quarter of [`BUDGET`]. Bounds memory when scrolling long
-/// documents in multiple themes while retaining more pages than either view can display or
-/// prefetch.
+/// Low-resolution texture budget, one quarter of [`BUDGET`] and every open document's together
+/// too. Bounds memory when scrolling long documents in multiple themes while retaining more pages
+/// than either view can display or prefetch.
 const LOWRES_BUDGET: usize = 64 << 20;
+
+thread_local! {
+    /// Every open document's cache, for [`evict`].
+    static OPEN: RefCell<Vec<Weak<RefCell<Cache>>>> = const { RefCell::new(Vec::new()) };
+    /// Counts each use of a texture, one count for every cache, so any two compare.
+    static TICK: Cell<u64> = const { Cell::new(0) };
+}
+
+fn tick() -> u64 {
+    TICK.set(TICK.get() + 1);
+    TICK.get()
+}
 
 /// One tile of one page at one scale, in one colour scheme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,8 +68,8 @@ impl TileKey {
 #[cfg(feature = "bench")]
 pub type Digests = (HashMap<TileKey, u64>, HashMap<u32, u64>);
 
-/// LRU texture cache with separate budgets for zoom-specific tiles and fixed-size stand-ins that
-/// remain useful across zoom changes.
+/// One document's textures: zoom-specific tiles, and fixed-size stand-ins that remain useful
+/// across zoom changes, each kind under a budget of its own ([`evict`]).
 #[derive(Default)]
 pub struct Cache {
     tiles: HashMap<TileKey, (gdk::MemoryTexture, u64)>,
@@ -66,7 +81,8 @@ pub struct Cache {
     stale_lowres: HashSet<(u32, Theme)>,
     bytes: usize,
     lowres_bytes: usize,
-    tick: u64,
+    /// The pages the reading view last painted, and the tick it began at ([`Cache::paint`]).
+    shown: Option<(RangeInclusive<u32>, u64)>,
     /// How many times a page's renders have been declared out of date. See [`Cache::generation`].
     generation: u64,
     /// Every tile that has landed, in order, until a drill takes the list.
@@ -75,11 +91,31 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// An open document's cache, which shares the budgets with every other one.
+    pub fn shared() -> Rc<RefCell<Cache>> {
+        let cache = Rc::new(RefCell::new(Cache::default()));
+        OPEN.with_borrow_mut(|open| open.push(Rc::downgrade(&cache)));
+        cache
+    }
+
+    /// The reading view begins to paint a frame with `pages` on screen. Every texture it asks for
+    /// from here on is one [`evict`] leaves alone until the next frame, and a hidden tab's last
+    /// one goes on standing for it.
+    pub fn paint(&mut self, pages: RangeInclusive<u32>) {
+        self.shown = Some((pages, tick()));
+    }
+
     /// Which generation of the document's renders this is: a page that changed starts a new one.
     /// A view asks for a list of tiles again when this has moved even if the list has not, since
     /// the same tiles are now wanted for what the page says after the change.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The bytes of the tiles and of the stand-ins, for a drill.
+    #[cfg(feature = "bench")]
+    pub fn held(&self) -> (usize, usize) {
+        (self.bytes, self.lowres_bytes)
     }
 
     /// A digest of every tile's pixels and of every stand-in's, by page, for a drill to tell
@@ -101,10 +137,8 @@ impl Cache {
     }
 
     pub fn get(&mut self, key: &TileKey) -> Option<gdk::MemoryTexture> {
-        self.tick += 1;
-        let tick = self.tick;
         let (texture, used) = self.tiles.get_mut(key)?;
-        *used = tick;
+        *used = tick();
         Some(texture.clone())
     }
 
@@ -115,7 +149,7 @@ impl Cache {
         wanted: TileKey,
         bounds: &graphene::Rect,
     ) -> Vec<(TileKey, gdk::MemoryTexture)> {
-        self.tick += 1;
+        let now = tick();
         let mut found: Vec<_> = self
             .tiles
             .iter_mut()
@@ -130,7 +164,7 @@ impl Cache {
                 {
                     return None;
                 }
-                *used = self.tick;
+                *used = now;
                 Some((*key, texture.clone()))
             })
             .collect();
@@ -146,27 +180,24 @@ impl Cache {
         found
     }
 
+    /// Keep a tile that has landed, [`evict`] then being the caller's to call.
     pub fn insert(&mut self, key: TileKey, texture: gdk::MemoryTexture, bytes: usize) {
         #[cfg(feature = "bench")]
         self.rendered.push(key);
-        self.tick += 1;
         self.bytes += bytes;
         // A re-render of a tile already held replaces it, so its bytes go with it: counting only
         // what arrives made the total drift up after every stroke and evict long before the
         // budget was really reached.
-        if let Some((old, _)) = self.tiles.insert(key, (texture, self.tick)) {
+        if let Some((old, _)) = self.tiles.insert(key, (texture, tick())) {
             self.bytes -= bytes_of(&old);
         }
-        self.bytes -= drop_oldest(&mut self.tiles, self.bytes, BUDGET);
     }
 
     /// Takes `&mut self` so that painting a page counts as using its stand-in: eviction is by
     /// least recently *painted*, which is what keeps what is on screen off the list.
     pub fn lowres(&mut self, page: u32, theme: Theme) -> Option<gdk::MemoryTexture> {
-        self.tick += 1;
-        let tick = self.tick;
         let (texture, used) = self.lowres.get_mut(&(page, theme))?;
-        *used = tick;
+        *used = tick();
         Some(texture.clone())
     }
 
@@ -175,14 +206,13 @@ impl Cache {
         self.stale_lowres.contains(&(page, theme))
     }
 
+    /// Keep a stand-in that has landed, [`evict`] then being the caller's to call.
     pub fn insert_lowres(&mut self, page: u32, theme: Theme, texture: gdk::MemoryTexture) {
         self.stale_lowres.remove(&(page, theme));
-        self.tick += 1;
-        self.lowres_bytes += (texture.width() * texture.height() * 4) as usize;
-        if let Some((old, _)) = self.lowres.insert((page, theme), (texture, self.tick)) {
-            self.lowres_bytes -= (old.width() * old.height() * 4) as usize;
+        self.lowres_bytes += bytes_of(&texture);
+        if let Some((old, _)) = self.lowres.insert((page, theme), (texture, tick())) {
+            self.lowres_bytes -= bytes_of(&old);
         }
-        self.lowres_bytes -= drop_oldest(&mut self.lowres, self.lowres_bytes, LOWRES_BUDGET);
     }
 
     /// Remap cached renders after page edits, dropping deleted pages and advancing the
@@ -279,35 +309,56 @@ impl Cache {
     }
 }
 
-/// Drop the least recently used entries of `map` until it is comfortably under `budget`, and
-/// report how many bytes that freed.
-fn drop_oldest<K: Copy + Eq + std::hash::Hash>(
-    map: &mut HashMap<K, (gdk::MemoryTexture, u64)>,
-    bytes: usize,
-    budget: usize,
-) -> usize {
-    if bytes <= budget {
-        return 0;
+/// Bring the tiles and the stand-ins of every open document back under their budgets, the least
+/// recently used first, whichever document they are of. What a reading view last painted stays:
+/// scrolling one of two documents side by side would blur the other, and a hidden one would come
+/// back to blank pages.
+pub fn evict() {
+    let open: Vec<_> = OPEN.with_borrow_mut(|open| {
+        open.retain(|cache| cache.strong_count() > 0);
+        open.iter().filter_map(Weak::upgrade).collect()
+    });
+    let (mut bytes, mut lowres_bytes) = (0, 0);
+    for cache in &open {
+        let cache = cache.borrow();
+        bytes += cache.bytes;
+        lowres_bytes += cache.lowres_bytes;
     }
-    let used = map
-        .iter()
-        .map(|(key, (texture, tick))| (*tick, bytes_of(texture), *key))
-        .collect();
-    let mut freed = 0;
-    for key in overflowing(used, bytes, budget) {
-        if let Some((texture, _)) = map.remove(&key) {
-            freed += bytes_of(&texture);
+    if bytes > BUDGET {
+        let mut used = Vec::new();
+        for (at, cache) in open.iter().enumerate() {
+            let cache = cache.borrow();
+            let since = cache.shown.as_ref().map_or(u64::MAX, |(_, tick)| *tick);
+            let old = (cache.tiles.iter()).filter(|(_, (_, tick))| *tick < since);
+            used.extend(old.map(|(key, (tile, tick))| (*tick, bytes_of(tile), (at, *key))));
+        }
+        for (at, key) in overflowing(used, bytes, BUDGET) {
+            open[at].borrow_mut().forget([key]);
         }
     }
-    freed
+    if lowres_bytes > LOWRES_BUDGET {
+        let mut used = Vec::new();
+        for (at, cache) in open.iter().enumerate() {
+            let cache = cache.borrow();
+            let shown = |page| (cache.shown.as_ref()).is_some_and(|(on, _)| on.contains(page));
+            let old = (cache.lowres.iter()).filter(|((page, _), _)| !shown(page));
+            used.extend(old.map(|(key, (low, tick))| (*tick, bytes_of(low), (at, *key))));
+        }
+        for (at, key) in overflowing(used, lowres_bytes, LOWRES_BUDGET) {
+            let mut cache = open[at].borrow_mut();
+            if let Some((low, _)) = cache.lowres.remove(&key) {
+                cache.lowres_bytes -= bytes_of(&low);
+            }
+        }
+    }
 }
 
-/// Which entries a cache of `bytes` has to give up to come back comfortably under `budget`:
+/// Which entries caches of `bytes` have to give up to come back comfortably under `budget`:
 /// the least recently used first, down to three quarters of it rather than to the line, so
 /// eviction happens in batches rather than on every insert once the cache is full.
 ///
-/// `used` is every entry as its tick, its size and its key. Kept apart from the textures so the
-/// policy can be checked without a display.
+/// `used` is every entry that may go, as its tick, its size and its key. Kept apart from the
+/// textures so the policy can be checked without a display.
 fn overflowing<K: Copy>(mut used: Vec<(u64, usize, K)>, bytes: usize, budget: usize) -> Vec<K> {
     if bytes <= budget {
         return Vec::new();
@@ -491,6 +542,58 @@ mod tests {
         let mut used = entries(11);
         used[0].0 = 99;
         assert!(!overflowing(used, 110, 100).contains(&0));
+    }
+
+    /// Two documents over both budgets together: the oldest go whichever they are of, and what each
+    /// reading view painted last stays, older or not.
+    #[test]
+    fn open_documents_share_the_budgets() {
+        let of = |side: i32| {
+            texture(accent_core::pdf::RgbaImage {
+                width: side as u32,
+                height: side as u32,
+                data: vec![0; (side * side * 4) as usize],
+            })
+        };
+        let (tile, low) = (of(4096), of(2048));
+        let key = |page| TileKey {
+            page,
+            scale_milli: 1000,
+            tx: 0,
+            ty: 0,
+            theme: Theme::Plain,
+        };
+        let (hidden, read) = (Cache::shared(), Cache::shared());
+        for (cache, pages) in [(&hidden, 0..2), (&read, 0..4)] {
+            let mut cache = cache.borrow_mut();
+            for page in pages {
+                cache.insert(key(page), tile.clone(), bytes_of(&tile));
+                cache.insert_lowres(page, Theme::Plain, low.clone());
+            }
+            // The first page is the one on screen.
+            cache.paint(0..=0);
+            cache.get(&key(0));
+        }
+        evict();
+        let left = |cache: &RefCell<Cache>| {
+            let cache = cache.borrow();
+            let mut tiles: Vec<_> = cache.tiles.keys().map(|k| k.page).collect();
+            let mut lowres: Vec<_> = cache.lowres.keys().map(|(page, _)| *page).collect();
+            tiles.sort();
+            lowres.sort();
+            assert_eq!(cache.bytes, tiles.len() * bytes_of(&tile));
+            assert_eq!(cache.lowres_bytes, lowres.len() * bytes_of(&low));
+            (tiles, lowres)
+        };
+        assert_eq!(left(&hidden), (vec![0], vec![0]));
+        assert_eq!(left(&read), (vec![0, 3], vec![0, 3]));
+        // A closed document's go with it.
+        drop(read);
+        hidden
+            .borrow_mut()
+            .insert_lowres(1, Theme::Plain, low.clone());
+        evict();
+        assert_eq!(left(&hidden), (vec![0], vec![0, 1]));
     }
 
     /// A file read again keeps what is painted at the scale being painted, and every stand-in,

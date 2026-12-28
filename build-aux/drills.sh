@@ -540,6 +540,18 @@ drill_pdf_compact() {
 		'bench compact again toast=Some("compact-drill.pdf has nothing to drop") same_size=true'
 }
 
+# A hidden document lets go of its glyphs, its last page and all pdfium parsed, and comes back with
+# its selection, its matches, its place, its history and its pixels as they were (DESIGN.md, PDF).
+drill_pdf_rest() {
+	test -e "$pdfium" || { echo "SKIPPED the PDF rest drill: no libpdfium"; return 0; }
+	launch 60 ACCENT_BENCH_PDF=rest >"$dir/rest"
+	has "$dir/rest" \
+		'bench rest selected=true links=3 text_and_links=true matches_place_history=true pixels=true glyph_pages=3' \
+		'bench rest redone inks=1' \
+		'bench rest unselected glyph_pages=0' \
+		'bench rest again glyph_pages=3'
+}
+
 # On a PDF, through XTEST, a double click selects a word, a drag on from one grows by words, a
 # triple click selects the line and a fourth press starts over, as GTK's text view does, and a
 # double click takes what a note's does on `isn't`, `a,b` and `beta_gamma`; Ctrl+F takes a word

@@ -1573,7 +1573,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The reading view and the thumbnail strip each ask it for what they lack, a newer list replacing only its own asker's: each asks again only when its list changes, so one dropping another's left pages blank.
   The link preview asks it for its band alone, which lands in the popover and never in the cache.
 - The Rust core retains the last PDFium page rendered, sharing its parsed paths and decoded images between tiles and zoom levels.
-  A different page releases it, and an edit closes it before replacing the document, all under the PDFium lock.
+  A different page releases it, as does a tab a minute out of sight, and an edit closes it before replacing the document, all under the PDFium lock.
   PDFium's limited image cache is enabled, and recolouring runs outside the lock as before.
   On the i7-1260P's P-cores on AC, six warm 512 px tiles of a generated 30,000-point plot fell from about 149 ms to 7 ms, and a 12-megapixel JPEG page or stamp from about 550 ms to 22 ms (2026-11-04).
   Dense overlapping paths still cost their rasterization time, so zoom fallbacks preserve detail while those tiles finish.
@@ -1811,8 +1811,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   An upload that goes beside the original as `(edited)` leaves the notes as they are: the original keeps its pages, and nothing links into the copy yet.
   A rewrite the link dropped under while it was out is said and not asked again, the host having perhaps done it already.
   Likewise a page edit made before a walk of the vault has finished, the first or one stopped from the status bar, rewrites the notes once one has, and a toast says they will: until then the index has not got every note linking in, and a note it missed would keep its old numbers for the next edit to move from there (a rename is refused until then for the same reason).
-- The stand-ins have their own budget, a quarter of the tiles', so scrolling a long document end to end does not keep every page.
-- A tab switched away from lets go of its tiles and keeps its stand-ins, so a document nobody is looking at holds no more than those; coming back shows them blurred for the moment its screen takes to render again.
+- Every open document's tiles share one budget of 256 MB and their stand-ins another of 64 MB, the least recently painted going first whichever document they are of (`cache::evict`), so ten long documents read to the end hold what one does.
+  What a reading view painted last never goes, or scrolling one of two documents side by side would blur the other.
+- A tab switched away from lets go of its tiles and keeps the stand-ins of the pages it was showing at least, so coming back shows them blurred for the moment its screen takes to render again.
+  A minute later it lets go of all else the file gives again (`Request::Rest`), which is the page last rendered with its decoded picture, every object pdfium has parsed, and the glyphs of the pages without a selection.
+  The strokes, the steps of Undo, the selection, the matches and the place are not the file's to give and stay.
+  Ten generated 300-page texts read to the end and left behind a note held 629 MB before and hold 89 MB now, then 60 MB after the minute, and ten scans of 24 pages went from 385 to 361 MB and then to 64 MB.
+  Coming back after the minute is no slower for it, the screen being sharp in a median of 89 ms for a text and 250 ms for a scan, which took 150 and 251 ms before (AMCOMP release under a load of about 9, 2026-12-28).
 - **SyncTeX goes both ways:** a PDF with a matching `.synctex.gz` or `.synctex` build enables Go to Source from the page menu, Ctrl+click or the palette; the source opens at the typeset line and marks it as Go to Line does, in Find's match colour until the reader touches the text.
   A build older only because accent added ink or highlights remains valid.
   Show in PDF, on a `.tex` tab's menu after the editor's own items and in the palette, opens the PDF of the first build listing the file, or brings its tab forward, and marks the line of text where the caret's line starts as Find marks its current match there, for a second and a half.

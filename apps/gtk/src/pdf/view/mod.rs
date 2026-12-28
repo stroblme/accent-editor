@@ -21,7 +21,7 @@ use gtk::{gdk, glib};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-use super::cache::{Cache, TileKey, Want, texture};
+use super::cache::{Cache, TileKey, Want, evict, texture};
 use super::geometry::{Layout, PT_TO_PX, PdfZoom, Span, stepped};
 use super::protocol::{Highlights, NamedInk, NamedPicture, NamedText, Pass, Reply};
 use super::tools::{Lasso, Mode, Picked, Selection, Stroke};
@@ -113,10 +113,7 @@ impl PdfView {
     }
 
     pub fn cache(&self) -> std::rc::Rc<RefCell<Cache>> {
-        self.imp()
-            .cache
-            .get_or_init(|| std::rc::Rc::new(RefCell::new(Cache::default())))
-            .clone()
+        self.imp().cache.get_or_init(Cache::shared).clone()
     }
 
     pub fn zoom(&self) -> PdfZoom {
@@ -195,6 +192,7 @@ impl PdfView {
         // A hidden view has let its tiles go, and these were asked for before it was hidden.
         if self.is_mapped() {
             self.cache().borrow_mut().insert(key, texture, bytes);
+            evict();
         }
         // Whatever was drawn on this page is in its pixels now, so the stroke painted over the
         // top can go. Here rather than when the stroke was sent: the render is what replaces it,
@@ -215,6 +213,7 @@ impl PdfView {
         self.cache()
             .borrow_mut()
             .insert_lowres(page, theme, texture);
+        evict();
         self.queue_draw();
     }
 
@@ -1469,8 +1468,9 @@ mod imp {
             self.obj().relayout();
         }
 
-        /// A tab switched away from lets go of its tiles, up to [`Cache`]'s 256 MB, and keeps
-        /// the stand-ins: coming back paints those and asks again, about 100 ms of blur.
+        /// A tab switched away from lets go of its tiles and keeps the stand-ins, at least of the
+        /// pages it was showing ([`evict`]): coming back paints those and asks again, about
+        /// 100 ms of blur.
         fn unmap(&self) {
             self.parent_unmap();
             if !self.thumbnails.get() {

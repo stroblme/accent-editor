@@ -101,20 +101,9 @@ fn relists(request: &Request) -> bool {
     )
 }
 
-/// Cache extracted page glyphs until reload, sharing the costly extraction between highlights,
-/// selection and export. PDF search uses pdfium's separate text cache.
+/// Cache the glyphs of the pages notes highlight until reload, which every change of a note looks
+/// through again, as an export does. PDF search uses pdfium's separate text cache.
 type Glyphs = HashMap<usize, Vec<pdf::Glyph>>;
-
-/// One page's glyphs, read once. `None` for a page whose text pdfium would not give us, which is
-/// left uncached so the next ask tries again.
-fn glyphs_of<'a>(doc: &PdfDoc, cache: &'a mut Glyphs, page: usize) -> Option<&'a Vec<pdf::Glyph>> {
-    match cache.entry(page) {
-        std::collections::hash_map::Entry::Occupied(found) => Some(found.into_mut()),
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            Some(slot.insert(doc.page_text(page).ok()?))
-        }
-    }
-}
 
 /// Read page sizes without loading page content, avoiding expensive full-page parses before
 /// layout.
@@ -203,8 +192,7 @@ struct Session<'v> {
     ink: Ink,
     /// What the tab was last told Undo and Redo have to walk, so it hears again only on a change.
     told: (bool, bool),
-    /// The pages whose text has already been read, for the highlights, the selections and the
-    /// exports that all want the same glyphs.
+    /// The pages whose text has already been read for the highlights and the exports.
     glyphs: Glyphs,
     /// The tab has been told the file was written into under the document.
     changed: bool,
@@ -268,10 +256,17 @@ impl<'v> Session<'v> {
             }
             Request::Comments(page) => return self.comments(page, queue),
             Request::Text(page) => {
-                if let Some(found) = glyphs_of(&self.doc, &mut self.glyphs, page) {
-                    send(view, Reply::Text(page, found.clone()));
+                // Handed over and not kept: the tab keeps it, and 6,000 glyphs are 200 KB.
+                let kept = self.glyphs.get(&page).cloned();
+                if let Some(found) = kept.or_else(|| self.doc.page_text(page).ok()) {
+                    send(view, Reply::Text(page, found));
                 }
             }
+            // Under what is still to be done, which would only read it all in again.
+            Request::Rest if queue.iter().any(|r| !matches!(r, Request::Rest)) => {
+                queue.insert(0, Request::Rest)
+            }
+            Request::Rest => self.rest(),
             Request::Destination(dest) => {
                 let found = self.doc.destination(&dest).ok().flatten();
                 send(view, Reply::Destination(dest, found));
@@ -413,6 +408,16 @@ impl<'v> Session<'v> {
             Request::Retarget(moved) => self.retarget(moved),
         }
         After::Next
+    }
+
+    /// Let go of all the file gives again: the glyphs, the page last rendered and every object
+    /// pdfium has parsed. The strokes and the steps of Undo are the session's own and stay.
+    fn rest(&mut self) {
+        self.glyphs.clear();
+        if let Err(e) = self.doc.reopen() {
+            tracing::debug!("resting {}: {e:#}", self.path.display());
+        }
+        accent_core::malloc::trim();
     }
 
     /// Render `wants` a tile at a time, until a newer request pushes the rest aside.

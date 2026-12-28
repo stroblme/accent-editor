@@ -311,6 +311,7 @@ impl PdfTab {
     fn reloaded(self: &Rc<Self>, sizes: Vec<(f32, f32)>, changed: Option<Vec<usize>>) {
         #[cfg(feature = "bench")]
         self.opens.set(self.opens.get() + 1);
+        self.rest_soon();
         // Whatever the far end had that we did not is in hand now, so a refusal after
         // this is a new conflict and worth saying again.
         self.clear_conflict();

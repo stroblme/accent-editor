@@ -210,6 +210,9 @@ pub enum Request {
     Comments(usize),
     /// The glyphs of one page, so text on it can be selected.
     Text(usize),
+    /// Let go of what reading the document left in memory, once what was asked before is done:
+    /// nobody has looked at it for a while, and the file gives it all again.
+    Rest,
     /// Where a link from another PDF leads in this one.
     Destination(pdf::Remote),
     /// Where page `page` as it is shown has SyncTeX's points, which `done` hears, or finds its

@@ -51,6 +51,10 @@ impl imp::PdfView {
         // at at all, which at 1 554 pages is the difference between a frame and a scan.
         let first = page_at(&layout, near.1.0);
         let last = page_at(&layout, near.1.1);
+        if !thumbnails {
+            let on = |y| page_at(&layout, y) as u32;
+            cache.borrow_mut().paint(on(shown.1.0)..=on(shown.1.1));
+        }
         for (index, at) in layout.pages.iter().enumerate().take(last + 1).skip(first) {
             // Each page is drawn from its own corner, put on the device's pixel grid: a tile
             // edge between two pixels is antialiased by the tiles either side of it, which lets

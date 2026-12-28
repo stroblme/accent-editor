@@ -193,7 +193,7 @@ impl PdfTab {
 
     /// A press on the page: drop the selection, and follow a link if there is one under it and
     /// no form field over it, which takes the click instead, the press then ending its click.
-    pub(super) fn click(self: &Rc<Self>, view: &PdfView, x: f64, y: f64) {
+    pub(crate) fn click(self: &Rc<Self>, view: &PdfView, x: f64, y: f64) {
         self.clear_selection();
         self.unfocus_field();
         if self.over_field(view, (x, y), |_, f| field::takes_clicks(f)) == Some(true) {
