@@ -759,7 +759,9 @@ mod tests {
 
     #[test]
     fn a_hunk_is_refined_pair_by_pair() {
-        let d = lines("a 1\nb 2\n", "a one\nb two\nc three\n");
+        // A budget no loaded host runs out of, so this holds the pairing and not the clock.
+        let hour = Duration::from_secs(3600);
+        let (d, _) = lines_within("a 1\nb 2\n", "a one\nb two\nc three\n", hour);
         let emphasis: Vec<(&str, Vec<(usize, usize)>)> = (d.iter())
             .map(|l| {
                 (
