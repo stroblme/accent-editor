@@ -27,4 +27,17 @@ class FailureTest {
         )
         assertEquals("Cannot save this note", failure("Cannot save this note", RuntimeException()))
     }
+
+    /** What pdfium and a provider name their types in is for the log. */
+    @Test
+    fun `a file that cannot be read is said without the names of types`() {
+        assertEquals(
+            "Cannot open a.pdf: the file is damaged, locked with a password or not a PDF",
+            failure("Cannot open a.pdf", AccentException.Unreadable("open pdf: Pdfium(FormatError)")),
+        )
+        assertEquals(
+            "Cannot read the file: the app it comes from does not let Accent read it",
+            failure("Cannot read the file", SecurityException("Permission Denial: ProcessRecord{5d081a8}")),
+        )
+    }
 }

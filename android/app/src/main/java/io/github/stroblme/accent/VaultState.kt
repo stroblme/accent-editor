@@ -368,15 +368,20 @@ class Latest {
     fun holds(ticket: Int): Boolean = asked.get() == ticket
 }
 
-/** [what] could not be done, with the core's reason when it gave one. */
-fun failure(what: String, e: Throwable): String {
-    val why = when (e) {
-        is AccentException.Failed -> e.reason
-        is AccentException.ChangedOnDisk -> "the file changed on disk"
-        else -> e.message
-    }
-    return if (why.isNullOrBlank()) what else "$what: $why"
-}
+/** [what] could not be done, with the reason when there is one ([why]). */
+fun failure(what: String, e: Throwable): String = why(e)?.let { "$what: $it" } ?: what
+
+/**
+ * Why [e] happened, in the core's words or the platform's. A PDF that will not open and a file
+ * another app keeps to itself are refused in the names of types, so those two have words here.
+ */
+fun why(e: Throwable): String? = when (e) {
+    is AccentException.Failed -> e.reason
+    is AccentException.ChangedOnDisk -> "the file changed on disk"
+    is AccentException.Unreadable -> "the file is damaged, locked with a password or not a PDF"
+    is SecurityException -> "the app it comes from does not let Accent read it"
+    else -> e.message
+}?.ifBlank { null }
 
 /** Return to [rel] at [here] only if that position belongs to the same document. */
 fun backTo(rel: String, here: Back.File?): Back.File =

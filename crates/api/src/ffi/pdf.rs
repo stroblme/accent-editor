@@ -87,7 +87,7 @@ impl PdfSession {
             });
         }
         let path = PathBuf::from(path);
-        PdfSession::of(PdfDoc::open(&path)?, path)
+        PdfSession::of(PdfDoc::open(&path).map_err(AccentError::opening)?, path)
     }
 
     pub fn page_count(&self) -> u32 {
@@ -105,7 +105,10 @@ impl PdfSession {
 
     /// Every page's size in points, read out of the page tree without loading any of them.
     pub fn page_sizes(&self) -> Answer<Vec<PageSize>> {
-        self.with(|s| Ok(convert::all(s.doc.page_sizes()?)))
+        self.with(|s| {
+            let sizes = s.doc.page_sizes().map_err(AccentError::opening)?;
+            Ok(convert::all(sizes))
+        })
     }
 
     // ---------------------------------------------------------------------------- painting
@@ -673,5 +676,21 @@ mod tests {
         // And the bytes it gave back really carry the stroke.
         let again = opened("loose-again", bytes);
         assert_eq!(again.0.lock().unwrap().doc.inks(0).unwrap().len(), 1);
+    }
+
+    /// Kotlin says a damaged file apart from one that is not there, whose reason reads as it is.
+    #[test]
+    fn a_damaged_file_is_refused_apart_from_a_missing_one() {
+        if !pdf::available() {
+            eprintln!("skipping: no libpdfium");
+            return;
+        }
+        let path = scratch("damaged");
+        let open = || PdfSession::open(path.to_string_lossy().into_owned()).err();
+        assert!(matches!(open(), Some(AccentError::Failed { .. })));
+        std::fs::write(&path, "no pdf at all").unwrap();
+        let refused = open();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(refused, Some(AccentError::Unreadable { .. })));
     }
 }

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.text.format.Formatter
+import android.util.Log
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -62,6 +63,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -73,6 +75,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
+import io.github.stroblme.accent.Native
 import io.github.stroblme.accent.OpenPdf
 import io.github.stroblme.accent.PdfModel
 import io.github.stroblme.accent.PdfPlace
@@ -90,6 +93,7 @@ import io.github.stroblme.accent.ffi.PdfLinkBox
 import io.github.stroblme.accent.ffi.Point
 import io.github.stroblme.accent.ffi.Rect
 import io.github.stroblme.accent.ffi.Theme
+import io.github.stroblme.accent.why
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.transform
@@ -104,11 +108,11 @@ enum class Tool { Read, Pen, Highlighter, Eraser }
 fun PdfScreen(model: VaultModel, pdf: OpenPdf, indexing: Boolean, chrome: Chrome) {
     val path = pdf.path
     var doc by remember(path) { mutableStateOf<PdfModel?>(null) }
-    var failed by remember(path) { mutableStateOf<String?>(null) }
+    var failed by remember(path) { mutableStateOf<Throwable?>(null) }
     LaunchedEffect(path) {
         runCatching { PdfModel.open(path) }
             .onSuccess { doc = it }
-            .onFailure { failed = it.message ?: "Cannot open this PDF" }
+            .onFailure { failed = it }
     }
     DisposableEffect(path) { onDispose { doc?.close() } }
     // Asked again whenever a walk ends, which is when a link written elsewhere reaches the index.
@@ -184,7 +188,7 @@ fun LoosePdfScreen(uri: Uri, onOpened: () -> Unit) {
     // the toolbar this document will have again.
     val chrome = remember { Chrome() }
     var doc by remember(uri) { mutableStateOf<PdfModel?>(null) }
-    var failed by remember(uri) { mutableStateOf<String?>(null) }
+    var failed by remember(uri) { mutableStateOf<Throwable?>(null) }
     LaunchedEffect(uri) {
         // Copied off the main thread: the whole file is read, and it is somebody else's document,
         // which may be on a network provider.
@@ -195,7 +199,7 @@ fun LoosePdfScreen(uri: Uri, onOpened: () -> Unit) {
         }.onSuccess {
             doc = it
             onOpened()
-        }.onFailure { failed = it.message ?: "Cannot open this PDF" }
+        }.onFailure { failed = it }
     }
     DisposableEffect(uri) { onDispose { doc?.close() } }
     // The name the app that handed the file over gives it: what the bar shows, and what a copied
@@ -242,7 +246,7 @@ internal fun displayName(context: Context, uri: Uri): String? = runCatching {
 @Composable
 private fun Reader(
     doc: PdfModel?,
-    failed: String?,
+    failed: Throwable?,
     title: String,
     chrome: Chrome,
     /** What a copied link calls the document: its vault path, or its file name from outside. */
@@ -294,9 +298,16 @@ private fun Reader(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Cannot open this PDF", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(8.dp))
-            Text(failed, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            why(failed)?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    it.replaceFirstChar(Char::uppercase),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
+        LaunchedEffect(failed) { Log.w(Native.TAG, "Cannot open this PDF", failed) }
         return
     }
     if (doc == null) {

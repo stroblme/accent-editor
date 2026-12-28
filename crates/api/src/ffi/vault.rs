@@ -202,7 +202,8 @@ impl Vault {
             return Err(refused("not in this vault"));
         }
         let dest = pdf::Remote::from(to.dest);
-        let found = PdfDoc::open(&self.inner.fetch(&rel)?)?.destination(&dest)?;
+        let doc = PdfDoc::open(self.inner.fetch(&rel)?).map_err(AccentError::opening)?;
+        let found = doc.destination(&dest)?;
         let (page, top) = found.unwrap_or_default();
         Ok(Landing {
             page: page as u32,

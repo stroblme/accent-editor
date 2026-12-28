@@ -134,6 +134,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   Its bar sits at the foot of the pages, as a note's does.
 - Compact PDF is a palette command, listed while a PDF of the vault is in front, and writes the file again without what it no longer shows (DESIGN.md, PDF).
   Its row is the name alone, as every command's is (user decision 2026-12-24), and the `Snackbar` says what it came to.
+- A PDF that will not open says in place of its pages that the file is damaged, locked with a password or not a PDF, and pdfium's own reason goes to the log, as on the desktop.
 - The annotation toolbar is off (`PdfScreen.ANNOTATIONS`) until its design settles: until then no tool can be picked and a finger only ever moves the page.
 
 ### Image

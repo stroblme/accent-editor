@@ -1,5 +1,5 @@
-//! FFI errors preserve actionable save conflicts; other failures become
-//! display messages because Kotlin callers cannot act on their variants.
+//! FFI errors preserve actionable save conflicts and tell a PDF that will not open apart; other
+//! failures become display messages because Kotlin callers cannot act on their variants.
 
 use accent_core::fs::Etag;
 
@@ -13,6 +13,20 @@ pub enum AccentError {
     ChangedOnDisk { current: Etag },
     #[error("{reason}")]
     Failed { reason: String },
+    /// A PDF refused as it was opened. `reason` is the PDF library's and names its types, so it is
+    /// for the log, and Kotlin has the words for a reader.
+    #[error("{reason}")]
+    Unreadable { reason: String },
+}
+
+impl AccentError {
+    /// Why a PDF would not open: what is wrong inside the file, or what kept it from being read.
+    pub(super) fn opening(e: accent_core::Error) -> AccentError {
+        match e {
+            accent_core::Error::Pdf(reason) => AccentError::Unreadable { reason },
+            e => e.into(),
+        }
+    }
 }
 
 impl From<Error> for AccentError {
@@ -41,7 +55,7 @@ pub type Answer<T> = Result<T, AccentError>;
 mod tests {
     use super::*;
 
-    /// Kotlin matches the conflict alone, with the etag on disk; everything else is its sentence.
+    /// Kotlin acts on the conflict alone, with the etag on disk; everything else is its sentence.
     #[test]
     fn only_the_save_conflict_keeps_its_shape() {
         let current = Etag {
