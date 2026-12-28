@@ -1983,7 +1983,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A dashed, dotted or double border is drawn solid, and a table in another's cell is lines of text.
   Every table of a label is lines of text in the middle of its box where their rows times their columns come to more than 1000 or their markup takes one past 10,000 units across or down, because a label is a stranger's text and a zoom lays all of it out again.
   Find, the index and the label editor read a table as a line a row with its cells a space apart.
-  `code` in a line keeps the label's font.
+  `code`, `kbd`, `samp` and `tt` in a line take the face `pre` has at the size around them.
   Its font family is drawn in the face Chromium, and so draw.io desktop, draws it in: a family whose font is neither it nor one of its metric twins takes Blink's alternate, so Helvetica is drawn in Arial's face (Liberation Sans) wherever no Helvetica is installed, Times in Times New Roman's and Courier in Courier New's.
   A generic family is drawn in the family Chromium's settings name for it, sans-serif in Arial's face and serif in Times New Roman's, and a list with none of its families installed falls to the standard family, so a Verdana missing on Linux is drawn in Times New Roman's face as draw.io desktop draws it.
   A shape whose line is an odd number of whole pixels wide is drawn half a pixel right and down, as draw.io draws it (`mxShape.getSvgScreenOffset`), and the canvas is centred and scrolled in whole pixels, so at 100 % a one-pixel line covers whole pixels, a stencil's own text and pictures moving with its lines; labels and pictures stay where they are set.

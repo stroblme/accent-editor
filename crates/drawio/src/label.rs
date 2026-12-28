@@ -16,6 +16,8 @@ pub struct Marks {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// In the monospace face, as `code` is.
+    pub mono: bool,
     pub color: Option<Color>,
     /// In page units (CSS pixels).
     pub size: Option<f64>,
@@ -56,7 +58,7 @@ pub struct Block {
     /// A list item's marker, which stands left of its first line, and its look; an empty one
     /// under `list-style-type: none`.
     pub marker: Option<(String, Marks)>,
-    /// A `<pre>`: in a monospace font, and only its own newlines break its lines.
+    /// A `<pre>`: only its own newlines break its lines.
     pub pre: bool,
     /// An `<hr>`, which has no text.
     pub rule: Option<Rule>,
@@ -127,7 +129,7 @@ pub fn html_to_runs(html: &str, math: bool) -> Vec<Run> {
 
 /// An HTML label (`html=1`) in a font of `size` as runs. `math` is the page's `math` switch.
 ///
-/// Bold, italic, underline, colour and size come from the tags and inline styles that set them;
+/// Bold, italic, underline, the monospace face, colour and size come from the tags and inline styles that set them;
 /// `<br>` and the edges of blocks break lines, and a list, a paragraph, a heading and a block with
 /// a margin or an alignment of its own start a [`Block`]. Everything else (font family, links,
 /// sub- and superscript) is ignored and its text kept. Whitespace collapses as CSS
@@ -725,8 +727,8 @@ pub fn plain_to_runs(text: &str, math: bool) -> Vec<Run> {
 }
 
 /// Runs as the Markdown the label editor shows: `**bold**`, `*italic*`, `<u>underline</u>`,
-/// `- ` bullets and formulas as written. Colour and size have no Markdown and are left out, so
-/// a label edited as Markdown loses them.
+/// `- ` bullets and formulas as written. Colour, size and the monospace face are left out, so a
+/// label edited as Markdown loses them.
 pub fn runs_to_markdown(runs: &[Run]) -> String {
     let mut out = String::new();
     let mut i = 0;
@@ -734,7 +736,7 @@ pub fn runs_to_markdown(runs: &[Run]) -> String {
         i += 1;
         match run {
             Run::Text { text, marks } => {
-                // Text that differs only in colour or size is one span here.
+                // Text that differs only in what is left out is one span here.
                 let look = |m: &Marks| (m.bold, m.italic, m.underline);
                 let mut text = text.clone();
                 while let Some(Run::Text {
@@ -812,6 +814,7 @@ impl Tag<'_> {
             "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => marks.bold = true,
             "i" | "em" => marks.italic = true,
             "u" => marks.underline = true,
+            "code" | "kbd" | "pre" | "samp" | "tt" => marks.mono = true,
             "font" => {
                 if let Some(color) = attr(&attrs, "color").and_then(Color::parse) {
                     marks.color = Some(color);
@@ -1198,12 +1201,13 @@ mod tests {
         m(s, "")
     }
 
-    /// A text run whose marks are named by letter: `b`old, `i`talic, `u`nderline.
+    /// A text run whose marks are named by letter: `b`old, `i`talic, `u`nderline, `m`onospace.
     fn m(s: &str, look: &str) -> Run {
         let marks = Marks {
             bold: look.contains('b'),
             italic: look.contains('i'),
             underline: look.contains('u'),
+            mono: look.contains('m'),
             ..Marks::default()
         };
         Run::Text {
@@ -1247,6 +1251,10 @@ mod tests {
                 vec![m("ab", "i"), t(" "), m("c", "u")],
             ),
             ("<b>a<i>b</i></b>c", vec![m("a", "b"), m("b", "bi"), t("c")]),
+            (
+                "a <code>b<b>c</b></code> <kbd>d</kbd>",
+                vec![t("a "), m("b", "m"), m("c", "bm"), t(" "), m("d", "m")],
+            ),
             (
                 "<font color='#009682' size=5>a</font>",
                 vec![sized("a", "", 24.0, teal)],
@@ -1486,9 +1494,9 @@ mod tests {
                 t("a"),
                 Break,
                 Run::Block(code),
-                t(" b"),
+                m(" b", "m"),
                 Break,
-                t("  c"),
+                m("  c", "m"),
                 block(10.0, 0.0, None),
             ]
         );

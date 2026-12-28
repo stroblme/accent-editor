@@ -282,7 +282,7 @@ impl Setting<'_> {
             } else if margin || block.rule.is_some() {
                 (Kind::Bare, 0.0)
             } else {
-                let (layout, spans) = self.text(lines, block.pre);
+                let (layout, spans) = self.text(lines);
                 let own = pixels(layout.extents().1.width());
                 (Kind::Text(layout, spans), own)
             };
@@ -452,7 +452,7 @@ impl Setting<'_> {
         let set_at = |size| {
             let (text, mut marks) = (marker.to_string(), marks.clone());
             marks.size = Some(size);
-            self.text(&[Run::Text { text, marks }], false).0
+            self.text(&[Run::Text { text, marks }]).0
         };
         let mut sign = set_at(size);
         let (ink, all) = sign.extents();
@@ -474,9 +474,8 @@ impl Setting<'_> {
         (sign, at)
     }
 
-    /// `runs` as one layout, not wrapped, with what each byte range of its text is; `pre` in the
-    /// monospace face.
-    fn text(&self, runs: &[Run], pre: bool) -> (pango::Layout, Vec<(Range<usize>, Span)>) {
+    /// `runs` as one layout, not wrapped, with what each byte range of its text is.
+    fn text(&self, runs: &[Run]) -> (pango::Layout, Vec<(Range<usize>, Span)>) {
         let (widget, scale, font) = (self.widget, self.scale, self.font);
         let px = |size: f64| units(size * scale);
         let (text, spans) = text_of(runs, |tex, display| {
@@ -493,13 +492,6 @@ impl Setting<'_> {
         if font.underline {
             put(
                 pango::AttrInt::new_underline(pango::Underline::Single).into(),
-                &(0..text.len()),
-            );
-        }
-        if pre {
-            let face = face(widget, "monospace");
-            put(
-                pango::AttrString::new_family(&face).into(),
                 &(0..text.len()),
             );
         }
@@ -547,6 +539,10 @@ impl Setting<'_> {
                     pango::AttrInt::new_style(pango::Style::Italic).into(),
                     range,
                 );
+            }
+            if marks.mono {
+                let face = face(widget, "monospace");
+                put(pango::AttrString::new_family(&face).into(), range);
             }
             if marks.underline {
                 put(
