@@ -93,7 +93,7 @@ test "$(git -C "$vault" status --porcelain)" = "MM Code/analyze.py" ||
 display=:${SHOT_DISPLAY:-98}
 socket=/tmp/.X11-unix/X${display#:}
 test ! -e "$socket" || { echo "display $display is taken: set SHOT_DISPLAY" >&2; exit 1; }
-Xvfb "$display" -screen 0 2160x1560x24 -nolisten tcp >/dev/null 2>&1 &
+Xvfb "$display" -screen 0 2160x1560x24 -nolisten tcp -noreset >/dev/null 2>&1 &
 xvfb=$!
 trap 'kill $xvfb' EXIT
 trap 'exit 1' INT TERM

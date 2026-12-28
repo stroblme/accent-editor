@@ -342,8 +342,10 @@ xvfb:
 	@command -v Xvfb >/dev/null || { echo "Xvfb is not installed"; exit 1; }
 	@# The pid in the display's lock file, not its socket, which a server that died uncleanly
 	@# leaves behind, nor `pgrep -f "Xvfb :N"`, which matches the shell running it.
+	@# Without -noreset the server resets itself as its last client leaves, and turns away a launch
+	@# that comes meanwhile.
 	@kill -0 $$(cat /tmp/.X$(DISPLAY_NUM)-lock 2>/dev/null) 2>/dev/null || \
-		{ (Xvfb :$(DISPLAY_NUM) -screen 0 1400x900x24 >/dev/null 2>&1 &); sleep 2; }
+		{ (Xvfb :$(DISPLAY_NUM) -screen 0 1400x900x24 -noreset >/dev/null 2>&1 &); sleep 2; }
 
 ## smoke: headless start-up check, fails on any GTK critical
 smoke: gtk-bench vault xvfb
