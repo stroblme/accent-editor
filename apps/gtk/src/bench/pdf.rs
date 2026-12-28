@@ -276,7 +276,8 @@ pub(super) fn bench_pdf_insert(app: &Rc<App>, arg: &str) {
 }
 
 /// A press on `from`, a drag in steps to `to` and a rest there before the release, as XTEST
-/// steps: the rest is what the line is watched in.
+/// steps: the rest is what the line is watched in. It moves on by a pixel halfway, as GDK's X11
+/// backend sends a target no position while the last is unanswered, nor sends that one later.
 pub(super) fn drag_steps(from: &str, to: &str) -> String {
     let point = |at: &str| -> (f64, f64) {
         let mut xy = at.split(' ').filter_map(|v| v.parse().ok());
@@ -291,8 +292,9 @@ pub(super) fn drag_steps(from: &str, to: &str) -> String {
         })
         .collect();
     format!(
-        "move {x0} {y0}; sleep 0.2; down; sleep 0.1; {}; sleep 0.8; up",
-        moves.join("; ")
+        "move {x0} {y0}; sleep 0.2; down; sleep 0.1; {}; sleep 0.4; move {x1} {}; sleep 0.4; up",
+        moves.join("; "),
+        y1 + 1.0
     )
 }
 

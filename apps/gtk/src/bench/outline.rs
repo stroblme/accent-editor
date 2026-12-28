@@ -13,8 +13,10 @@ pub(super) fn bench_outline(app: &Rc<App>, arg: &str) {
     if let Some(rel) = arg.strip_prefix("index:") {
         return bench_outline_index(app, rel);
     }
-    if arg == "hover" {
-        return bench_outline_hover(app);
+    match arg {
+        "hover" => return bench_outline_hover(app),
+        "drag" => return bench_outline_drag(app),
+        _ => {}
     }
     let (hold, note, other) = match arg.strip_prefix("hold:") {
         Some(note) => (true, note, ""),
@@ -339,24 +341,10 @@ const LONG: &str = "A title that runs on well past the width of the sidebar";
 fn bench_outline_hover(app: &Rc<App>) {
     scratch_only(app, "ACCENT_BENCH_OUTLINE=hover");
     let root = app.root();
-    let page = |(id, name): (usize, &&str)| {
-        format!(
-            "<diagram id=\"{id}\" name=\"{name}\"><mxGraphModel><root><mxCell id=\"0\"/>\
-             <mxCell id=\"1\" parent=\"0\"/></root></mxGraphModel></diagram>"
-        )
-    };
-    let diagram: String = ["First", LONG, "Third"]
-        .iter()
-        .enumerate()
-        .map(page)
-        .collect();
     let note = format!("# Hover\n\nSome text.\n\n## Short\n\ntext\n\n## {LONG}\n\ntext\n");
     for (rel, bytes) in [
         ("hover.pdf", outlined_pdf()),
-        (
-            "hover.drawio",
-            format!("<mxfile>{diagram}</mxfile>").into_bytes(),
-        ),
+        ("hover.drawio", three_pages()),
         ("hover.md", note.into_bytes()),
     ] {
         std::fs::write(root.join(rel), bytes).expect("bench fixture");
@@ -438,32 +426,18 @@ fn bench_outline_hover(app: &Rc<App>) {
 /// of it was prepared and never begun: the number it shows, whether that sits in its bottom-left
 /// quarter, and whether the drag was prepared.
 async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
-    let Some(strip) = strip_number(app) else {
+    // A note has none.
+    let Some(canvas) = strip_canvas(app) else {
         return;
     };
-    let (Some(&(_, my)), Some((_, top, _, height))) = (strip.middles.get(1), strip.pane) else {
+    let Some((mx, my)) = strip_scrolled(app, &canvas, |_, second| second).await else {
         return println!("bench outline hover {rel} thumb missing");
-    };
-    let canvas = (app.sidebar.get().and_then(|s| s.outline_child()))
-        .and_then(|c| find_widget(&c, &|w| w.has_css_class("accent-page-strip")));
-    let scroller = (canvas.as_ref()).and_then(|c| c.ancestor(gtk::ScrolledWindow::static_type()));
-    if let Some(scroller) = scroller.and_downcast::<gtk::ScrolledWindow>() {
-        let adjustment = scroller.vadjustment();
-        adjustment.set_value(adjustment.value() + my - (top + height / 2.0));
-    }
-    glib::timeout_future(Duration::from_millis(300)).await;
-    let Some((mx, my)) = strip_number(app).and_then(|s| s.middles.get(1).copied()) else {
-        return;
     };
     // A drag of the page prepared and never begun, as GTK leaves one whose X11 pointer grab
     // failed, keeps no buttons away.
-    let source = canvas.as_ref().and_then(|c| {
-        (c.observe_controllers().into_iter().flatten())
-            .find_map(|c| c.downcast::<gtk::DragSource>().ok())
-    });
     let middle = graphene::Point::new(mx as f32, my as f32);
-    let at = canvas.and_then(|c| app.window.compute_point(&c, &middle));
-    let prepared = (source.zip(at)).is_some_and(|(source, at)| {
+    let at = app.window.compute_point(&canvas, &middle);
+    let prepared = (page_source(&canvas).zip(at)).is_some_and(|(source, at)| {
         let (x, y) = (f64::from(at.x()), f64::from(at.y()));
         let content = source.emit_by_name::<Option<gdk::ContentProvider>>("prepare", &[&x, &y]);
         content.is_some()
@@ -486,6 +460,141 @@ async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
         "bench outline hover {rel} thumb page=2 number={number:?} corner={corner} \
          prepared={prepared}"
     );
+}
+
+/// What the thumbnails of the document in front are painted on, in the Outline pane.
+fn strip_canvas(app: &Rc<App>) -> Option<gtk::Widget> {
+    let pane = app.sidebar.get()?.outline_child()?;
+    find_widget(&pane, &|w| w.has_css_class("accent-page-strip"))
+}
+
+/// The strip of `canvas` scrolled until the height `at` makes of its first two thumbnails' middles
+/// is in its own middle, or as near as it goes: where the second one's middle then is in the
+/// window.
+async fn strip_scrolled(
+    app: &Rc<App>,
+    canvas: &gtk::Widget,
+    at: fn(f64, f64) -> f64,
+) -> Option<(f64, f64)> {
+    let strip = strip_number(app)?;
+    let (first, second) = (strip.middles.first()?.1, strip.middles.get(1)?.1);
+    let (_, top, _, height) = strip.pane?;
+    let scroller = canvas.ancestor(gtk::ScrolledWindow::static_type());
+    let adjustment = scroller
+        .and_downcast::<gtk::ScrolledWindow>()?
+        .vadjustment();
+    adjustment.set_value(adjustment.value() + at(first, second) - (top + height / 2.0));
+    glib::timeout_future(Duration::from_millis(300)).await;
+    strip_number(app)?.middles.get(1).copied()
+}
+
+/// What a drag of a page begins at on a strip's `canvas`.
+fn page_source(canvas: &gtk::Widget) -> Option<gtk::DragSource> {
+    (canvas.observe_controllers().into_iter().flatten()).find_map(|c| c.downcast().ok())
+}
+
+/// `drag`: pages dragged along a PDF's and a diagram's strip by the real pointer (XTEST), which
+/// the drill writes into the vault, a scratch one under `/tmp`.
+fn bench_outline_drag(app: &Rc<App>) {
+    scratch_only(app, "ACCENT_BENCH_OUTLINE=drag");
+    for (rel, bytes) in [("drag.pdf", outlined_pdf()), ("drag.drawio", three_pages())] {
+        std::fs::write(app.root().join(rel), bytes).expect("bench fixture");
+    }
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        app.show_pane("outline");
+        for (rel, second) in [("drag.pdf", "Introduction"), ("drag.drawio", LONG)] {
+            app.open_path(rel);
+            let listed =
+                || outline_row_widget(&app, second).is_some() && strip_number(&app).is_some();
+            if until("outline drag", rel, 15_000, listed).await.is_none() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(800)).await;
+            if drag_pages(&app, rel, second).await.is_none() {
+                println!("bench outline drag {rel} strip missing");
+            }
+        }
+        bench_quit(&app);
+    });
+}
+
+/// The strip of `rel`, whose second page's Outline row is `second`, through three drags of a page.
+/// The first is over as it begins and its source never told, as Mutter leaves one asked for once
+/// the button is up again: the buttons and the number are away, and come back as the pointer moves
+/// over the strip with the button up. The second takes the second page above the first. The third
+/// takes it back, the pointer moving on between its release and its drop and its end never told.
+async fn drag_pages(app: &Rc<App>, rel: &str, second: &str) -> Option<()> {
+    let canvas = strip_canvas(app)?;
+    let source = page_source(&canvas)?;
+    let pane = canvas.ancestor(gtk::Overlay::static_type())?;
+    let (sx, sy) = app.window.surface_transform();
+    let shown = |when: &str| {
+        let strip = strip_number(app);
+        let (number, out) = strip.map_or((None, false), |s| (s.number, s.buttons));
+        println!("bench outline drag {rel} {when} number={number:?} buttons={out}");
+    };
+    // What the strip hears of the pointer from a drag's beginning to its end, its button down or
+    // up.
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let motion = gtk::EventControllerMotion::new();
+    let hears = heard.clone();
+    motion.connect_motion(move |motion, _, _| {
+        let down = (motion.current_event_state()).contains(gdk::ModifierType::BUTTON1_MASK);
+        hears.borrow_mut().push(if down { "down" } else { "up" });
+    });
+    pane.add_controller(motion);
+    let (began, name) = (heard.clone(), rel.to_string());
+    source.connect_drag_end(move |_, _, _| {
+        println!("bench outline drag {name} heard={:?}", heard.borrow());
+    });
+    let how = Rc::new(Cell::new("refused"));
+    let now = how.clone();
+    source.connect_drag_begin(move |_, drag| {
+        began.borrow_mut().clear();
+        match now.get() {
+            // GTK listens to the drag only once this handler is through.
+            "refused" => drag.emit_by_name("cancel", &[&gdk::DragCancelReason::Error]),
+            "moving" => {
+                drag.connect_dnd_finished(|drag| {
+                    drag.stop_signal_emission_by_name("dnd-finished");
+                });
+            }
+            _ => {}
+        }
+    });
+
+    let (mx, my) = strip_scrolled(app, &canvas, |_, second| second).await?;
+    let (x, y) = (mx + sx, my + sy);
+    xtest(&format!("move {x} {y}")).await;
+    shown("hovered");
+    let flick = [10.0, 20.0, 30.0, 40.0].map(|by| format!("move {x} {}; sleep 0.05", y + by));
+    xtest(&format!("down; sleep 0.2; {}", flick.join("; "))).await;
+    shown("refused");
+    xtest(&format!("up; move {x} {y}")).await;
+    shown("refused moved");
+    for (drag, page) in [("dragged", "1"), ("moving", "2")] {
+        how.set(drag);
+        let between = |first, second| second - 0.75 * (second - first);
+        let (mx, my) = strip_scrolled(app, &canvas, between).await?;
+        let pitch = my - strip_number(app)?.middles.first()?.1;
+        let at = |up: f64| format!("{} {}", mx + sx, my + sy - up * pitch);
+        let mut steps = super::pdf::drag_steps(&at(0.4), &at(1.1));
+        if drag == "moving" {
+            // The pointer's grab goes with the release and the drop waits for its value, so what
+            // the pointer does in between may reach the strip.
+            let on = |i| format!("; move {}; sleep 0.002", at(1.1 - f64::from(i) / 80.0));
+            steps.extend((1..=40).map(on));
+        }
+        xtest(&steps).await;
+        let now = || row_facts(app, second, None).and_then(|f| f.number);
+        let landed = || now().as_deref() == Some(page);
+        until("outline drag", drag, 5_000, landed).await;
+        println!("bench outline drag {rel} {drag} page={:?}", now());
+    }
+    xtest(&format!("move {x} {y}")).await;
+    shown("moving moved");
+    Some(())
 }
 
 /// The pointer parked on the row `title` while a line is typed at the top of the note in front:
@@ -540,7 +649,9 @@ struct Strip {
     pane: Option<(f64, f64, f64, f64)>,
     /// The number shown, `None` while it is away.
     number: Option<String>,
-    /// Where it is in the window: x, y, width and height.
+    /// Whether the buttons on the thumbnail and on the gap below it are out.
+    buttons: bool,
+    /// Where the number is in the window: x, y, width and height.
     at: Option<(f64, f64, f64, f64)>,
     /// Each thumbnail's middle in the window.
     middles: Vec<(f64, f64)>,
@@ -574,6 +685,7 @@ fn strip_number(app: &Rc<App>) -> Option<Strip> {
     Some(Strip {
         pane: rect(some(field("strip=")?)),
         number: some(shown),
+        buttons: field("out=")?.starts_with("trash:true,insert:true,copy:true"),
         at: rect(some(at)),
         middles,
     })
@@ -701,6 +813,22 @@ fn row_aim(app: &Rc<App>, title: &str) -> Option<String> {
         f64::from(at.x()) + sx,
         f64::from(at.y()) + sy
     ))
+}
+
+/// A diagram of three empty pages, the second named [`LONG`].
+fn three_pages() -> Vec<u8> {
+    let page = |(id, name): (usize, &&str)| {
+        format!(
+            "<diagram id=\"{id}\" name=\"{name}\"><mxGraphModel><root><mxCell id=\"0\"/>\
+             <mxCell id=\"1\" parent=\"0\"/></root></mxGraphModel></diagram>"
+        )
+    };
+    let pages: String = ["First", LONG, "Third"]
+        .iter()
+        .enumerate()
+        .map(page)
+        .collect();
+    format!("<mxfile>{pages}</mxfile>").into_bytes()
 }
 
 /// Four A4 pages, their bookmarks Introduction on page 2, [`LONG`] on page 3 and Appendix on

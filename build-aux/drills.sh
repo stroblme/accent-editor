@@ -1683,6 +1683,23 @@ drill_outline_hover() {
 		'bench outline hover hover.md away thumb=None row="Short" drawn=Some(false) left_matched=Some(true)'
 }
 
+# A page dragged along a PDF's and a diagram's thumbnail strip by the real pointer lands, one still
+# moving as it is let go too, and a drag whose end the strip never hears leaves it its buttons and
+# its page number (DESIGN.md, PDF).
+drill_outline_drag() {
+	test -e "$pdfium" || { echo "SKIPPED the Outline drag drill: no libpdfium"; return 0; }
+	launch 90 ACCENT_BENCH_OUTLINE=drag >"$dir/outline-drag"
+	for rel in drag.pdf drag.drawio; do
+		has "$dir/outline-drag" \
+			"bench outline drag $rel hovered number=Some(\"2\") buttons=true" \
+			"bench outline drag $rel refused number=None buttons=false" \
+			"bench outline drag $rel refused moved number=Some(\"2\") buttons=true" \
+			"bench outline drag $rel dragged page=Some(\"1\")" \
+			"bench outline drag $rel moving page=Some(\"2\")" \
+			"bench outline drag $rel moving moved number=Some(\"1\") buttons=true" || return 1
+	done
+}
+
 # A note's caret line kept out from under its sticky heading after a key typed with the caret above
 # the view, with the heading up then or only once the caret's line is at the top, Up onto the line
 # under the heading and a held Up past the top of the view, with GTK's scroll animations off and
