@@ -2591,7 +2591,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Until then the tab is blank, and once the open has taken 160 ms it shows the loading page, a centred 32 px `AdwSpinner` and nothing else (user decision 2026-11-07).
   It crossfades in and out of it, and a local note or a cached copy lands before it would show, so a quick open never flashes it.
   A note above 64 KB has its text put in with its tags and its wrapped rows' indents on ahead of its tab, 8 ms of it a turn of the main loop (`editor::fill`), and the tab shows it once all of it is in, so no scroll meets text unstyled and no heading grows once it is seen.
-  Its loading page waits for 500 ms from the end of the read, which a 1 MB note takes about half of.
+  A 1 MB note takes about 300 ms to open, so it shows the loading page for the last of it, as any other tab would (user decision 2026-12-28).
   A note, a diagram or a notebook is read before its tab can be built, so its tab is held for it until then (`loading::Held`), and an image's and a PDF's tab, built at once, holds its picture or its pages back the same way.
   Opened again meanwhile it comes to the front and stays one tab, and closed meanwhile it lets go of what was read, so nothing is built and nothing written.
   A read or a fetch that fails says so in the tab, "Cannot Open paper.pdf" over the reason, with Retry as a failed upload's toast offers it, and opening the file again or the link coming back tries again too, while what waited on the tab, a jump to a match say, is told in a toast.

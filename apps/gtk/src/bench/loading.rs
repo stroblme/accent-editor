@@ -33,7 +33,8 @@ pub(super) fn open_early(app: &Rc<App>) {
 /// a diagram's and a notebook's tab is up, titled and with its icon, as its open is asked, shows
 /// the loading page once 160 ms have passed and its document once it lands. Then a file opened as
 /// a preview, double-clicked and opened again while on its way (one tab, kept), one closed on its
-/// way (no tab, nothing written), a quick open (no loading page), and a folder named as a note:
+/// way (no tab, nothing written), a quick open (no loading page), a long note read within the 160
+/// ms whose text is not in by then (a loading page), and a folder named as a note:
 /// its tab says it cannot open, with Retry, what waited on it is told, and Retry opens the note
 /// written there since. Last Reload Window, whose restored tabs are all up at once, in their
 /// order, before any lands, but for the first, opened before the restore began, which is the
@@ -48,7 +49,8 @@ pub(super) fn bench_loading(app: &Rc<App>) {
         let pixels = glib::Bytes::from_static(&[255; 16]);
         let png = gdk::MemoryTexture::new(2, 2, gdk::MemoryFormat::R8g8b8a8, &pixels, 8);
         let pdf = accent_core::pdf::blank_pdf((595.0, 842.0)).unwrap_or_default();
-        let files: [(&str, &[u8]); 8] = [
+        let long = "## Heading\n\nA line of *text* with some `code` in it.\n\n".repeat(20_000);
+        let files: [(&str, &[u8]); 9] = [
             ("loading-note.md", b"# Note\n"),
             ("loading.pdf", &pdf),
             ("loading.png", &png.save_to_png_bytes()),
@@ -57,6 +59,7 @@ pub(super) fn bench_loading(app: &Rc<App>) {
             ("loading-twice.md", b"# Twice\n"),
             ("loading-close.md", b"# Close\n"),
             ("loading-fast.md", b"# Fast\n"),
+            ("loading-long.md", long.as_bytes()),
         ];
         let wrote = files
             .iter()
@@ -118,17 +121,25 @@ pub(super) fn bench_loading(app: &Rc<App>) {
             tabs(&app, rel)
         );
 
-        SLOW_READ_MS.store(0, Ordering::Relaxed);
-        let shown = crate::loading::SHOWN.load(Ordering::Relaxed);
-        let rel = "loading-fast.md";
-        app.open_path(rel);
-        until("loading", "fast", 10_000, || landed(&app, rel)).await;
-        glib::timeout_future(Duration::from_millis(300)).await;
-        let flashed = crate::loading::SHOWN.load(Ordering::Relaxed) != shown;
-        println!(
-            "bench loading fast {} loading_shown={flashed}",
-            shows(&app, rel)
-        );
+        for (rel, name, ms) in [
+            ("loading-fast.md", "fast", 0),
+            ("loading-long.md", "long", 100),
+        ] {
+            SLOW_READ_MS.store(ms, Ordering::Relaxed);
+            let shown = crate::loading::SHOWN.load(Ordering::Relaxed);
+            app.open_path(rel);
+            until("loading", name, 10_000, || landed(&app, rel)).await;
+            glib::timeout_future(Duration::from_millis(300)).await;
+            let flashed = crate::loading::SHOWN.load(Ordering::Relaxed) != shown;
+            println!(
+                "bench loading {name} {} loading_shown={flashed}",
+                shows(&app, rel)
+            );
+        }
+
+        if let Some(doc) = app.doc_for("loading-long.md") {
+            app.close_page(doc.page());
+        }
 
         SLOW_READ_MS.store(300, Ordering::Relaxed);
         let rel = "loading-fail.md";

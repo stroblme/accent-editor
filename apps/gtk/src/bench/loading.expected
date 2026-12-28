@@ -16,6 +16,7 @@ bench loading open loading.ipynb landed=notebook/doc
 bench loading twice text/doc tabs=1 preview=Some(false)
 bench loading closed tabs=0 preview=None unwritten=true
 bench loading fast text/doc loading_shown=false
+bench loading long text/doc loading_shown=true
 bench loading failed loading/failed said=["Cannot go to loading-fail.md: <vault>/loading-fail.md: not a regular file"] retry=true
 bench loading retrying loading/loading
 bench loading retried text/doc ran=false tabs=1 preview=Some(false)

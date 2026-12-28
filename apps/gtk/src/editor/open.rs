@@ -102,7 +102,7 @@ pub struct Filled {
 }
 
 /// Read a long note's `text` on a worker and put it into a buffer of its own, so that its tab,
-/// blank until then, opens over all of it at once. `None` where the worker stopped.
+/// waiting until then, opens over all of it at once. `None` where the worker stopped.
 pub async fn fill(text: String, syntax: Syntax) -> Option<Filled> {
     let read = move || {
         let words = crate::statusbar::word_count(&text);

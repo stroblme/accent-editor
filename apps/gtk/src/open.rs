@@ -555,9 +555,6 @@ impl App {
                 return;
             }
         };
-        if let Some(Doc::Loading(held)) = self.doc_for(key) {
-            held.filling();
-        }
         let (weak, key) = (Rc::downgrade(self), key.to_string());
         glib::spawn_future_local(async move {
             let filled = editor::fill(text.text.clone(), syntax).await;

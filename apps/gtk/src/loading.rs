@@ -17,18 +17,11 @@ use std::time::Duration;
 /// progress bar waits: a quick open, a local note or a cached copy, never flashes it.
 pub(crate) const OPENING: Duration = Duration::from_millis(160);
 
-/// How long a tab stays blank once its file is read and only its own work is left, a long note's
-/// text put in say ([`Held::filling`]): 1 MB is in within some 0.2 s, which a loading page would
-/// only flash over.
-const FILLING: Duration = Duration::from_millis(500);
-
 /// How many times a holder has put its loading page up, which a quick open never does.
 #[cfg(feature = "bench")]
 pub(crate) static SHOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 const BLANK: &str = "blank";
-/// A second blank page, whose wait is its own.
-const FILLED: &str = "filled";
 /// The loading page's name in a holder, and in a PDF's stack, which shows it the same way.
 pub(crate) const LOADING: &str = "loading";
 const DOC: &str = "doc";
@@ -76,21 +69,14 @@ pub(crate) fn holder_after(grace: Duration) -> gtk::Stack {
         .transition_duration(crate::widgets::FADE_MS)
         .build();
     holder.add_named(&adw::Bin::new(), Some(BLANK));
-    holder.add_named(&adw::Bin::new(), Some(FILLED));
     holder.add_named(&page(), Some(LOADING));
-    load_after(&holder, grace, BLANK);
-    holder
-}
-
-/// Put `holder`'s loading page up in `grace`, where it still shows its page `blank` then.
-fn load_after(holder: &gtk::Stack, grace: Duration, blank: &'static str) {
     glib::timeout_add_local_once(
         grace,
         glib::clone!(
             #[weak]
             holder,
             move || {
-                if holder.visible_child_name().as_deref() == Some(blank) {
+                if holder.visible_child_name().as_deref() == Some(BLANK) {
                     #[cfg(feature = "bench")]
                     SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     holder.set_visible_child_name(LOADING);
@@ -98,6 +84,7 @@ fn load_after(holder: &gtk::Stack, grace: Duration, blank: &'static str) {
             }
         ),
     );
+    holder
 }
 
 /// Put `content` in `holder` as its document, without showing it yet.
@@ -112,7 +99,7 @@ pub(crate) fn put(holder: &gtk::Stack, content: &impl IsA<gtk::Widget>) {
 /// blank page, which only a quick open shows and a newly opened tab fades in from already.
 pub(crate) fn show(holder: &gtk::Stack) {
     let transition = match holder.visible_child_name().as_deref() {
-        Some(BLANK | FILLED) => gtk::StackTransitionType::None,
+        Some(BLANK) => gtk::StackTransitionType::None,
         _ => gtk::StackTransitionType::Crossfade,
     };
     holder.set_visible_child_full(DOC, transition);
@@ -127,7 +114,7 @@ pub(crate) fn shown(holder: &gtk::Stack) -> bool {
 pub(crate) fn waiting(holder: &gtk::Stack) -> bool {
     matches!(
         holder.visible_child_name().as_deref(),
-        Some(BLANK | FILLED | LOADING)
+        Some(BLANK | LOADING)
     )
 }
 
@@ -247,16 +234,6 @@ impl Held {
     /// A rename landed while the file was on its way.
     pub fn retarget(&self, key: &str) {
         *self.key.borrow_mut() = key.to_string();
-    }
-
-    /// The file is read and its document still being made, on the main loop: a tab blank until now
-    /// stays so for [`FILLING`] more.
-    pub fn filling(&self) {
-        if self.holder.visible_child_name().as_deref() == Some(BLANK) {
-            self.holder
-                .set_visible_child_full(FILLED, gtk::StackTransitionType::None);
-            load_after(&self.holder, FILLING, FILLED);
-        }
     }
 
     /// Put the document in, in place of the loading page, and hand back the page it is in.
