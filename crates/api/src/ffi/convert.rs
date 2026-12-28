@@ -227,14 +227,6 @@ pub struct TagCount {
     pub count: i64,
 }
 
-/// Another name a file goes by, a note's front matter alias (`aliases:`) or a second path to the
-/// file, and the file.
-#[derive(uniffi::Record)]
-pub struct NoteAlias {
-    pub name: String,
-    pub rel_path: String,
-}
-
 /// A file a note links to. While nothing in the vault is it yet (`missing`), `rel_path` is the
 /// file New File would write for the link.
 #[derive(uniffi::Record)]

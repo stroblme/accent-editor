@@ -13,7 +13,7 @@ import io.github.stroblme.accent.ffi.Elsewhere
 import io.github.stroblme.accent.ffi.Etag
 import io.github.stroblme.accent.ffi.Event
 import io.github.stroblme.accent.ffi.LinkedFile
-import io.github.stroblme.accent.ffi.NoteAlias
+import io.github.stroblme.accent.ffi.Names
 import io.github.stroblme.accent.ffi.Order
 import io.github.stroblme.accent.ffi.PdfLink
 import io.github.stroblme.accent.ffi.Phase
@@ -98,14 +98,8 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     private val shown = Latest()
 
     /** Switcher names, `null` until first load; ignored notes join when scanned. */
-    private val _names = MutableStateFlow<Corpus?>(null)
-    val names: StateFlow<Corpus?> = _names.asStateFlow()
-
-    /** The notes in the folders git ignores, as last walked, kept while the index's are reread. */
-    @Volatile private var ignored: List<String> = emptyList()
-
-    /** The notes linked to and not written yet, as last listed, kept as [ignored] is. */
-    @Volatile private var missing: List<String> = emptyList()
+    private val _names = MutableStateFlow<Names?>(null)
+    val names: StateFlow<Names?> = _names.asStateFlow()
     private val reload = Reload()
 
     /** Those folders are being looked for or walked: the switcher's list may still grow. */
@@ -179,8 +173,6 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         here = null
         _state.value = VaultState(root = root, opening = true)
         _names.value = null
-        ignored = emptyList()
-        missing = emptyList()
         viewModelScope.launch {
             // Those of its files gone since, by a sync's delete or rename, are left behind.
             val opened = withContext(Dispatchers.IO) {
@@ -339,30 +331,13 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         // Not read, the names already listed stay: an empty switcher would say the vault is.
         fun <T> read(what: String, f: () -> T): T? =
             runCatching(f).onFailure { logged(what, it) }.getOrNull()
-        fun publish(files: List<String>, aliases: List<NoteAlias>) {
-            val read = Corpus(files, ignored, missing, aliases)
-            if (vault === v) _names.value = read
-            // Its ranker is made here too, off the main thread, for the first key to find: after,
-            // as the copy it takes is the slow part and the rows of an empty query need none.
-            read.ranker
-        }
-        val (files, aliases) =
-            read("Cannot list the notes") { v.filePaths(false) to v.noteAliases() }
-                ?: return@withContext
-        publish(files, aliases)
-        // The rest reads the disk, all of the vault until its first walk has ended, so the
-        // index's names are up before it. The ignored folders come first: the missing notes are
-        // told from theirs by the walk they leave behind, and walk them again without it.
+        val indexed = read("Cannot list the notes") { v.names(_names.value) } ?: return@withContext
+        if (vault === v) _names.value = indexed
+        // The rest reads the disk, so the index's names are up before it.
         _listing.value = walk
         try {
-            val walked =
-                if (walk) read("Cannot list the ignored notes") { v.ignoredNotes(true) } else null
-            val unwritten = read("Cannot list the missing notes") { v.missingNotes() }
-            val now = (walked ?: ignored) to (unwritten ?: missing)
-            if (vault !== v || now == ignored to missing) return@withContext
-            ignored = now.first
-            missing = now.second
-            publish(files, aliases)
+            val whole = read("Cannot list the notes on the disk") { v.namesOnDisk(indexed, walk) }
+            if (whole != null && vault === v) _names.value = whole
         } finally {
             _listing.value = false
         }
@@ -867,8 +842,6 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             release(vault)
             vault = null
             _names.value = null
-            ignored = emptyList()
-            missing = emptyList()
             _state.value = VaultState()
         }
     }

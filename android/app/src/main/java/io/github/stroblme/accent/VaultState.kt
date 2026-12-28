@@ -4,10 +4,8 @@ import io.github.stroblme.accent.ffi.AccentException
 import io.github.stroblme.accent.ffi.Etag
 import io.github.stroblme.accent.ffi.Event
 import io.github.stroblme.accent.ffi.FileRow
-import io.github.stroblme.accent.ffi.NoteAlias
 import io.github.stroblme.accent.ffi.Order
 import io.github.stroblme.accent.ffi.Phase
-import io.github.stroblme.accent.ffi.Ranker
 import io.github.stroblme.accent.ffi.SearchHit
 import io.github.stroblme.accent.ffi.Sort
 import java.util.concurrent.atomic.AtomicInteger
@@ -290,47 +288,6 @@ data class VaultState(
 
     /** The walk over for good, said until the vault is opened again. */
     fun workerGone(): VaultState = walkOver().copy(gone = true)
-}
-
-/** Switcher names in tie-break order: indexed, ignored, missing linked, then aliases. */
-class Corpus(
-    files: List<String> = emptyList(),
-    ignored: List<String> = emptyList(),
-    missing: List<String> = emptyList(),
-    aliases: List<NoteAlias> = emptyList(),
-) {
-    /** The ignored notes the index does not hold already, as the desktop joins them: once. */
-    private val unindexed = ignored - files.toSet()
-
-    /** What the ranking reads. */
-    val names = files + unindexed + missing + aliases.map { it.name }
-
-    /** Core-ranked switcher names loaded off the main thread on first use. */
-    val ranker: Ranker by lazy { Ranker(names) }
-
-    private val indexed = files.size
-    private val written = indexed + unindexed.size
-    private val paths = written + missing.size
-    private val notes = aliases.map { it.relPath }
-
-    /** The row the [i]th of [names] stands for. */
-    fun row(i: Int): Row = when {
-        i < indexed -> Row(names[i].substringAfterLast('/'), names[i])
-        i < written -> Row(names[i].substringAfterLast('/'), names[i], ignored = true)
-        i < paths -> Row(names[i].substringAfterLast('/'), names[i], unwritten = true)
-        else -> Row(names[i], notes[i - paths])
-    }
-
-    /** Where [rel] is among the paths, if it is: how a recent note finds its row. */
-    fun find(rel: String): Int? = names.subList(0, paths).indexOf(rel).takeIf { it >= 0 }
-
-    /** Switcher row label and target [rel]; create [unwritten] notes when picked. */
-    data class Row(
-        val name: String,
-        val rel: String,
-        val unwritten: Boolean = false,
-        val ignored: Boolean = false,
-    )
 }
 
 /** Coalesce requests during a name load into one follow-up load instead of restarting it. */

@@ -2,8 +2,8 @@
 //! without git, language servers or remote access; add a blocking event drain.
 
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use accent_core::config::VaultConfig;
@@ -15,10 +15,11 @@ use accent_core::path::{self, FileType};
 use accent_core::pdf::{self, PdfDoc};
 
 use crate::ffi::convert::{
-    self, Ebook, Elsewhere, Landing, LinkedFile, Note, NoteAlias, PdfLink, SearchHit, TagCount,
+    self, Ebook, Elsewhere, Landing, LinkedFile, Note, PdfLink, SearchHit, TagCount,
 };
 use crate::ffi::error::{AccentError, Answer};
 use crate::ffi::event::{self, Event};
+use crate::ffi::fuzzy::Names;
 
 #[derive(uniffi::Object)]
 pub struct Vault {
@@ -271,32 +272,21 @@ impl Vault {
         Ok(self.inner.recent_files(limit as usize)?)
     }
 
-    pub fn file_paths(&self, include_ignored: bool) -> Answer<Vec<String>> {
-        Ok(self.inner.file_paths(include_ignored)?)
+    /// The switcher's names as the index has them, with the ignored and the missing notes `last`
+    /// held, which [`Vault::names_on_disk`] reads anew.
+    pub fn names(&self, last: Option<Arc<Names>>) -> Answer<Arc<Names>> {
+        let (files, aliases) = (self.inner.file_paths(false)?, self.inner.note_aliases()?);
+        let (ignored, missing) = last.map(|l| l.rest()).unwrap_or_default();
+        Ok(Arc::new(Names::new(files, ignored, missing, aliases)))
     }
 
-    /// Missing linked notes by their creation paths, listed after existing
-    /// files in the switcher.
-    pub fn missing_notes(&self) -> Answer<Vec<String>> {
-        Ok(self.inner.missing_notes()?)
-    }
-
-    /// Ignored-folder notes listed after indexed files. Walk again if `fresh`;
-    /// otherwise reuse the cached listing.
-    pub fn ignored_notes(&self, fresh: bool) -> Answer<Vec<String>> {
-        Ok(self.inner.ignored_notes(fresh)?)
-    }
-
-    /// The other names the switcher finds a file by: a note's frontmatter
-    /// aliases, which no link names, and each second path to a file, which
-    /// links name it by too.
-    pub fn note_aliases(&self) -> Answer<Vec<NoteAlias>> {
-        Ok(self
-            .inner
-            .note_aliases()?
-            .into_iter()
-            .map(|(name, rel_path)| NoteAlias { name, rel_path })
-            .collect())
+    /// `names` with the notes in the folders git ignores, walked again when `fresh`, and the ones
+    /// linked to and not created yet; `None` when it holds them already. Reads the disk.
+    pub fn names_on_disk(&self, names: Arc<Names>, fresh: bool) -> Answer<Option<Arc<Names>>> {
+        let ignored = self.inner.ignored_notes(fresh)?;
+        let missing = self.inner.missing_notes()?;
+        let now = names.with(ignored, missing);
+        Ok((now != *names).then(|| Arc::new(now)))
     }
 
     /// What a link target resolves to, or `None` when nothing in the vault answers to it.
@@ -422,6 +412,46 @@ mod tests {
         assert!(page().contains("class=\"math math-inline\""));
         std::fs::write(root.path().join("preamble.sty"), "\\def\\R{\\mathbb{R}}").unwrap();
         assert!(page().contains("<math"), "{}", page());
+    }
+
+    /// The switcher has the index's names first and the ones the disk tells behind them, which it
+    /// keeps when the index is read again, and says when the disk tells nothing new.
+    #[test]
+    fn the_switcher_lists_the_index_and_then_the_disk() {
+        let (root, index) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir(root.path().join("build")).unwrap();
+        for (rel, text) in [
+            (".gitignore", "build/\n"),
+            ("build/Deep.md", ""),
+            ("a.md", "[[Deep]] [[Ghost]]\n"),
+        ] {
+            std::fs::write(root.path().join(rel), text).unwrap();
+        }
+        let v = opened(root.path(), index.path());
+        while !(v.next_events(5000).iter()).any(|e| matches!(e, Event::Reconciled { .. })) {}
+        let rels = |names: &Names| {
+            let rows = names.rank("md".into(), vec![]).into_iter();
+            rows.map(|r| (r.rel, r.ignored, r.unwritten))
+                .collect::<Vec<_>>()
+        };
+        let row = |rel: &str, ignored, unwritten| (rel.to_string(), ignored, unwritten);
+        let names = v.names(None).unwrap();
+        assert_eq!(rels(&names), [row("a.md", false, false)]);
+        let whole = v.names_on_disk(names, true).unwrap().unwrap();
+        let mut all = rels(&whole);
+        all.sort();
+        let ghost = row("Ghost.md", false, true);
+        assert_eq!(
+            all,
+            [
+                ghost,
+                row("a.md", false, false),
+                row("build/Deep.md", true, false)
+            ]
+        );
+        let again = v.names(Some(whole.clone())).unwrap();
+        assert!(*again == *whole);
+        assert!(v.names_on_disk(again, false).unwrap().is_none());
     }
 
     /// A book reads from the cache, its pictures in the folder it names, and converts beside

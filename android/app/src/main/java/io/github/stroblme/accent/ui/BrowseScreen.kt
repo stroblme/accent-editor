@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.stroblme.accent.Corpus
 import io.github.stroblme.accent.R
 import io.github.stroblme.accent.Recents
 import io.github.stroblme.accent.Sorts
@@ -34,6 +33,7 @@ import io.github.stroblme.accent.failure
 import io.github.stroblme.accent.ffi.FileKind
 import io.github.stroblme.accent.ffi.FileRow
 import io.github.stroblme.accent.ffi.LinkedFile
+import io.github.stroblme.accent.ffi.NameRow
 import io.github.stroblme.accent.ffi.Order
 import io.github.stroblme.accent.ffi.SearchHit
 import io.github.stroblme.accent.ffi.Sort
@@ -101,12 +101,9 @@ fun BrowseScreen(
     // follow the surface across, rather than waiting for it to land.
     val mode = Mode.entries[pager.currentPage]
     var query by remember { mutableStateOf(openQuery.orEmpty()) }
-    // The ranking and the page and query it was ranked for, as places in [palette] or in [files].
-    // Two pages are composed at once while one is being dragged in, and a file row drawn from a
-    // command's place is a row that says the wrong thing.
-    var ranked by remember { mutableStateOf(Ranked(Mode.Search, "", emptyList())) }
-    // What the Files page's places are places in.
-    var files by remember { mutableStateOf(Corpus()) }
+    // The ranking and the page and query it was ranked for. Two pages are composed at once while
+    // one is being dragged in, and each draws its own.
+    var ranked by remember { mutableStateOf(Ranked(Mode.Search, "")) }
     // What the Tags and Links pages list, asked for as the panel opens and as a tag is opened:
     // null until it has arrived, so a page still asking does not say there is nothing, and one
     // that could not be read says why instead.
@@ -184,22 +181,19 @@ fun BrowseScreen(
             listing = list to withContext(Dispatchers.Default) { listed(query, names, ::fuzzy) }
             return@LaunchedEffect
         }
-        val read = if (mode == Mode.Command) null else corpus ?: return@LaunchedEffect
-        ranked = Ranked(mode, query, withContext(Dispatchers.Default) {
-            val recent = model.recents.list(Recents.Kind.Notes)
-            when {
-                read == null -> {
-                    val labels = palette.map { it.label }
-                    val ranks = model.recents.ranks(Recents.Kind.Commands, labels)
-                    fuzzyRank(query, labels, ranks).map { it.toInt() }
-                }
-                query.isBlank() -> recent.mapNotNull { read.find(it) }.take(50)
-                // On the core's side, where the names already are: the query crosses, not them.
-                else -> read.ranker.rank(query, recent).map { it.toInt() }
-            }
+        if (mode == Mode.Command) {
+            ranked = Ranked(mode, query, withContext(Dispatchers.Default) {
+                val labels = palette.map { it.label }
+                val ranks = model.recents.ranks(Recents.Kind.Commands, labels)
+                fuzzyRank(query, labels, ranks).map { it.toInt() }
+            })
+            return@LaunchedEffect
+        }
+        // On the core's side, where the names are: the query crosses and the rows it finds.
+        val held = corpus ?: return@LaunchedEffect
+        ranked = Ranked(mode, query, files = withContext(Dispatchers.Default) {
+            held.rank(query, model.recents.list(Recents.Kind.Notes))
         })
-        // With the places it holds, in the same frame.
-        if (read != null) files = read
     }
 
     // Reaching for a chip is reaching for the keyboard. Opening the screen is not: Search lands on
@@ -254,11 +248,12 @@ fun BrowseScreen(
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
             val tab = Mode.entries[page]
             val rows = if (ranked.mode == tab) ranked.rows else emptyList()
+            val files = if (ranked.mode == tab) ranked.files else emptyList()
             // Answered, and with nothing in it. Search's answer is the core's, the rest are ranked
             // here.
             val none = query.isNotBlank() && when (tab) {
                 Mode.Search -> searched == query && results.isEmpty()
-                Mode.Files -> ranked.mode == tab && ranked.query == query && rows.isEmpty()
+                Mode.Files -> ranked.mode == tab && ranked.query == query && files.isEmpty()
                 else -> false
             }
             if (tab == Mode.Tags) {
@@ -352,8 +347,7 @@ fun BrowseScreen(
                             },
                         )
                     }
-                    tab == Mode.Files -> items(rows, key = { it }) { i ->
-                        val row = files.row(i)
+                    tab == Mode.Files -> items(files, key = { it.at.toInt() }) { row ->
                         ListItem(
                             headlineContent = {
                                 Text(row.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -617,8 +611,16 @@ private fun Modifier.hinted(ink: Color): Modifier = drawWithContent {
     drawLine(ink.copy(alpha = 0.25f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
 }
 
-/** A ranking, and the page and the query it was ranked for. */
-private data class Ranked(val mode: Mode, val query: String, val rows: List<Int>)
+/**
+ * A ranking, and the page and the query it was ranked for: Command's as places in the palette, or
+ * the [files] of Files.
+ */
+private data class Ranked(
+    val mode: Mode,
+    val query: String,
+    val rows: List<Int> = emptyList(),
+    val files: List<NameRow> = emptyList(),
+)
 
 /** How long a query goes unanswered before the bar says it is still being looked for. */
 private const val SLOW_MS = 200L
