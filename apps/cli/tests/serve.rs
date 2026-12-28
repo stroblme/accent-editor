@@ -52,7 +52,14 @@ fn serve_answers_over_the_pipe_and_stops_when_it_closes() {
         .expect("accent-cli must be built");
 
     let mut input = child.stdin.take().unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+    // Read on a thread of its own, so waiting for a line can end at a deadline.
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in output.lines().map_while(Result::ok) {
+            let _ = tell.send(line);
+        }
+    });
 
     let mut ask = |id: u32, method: &str, params: &str| {
         writeln!(
@@ -64,28 +71,32 @@ fn serve_answers_over_the_pipe_and_stops_when_it_closes() {
     };
     ask(1, "hello", "[{}, true, true]");
 
-    // Events share the pipe with answers, so read past them. The index is still being built when
-    // the first request lands — that is the point of it, and it is why the client waits for the
-    // reconcile before asking about links, exactly as the window does.
+    // Events share the pipe with answers, in no order of theirs: what is read past is kept for who
+    // asks for it later. The index is still being built when the first request lands — that is the
+    // point of it, and it is why the client waits for the reconcile before asking about links,
+    // exactly as the window does.
+    let mut passed: Vec<serde_json::Value> = Vec::new();
     let mut next = |want: Option<u64>| -> serde_json::Value {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            let mut line = String::new();
-            if output.read_line(&mut line).unwrap_or(0) == 0 {
-                panic!("serve closed the pipe");
-            }
-            let msg: serde_json::Value = serde_json::from_str(&line)
-                .unwrap_or_else(|e| panic!("serve wrote something that is not JSON: {line:?} {e}"));
+        let wanted = |msg: &serde_json::Value| {
             let id = msg.get("id").and_then(serde_json::Value::as_u64);
-            match want {
-                Some(_) if id == want => return msg,
-                None if id.is_none() && msg["params"].get("Reconciled").is_some() => {
-                    return msg;
-                }
-                _ => {}
-            }
+            id == want && (id.is_some() || msg["params"].get("Reconciled").is_some())
+        };
+        if let Some(at) = passed.iter().position(wanted) {
+            return passed.remove(at);
         }
-        panic!("serve never said what was expected");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = told
+                .recv_timeout(left)
+                .unwrap_or_else(|e| panic!("serve never said {want:?}: {e}"));
+            let msg = serde_json::from_str(&line)
+                .unwrap_or_else(|e| panic!("serve wrote something that is not JSON: {line:?} {e}"));
+            if wanted(&msg) {
+                return msg;
+            }
+            passed.push(msg);
+        }
     };
 
     let hello = next(Some(1));
