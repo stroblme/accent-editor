@@ -1055,11 +1055,11 @@ impl App {
             .version(env!("CARGO_PKG_VERSION"))
             .developer_name("stroblme")
             .license_type(gtk::License::Gpl30)
-            .website("https://github.com/stroblme/accent")
+            .website("https://github.com/stroblme/accent-editor")
             .comments("Markdown and PDF knowledge editor.")
             .build();
         // Below the website on the Details page.
-        about.add_link("Documentation", "https://stroblme.github.io/accent/");
+        about.add_link("Documentation", "https://stroblme.github.io/accent-editor/");
         widgets::smooth_wheels(about.upcast_ref());
         about.present(Some(&self.window));
         dialogs::close_on_outside_press(about.upcast_ref());

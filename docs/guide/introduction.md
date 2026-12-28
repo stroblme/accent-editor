@@ -18,7 +18,7 @@ In such a vault, you can use Accent to
 
 Accent supports Linux through native and Flatpak installations, macOS, and an Android companion app.
 
-Download the Flatpak bundle for your machine (`x86_64` or `aarch64`) from the [latest release](https://github.com/stroblme/accent/releases/latest), then install it with:
+Download the Flatpak bundle for your machine (`x86_64` or `aarch64`) from the [latest release](https://github.com/stroblme/accent-editor/releases/latest), then install it with:
 
 ```sh
 flatpak install --user accent-<version>-<arch>.flatpak
@@ -26,12 +26,12 @@ flatpak install --user accent-<version>-<arch>.flatpak
 
 The same release carries native packages for Ubuntu 26.04 or newer, Debian testing, Fedora 44 or newer and openSUSE Tumbleweed, which install with `sudo apt install ./<file>.deb`, `sudo dnf install ./<file>.rpm` or `sudo zypper install --allow-unsigned-rpm ./<file>.rpm`.
 The files ending in `-dbgsym.deb` or `-debuginfo.rpm` hold each package's debug symbols, which only a backtrace in gdb or coredumpctl needs.
-On NixOS, `nix run github:stroblme/accent` builds and starts it.
+On NixOS, `nix run github:stroblme/accent-editor` builds and starts it.
 
-For a native install on any other recent GNOME Linux system, use the [installer](https://github.com/stroblme/accent/blob/main/install.sh):
+For a native install on any other recent GNOME Linux system, use the [installer](https://github.com/stroblme/accent-editor/blob/main/install.sh):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/stroblme/accent/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/stroblme/accent-editor/main/install.sh | bash
 ```
 
 For macOS 15 or later on Apple Silicon, download the disk image from the same release and copy Accent.app into Applications.

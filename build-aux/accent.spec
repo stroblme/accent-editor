@@ -5,7 +5,7 @@ Version:        %{ver}
 Release:        1%{?dist}
 Summary:        Markdown and PDF knowledge editor
 License:        GPL-3.0-or-later
-URL:            https://github.com/stroblme/accent
+URL:            https://github.com/stroblme/accent-editor
 # libsoup's HTTPS, which no linked library names.
 Requires:       glib-networking
 Recommends:     git

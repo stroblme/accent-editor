@@ -10,9 +10,9 @@ build-dir = "../target/book"
 # Follows the system's light or dark preference, as the app's System theme does.
 default-theme = "light"
 preferred-dark-theme = "coal"
-site-url = "/accent/"
-git-repository-url = "https://github.com/stroblme/accent"
-edit-url-template = "https://github.com/stroblme/accent/edit/main/docs/{path}"
+site-url = "/accent-editor/"
+git-repository-url = "https://github.com/stroblme/accent-editor"
+edit-url-template = "https://github.com/stroblme/accent-editor/edit/main/docs/{path}"
 additional-css = ["theme/accent.css"]
 # The table of contents reads as the app's sidebar, whose rows carry no numbers.
 no-section-label = true

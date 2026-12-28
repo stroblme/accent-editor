@@ -537,7 +537,7 @@ deb: pkgroot
 		"Installed-Size: $$(du -sk --exclude=DEBIAN $(PKGROOT) | cut -f1)" \
 		"Maintainer: Melvin Strobl <stroblme@posteo.de>" "Depends: $$(cat $(DIST_DIR)/deb/depends), glib-networking" \
 		"Recommends: git, openssh-client" "Section: editors" "Priority: optional" \
-		"Homepage: https://github.com/stroblme/accent" "Description: Markdown and PDF knowledge editor" \
+		"Homepage: https://github.com/stroblme/accent-editor" "Description: Markdown and PDF knowledge editor" \
 		> $(PKGROOT)/DEBIAN/control
 	dpkg-deb --root-owner-group --build $(PKGROOT) $(DIST_DIR)/accent_$(VERSION)_$$(dpkg --print-architecture).deb
 	@# The symbols in a second package, as debhelper makes a -dbgsym one: by build id, for this

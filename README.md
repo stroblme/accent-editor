@@ -1,13 +1,13 @@
 # Accent
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/stroblme/accent/refs/heads/main/data/icons/logo.svg" width="160" alt="Accent logo">
+  <img src="https://raw.githubusercontent.com/stroblme/accent-editor/refs/heads/main/data/icons/logo.svg" width="160" alt="Accent logo">
 </p>
 
 <p align="center">
-  <a href="https://github.com/stroblme/accent/actions/workflows/tests.yml?query=branch%3Amain"><img src="https://github.com/stroblme/accent/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests Status"></a>
+  <a href="https://github.com/stroblme/accent-editor/actions/workflows/tests.yml?query=branch%3Amain"><img src="https://github.com/stroblme/accent-editor/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests Status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
-  <a href="https://github.com/stroblme/accent/releases/latest"><img src="https://img.shields.io/github/v/release/stroblme/accent" alt="Latest Release"></a>
+  <a href="https://github.com/stroblme/accent-editor/releases/latest"><img src="https://img.shields.io/github/v/release/stroblme/accent-editor" alt="Latest Release"></a>
 </p>
 
 Accent is an opinionated editor for code, markdown/org notes, and PDFs.
@@ -59,11 +59,11 @@ See the [device support](#device-support) for compatibility.
 ## Get started
 
 Curious? Just try it out!
-Follow the steps below and head over to the [user guide](https://stroblme.github.io/accent/) for an initial setup.
+Follow the steps below and head over to the [user guide](https://stroblme.github.io/accent-editor/) for an initial setup.
 
 ### Desktop
 
-A Flatpak bundle for `x86_64` and `aarch64` is shipped with each [release](https://github.com/stroblme/accent/releases):
+A Flatpak bundle for `x86_64` and `aarch64` is shipped with each [release](https://github.com/stroblme/accent-editor/releases):
 
 ```sh
 flatpak install --user accent-<version>-<arch>.flatpak
@@ -80,12 +80,12 @@ sudo zypper install --allow-unsigned-rpm ./accent-<version>-opensuse-tumbleweed-
 
 Each package's debug symbols come in a second one ending in `-dbgsym.deb` or `-debuginfo.rpm`, which only a backtrace in gdb or coredumpctl needs.
 
-On NixOS, `nix run github:stroblme/accent` builds and starts it from the flake in this repository.
+On NixOS, `nix run github:stroblme/accent-editor` builds and starts it from the flake in this repository.
 
 If you rather like to build Accent yourself, go for the following one-liner:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/stroblme/accent/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/stroblme/accent-editor/main/install.sh | bash
 ```
 
 To remove it again, add `-s -- --uninstall` after `bash`.
@@ -112,7 +112,7 @@ E.g. for Claude Code:
 claude mcp add accent -- /path/to/accent-cli mcp --vault /path/to/notes
 ```
 
-See [Command line and MCP](https://stroblme.github.io/accent/cli.html) for the other commands and remote vaults.
+See [Command line and MCP](https://stroblme.github.io/accent-editor/cli.html) for the other commands and remote vaults.
 
 ### Android
 

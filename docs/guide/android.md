@@ -1,6 +1,6 @@
 # Android app
 
-Install the APK from the [Accent releases](https://github.com/stroblme/accent/releases), or use Obtainium to follow them.
+Install the APK from the [Accent releases](https://github.com/stroblme/accent-editor/releases), or use Obtainium to follow them.
 The Android app works with a folder of files on your device, like a desktop [vault](vaults.md).
 Choose that folder on first launch and allow file access when asked.
 If you keep a vault on several devices, sync its folder with a separate app such as Syncthing.

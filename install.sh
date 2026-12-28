@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO=stroblme/accent
+REPO=stroblme/accent-editor
 
 ensure_rust() {
     local found

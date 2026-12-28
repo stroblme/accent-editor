@@ -96,7 +96,7 @@
 
             meta = {
               description = "Markdown and PDF knowledge editor for GNOME";
-              homepage = "https://github.com/stroblme/accent";
+              homepage = "https://github.com/stroblme/accent-editor";
               license = lib.licenses.gpl3Plus;
               mainProgram = "accent";
               platforms = lib.platforms.linux;
