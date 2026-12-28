@@ -11,6 +11,7 @@ mod drawing;
 mod git;
 mod large;
 mod merge;
+mod waiting;
 
 pub(super) use disk::{
     bench_compare, bench_compare_conflict, bench_compare_diag, bench_compare_folds,
@@ -25,6 +26,7 @@ pub(super) use git::{
 };
 pub(super) use large::bench_compare_large;
 pub(super) use merge::bench_compare_merge;
+pub(super) use waiting::bench_compare_waiting;
 
 /// `released`: a view with line numbers let go of ([`crate::editor::release`]) while a window
 /// still has it as its focus, as a window keeps a view that left it until its next frame. This

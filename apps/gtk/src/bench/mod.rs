@@ -114,7 +114,7 @@ use compare::{
     bench_compare_merge, bench_compare_pads, bench_compare_page, bench_compare_pick,
     bench_compare_press, bench_compare_reader, bench_compare_released, bench_compare_row,
     bench_compare_runaway, bench_compare_session, bench_compare_stale, bench_compare_typing,
-    bench_compare_unfold,
+    bench_compare_unfold, bench_compare_waiting,
 };
 use diagnostics::bench_diagnostics;
 use diagram::bench_diagram;
@@ -280,7 +280,9 @@ use user_commands::bench_commands;
 ///   `drawing:worktree:<repo_rel>` (a diagram's drawing, its changes stepped through and
 ///   flipped, Show Changes and Show Drawing), `drawing:kept:<rel>,…` then `drawing:back:<rel>,…`
 ///   (working-tree comparisons kept, then restored by the next launch), `drawing:retry:<rel>`
-///   (its first read failing, under `ACCENT_BENCH_FAIL_GIT_READ`).
+///   (its first read failing, under `ACCENT_BENCH_FAIL_GIT_READ`), `waiting:first` then
+///   `waiting:back` (what a file's tab shows until its comparison is in, on one scratch state),
+///   and `waiting:loose` on `--terminal <repository>`.
 /// - `ACCENT_BENCH_MEMORY=<note>,<code>,<pdf>[,<rounds>]`: object/process and
 ///   resident-memory retention across closes. Requires `/tmp` scratch vault.
 /// - `ACCENT_BENCH_IMAGE=<rel_png>,<rel_other_png>`: zoom and replaced-image
@@ -866,7 +868,7 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             // These make a repository in the vault root, or stage and commit in the one there.
             if [
                 "lines:", "row:", "left:", "pads:", "clicks", "typing:", "session:", "merge:",
-                "drawing:",
+                "drawing:", "waiting:",
             ]
             .iter()
             .any(|mode| rel.starts_with(mode))
@@ -884,6 +886,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if let Some(rel) = rel.strip_prefix("drawing:") {
                 return bench_compare_drawing(&app, rel);
+            }
+            if let Some(step) = rel.strip_prefix("waiting:") {
+                return bench_compare_waiting(&app, step);
             }
             if let Some(rel) = rel.strip_prefix("pick:") {
                 return bench_compare_pick(&app, rel);

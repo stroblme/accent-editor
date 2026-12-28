@@ -70,13 +70,24 @@ pub(crate) fn holder_after(grace: Duration) -> gtk::Stack {
         .build();
     holder.add_named(&adw::Bin::new(), Some(BLANK));
     holder.add_named(&page(), Some(LOADING));
+    let blank = |holder: &gtk::Stack| holder.visible_child_name().as_deref() == Some(BLANK);
+    load_after(&holder, grace, blank);
+    holder
+}
+
+/// Put `holder`'s loading page up in `grace`, if it still `waits` then.
+pub(crate) fn load_after(
+    holder: &gtk::Stack,
+    grace: Duration,
+    waits: impl Fn(&gtk::Stack) -> bool + 'static,
+) {
     glib::timeout_add_local_once(
         grace,
         glib::clone!(
             #[weak]
             holder,
             move || {
-                if holder.visible_child_name().as_deref() == Some(BLANK) {
+                if waits(&holder) {
                     #[cfg(feature = "bench")]
                     SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     holder.set_visible_child_name(LOADING);
@@ -84,7 +95,11 @@ pub(crate) fn holder_after(grace: Duration) -> gtk::Stack {
             }
         ),
     );
-    holder
+}
+
+/// Take `holder`'s document off the screen at once, until it is shown again ([`show`]).
+pub(crate) fn blank(holder: &gtk::Stack) {
+    holder.set_visible_child_full(BLANK, gtk::StackTransitionType::None);
 }
 
 /// Put `content` in `holder` as its document, without showing it yet.
@@ -193,6 +208,8 @@ pub struct Held {
     failed: Cell<bool>,
     /// Put up before its read was asked for ([`Held::defer`]).
     unread: Cell<bool>,
+    /// A comparison was asked of the file while its read is under way: see [`Held::fill_text`].
+    pub compared: Cell<bool>,
 }
 
 impl Held {
@@ -209,6 +226,7 @@ impl Held {
             holder,
             failed: Cell::new(false),
             unread: Cell::new(false),
+            compared: Cell::new(false),
         })
     }
 
@@ -224,6 +242,7 @@ impl Held {
             holder,
             failed: Cell::new(false),
             unread: Cell::new(false),
+            compared: Cell::new(false),
         }))
     }
 
@@ -231,8 +250,9 @@ impl Held {
         self.key.borrow().clone()
     }
 
-    /// A rename landed while the file was on its way.
+    /// A rename landed while the file was on its way, which leaves a comparison behind.
     pub fn retarget(&self, key: &str) {
+        self.compared.set(false);
         *self.key.borrow_mut() = key.to_string();
     }
 
@@ -242,9 +262,20 @@ impl Held {
         self.page.clone()
     }
 
+    /// [`Held::fill`] with a file's text, which stays behind the loading page where a comparison
+    /// of it is on its way ([`crate::editor::Tab::uncover`]).
+    pub fn fill_text(&self, content: &impl IsA<gtk::Widget>) -> adw::TabPage {
+        put(&self.holder, content);
+        if !self.compared.get() {
+            show(&self.holder);
+        }
+        self.page.clone()
+    }
+
     /// The read failed for `why`: say so, with Retry running `retry`.
     pub fn fail(&self, why: &str, retry: impl Fn() + 'static) {
         self.failed.set(true);
+        self.compared.set(false);
         fail(&self.holder, crate::doc::file_name(&self.key()), why, retry);
     }
 

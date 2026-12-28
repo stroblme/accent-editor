@@ -4,6 +4,7 @@ use super::{
     Alert, FIND_TAG, Finder, Flavour, Syntax, Tab, build, interact, interact_with, keys,
     line_numbers, match_style, refont, sync_scheme,
 };
+use crate::loading::{self, OPENING};
 use crate::{diff, fold, highlight, wrap};
 use adw::prelude::*;
 use gtk::glib;
@@ -240,6 +241,39 @@ pub fn rehang_companion(flavour: Flavour, buffer: &sourceview5::Buffer, view: &s
 }
 
 impl Tab {
+    /// Show the loading page until the comparison just asked of this tab is in, as the whole file
+    /// reads as one with no changes: at once blank where the tab was not in front, or else once
+    /// [`OPENING`] has passed (DESIGN.md, Loading). One compared already keeps that up instead.
+    pub fn cover(self: &Rc<Self>) {
+        let Some(holder) = loading::holder_of(&self.page).filter(|_| self.hosted().is_none())
+        else {
+            return;
+        };
+        self.covered.set(true);
+        if !self.page.is_selected() {
+            loading::blank(&holder);
+        }
+        let weak = Rc::downgrade(self);
+        loading::load_after(&holder, OPENING, move |_| {
+            weak.upgrade().is_some_and(|tab| tab.covered.get())
+        });
+    }
+
+    /// Show the document again after [`Tab::cover`], its comparison in it or not coming.
+    pub fn uncover(&self) {
+        if !self.covered.replace(false) {
+            return;
+        }
+        if let Some(holder) = loading::holder_of(&self.page) {
+            loading::show(&holder);
+        }
+        // Hidden, the text left the keyboard to what it lies in.
+        let focus = self.view.root().and_then(|root| root.focus());
+        if focus.is_some_and(|focus| self.view.is_ancestor(&focus)) {
+            self.view.grab_focus();
+        }
+    }
+
     /// Show the text `other` beside the editor at `side`, under `titles` ([`Titles`]). Preserve
     /// editor text so user edits form the merge. `hunk_buttons` adds Take/Keep Both
     /// to the peer; `below` holds host controls and `label` names the comparison.
@@ -346,6 +380,7 @@ impl Tab {
         make: impl FnOnce(&Rc<Self>, diff::Pane) -> Hosted,
     ) -> Hosted {
         self.leave_compare();
+        self.uncover();
         let shut = self.open_folds();
         // Both columns number their lines, as the other side always does (user decision
         // 2026-11-03), so their gutters are as wide and the rows level.

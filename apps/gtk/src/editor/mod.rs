@@ -321,6 +321,8 @@ pub struct Tab {
     content: gtk::Box,
     document: gtk::Overlay,
     comparing: RefCell<Option<Comparing>>,
+    /// Whether the document is off the screen for a comparison on its way ([`Tab::cover`]).
+    covered: Cell<bool>,
     /// The buttons a comparison lays over the editor, kept across comparisons: see `diff::Pool`.
     overlays: Rc<diff::Pool>,
     /// Git's conflict markers in the text, tinted and with their Accept buttons over them.
@@ -639,6 +641,8 @@ impl Tab {
     /// A rename landed: point the tab at the new path without losing the buffer, in the syntax
     /// the new name gives it, which is the same kind of page ([`crate::open::same_page`]).
     pub fn retarget(self: &Rc<Self>, root: &Path, new_rel: &str) {
+        // A comparison on its way is of the old path, and does not find the tab.
+        self.uncover();
         let old_rel = self.rel();
         *self.rel.borrow_mut() = new_rel.to_string();
         *self.path.borrow_mut() = root.join(new_rel);

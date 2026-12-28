@@ -938,7 +938,7 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
             held.upgrade()
                 .is_some_and(|app| app.fail_held(key, why, retry))
         }),
-        compare_file: Box::new(move |key, title, text, restored, register| {
+        compare_file: Box::new(move |key, title, text, restored, begin| {
             let Some(app) = compare.upgrade() else {
                 return;
             };
@@ -948,10 +948,11 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
                     let name = doc::file_name(rel);
                     [format!("{name} (Working Tree)"), title.clone()]
                 };
-                let compare =
-                    tab.compare(titles, &text, diff::Side::New, false, None, "Working Tree");
-                if !register(Rc::downgrade(&compare)) {
+                let side = diff::Side::New;
+                let compare = || tab.compare(titles, &text, side, false, None, "Working Tree");
+                if !begin(&tab.text(), Box::new(compare)) {
                     tab.leave_compare();
+                    tab.uncover();
                 }
                 // The editor is the working-tree side, and a tab can be behind its file: a change
                 // a walk took into the index first reaches the watcher as no change at all. Asked

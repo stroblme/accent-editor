@@ -1,0 +1,20 @@
+bench compare_waiting behind ["blank", "loading", "compare"]
+bench compare_waiting again ["compare"]
+bench compare_waiting front ["file", "loading", "compare"]
+bench compare_waiting outgrown ["file", "loading", "file"]
+bench compare_waiting outgrown caret=true scroll=true text=true toasts=1 keyboard=true
+bench compare_waiting failed ["file", "loading", "file"]
+bench compare_waiting failed caret=true scroll=true text=true toasts=1 keyboard=true
+bench compare_waiting last ["blank", "loading", "compare"]
+bench compare_waiting past ["file"]
+bench compare_waiting renamed ["file"]
+bench compare_waiting reading ["loading", "compare"]
+bench compare_waiting merge ["blank", "loading", "merge"]
+bench compare_waiting notebook ["blank", "loading", "file"]
+bench compare_waiting notebook toasts=1
+bench compare_waiting disk ["file", "loading", "compare"]
+bench compare_waiting quick Some("compare") loading=false
+bench compare_waiting back ["loading", "compare"]
+bench compare_waiting loose ["blank", "loading", "compare"]
+bench compare_waiting loose_listed ["changes"]
+bench compare_waiting loose_file ["nothing"]

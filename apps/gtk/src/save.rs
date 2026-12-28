@@ -845,11 +845,16 @@ impl App {
             .cloned();
         let (rel, path) = (tab.rel(), tab.path());
         let cap = self.read_cap(&rel);
+        tab.cover();
         let (app, asked) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
-            let read = crate::work::off_thread("reader", move || match vault {
-                Some(vault) => vault.read_text_within(&rel, cap),
-                None => accent_core::fs::read_text_within(&path, cap).map_err(Into::into),
+            let read = crate::work::off_thread("reader", move || {
+                #[cfg(feature = "bench")]
+                crate::bench::hold(&crate::bench::SLOW_READ_MS);
+                match vault {
+                    Some(vault) => vault.read_text_within(&rel, cap),
+                    None => accent_core::fs::read_text_within(&path, cap).map_err(Into::into),
+                }
             })
             .await;
             let read = match read.and_then(Result::ok) {
@@ -866,6 +871,7 @@ impl App {
     fn compare_with(self: &Rc<Self>, tab: &Rc<Tab>, read: Option<(String, Etag)>) {
         let rel = tab.rel();
         let Some((disk, disk_etag)) = read else {
+            tab.uncover();
             return self.toast(&format!("Cannot read {rel} from disk"));
         };
         let keep_theirs = gtk::Button::with_label("Keep Theirs");
@@ -951,6 +957,9 @@ impl App {
             return;
         };
         let cap = self.read_cap(original);
+        if let Some(tab) = self.tab_for(original) {
+            tab.cover();
+        }
         let (original, conflict) = (original.to_string(), conflict.to_string());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -962,6 +971,9 @@ impl App {
             let Some(app) = weak.upgrade() else {
                 return;
             };
+            if let Some(tab) = app.tab_for(&original) {
+                tab.uncover();
+            }
             let why = match read {
                 Ok(Read::Text(theirs)) => {
                     return app.compare_conflict(original, conflict, theirs.text, theirs.etag);

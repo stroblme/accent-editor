@@ -9,13 +9,17 @@ impl App {
         if self.vault().is_some() {
             return;
         }
-        let Some(Doc::Terminal(term)) = self.active_doc() else {
-            if let Some(git) = self.git.get() {
+        let active = self.active_doc();
+        let Some(Doc::Terminal(term)) = &active else {
+            // The comparison a row was clicked for is still to be read in the repository.
+            if let Some(git) = self.git.get()
+                && !active.is_some_and(|doc| git.put_up_last(&doc.key()))
+            {
                 git.set_source(git::Source::Empty);
             }
             return;
         };
-        self.apply_terminal_git(&term);
+        self.apply_terminal_git(term);
         if self.sidebar_column.is_visible() && term.git_at().is_some() {
             let weak = Rc::downgrade(self);
             term.ask(move |term| {

@@ -61,9 +61,10 @@ impl Panel {
         // its tab is put up once its sides are read, but for the one it was last put up in, which
         // its Retry puts back on the loading page at once.
         let undecided = self.undecided(&what);
-        let again = self.compares.put.borrow().as_deref() == Some(self.tab_key(&what).as_str());
-        if !undecided || again {
-            self.put_up(&what);
+        let again = self.put_up_last(&self.tab_key(&what));
+        match !undecided || again {
+            true => self.put_up(&what),
+            false => self.clicked_past(),
         }
         let generation = self.source_generation.get();
         let panel = self.clone();
@@ -137,6 +138,18 @@ impl Panel {
             return (self.hooks.hold_file)(&key);
         }
         self.hold_diff(what, false);
+    }
+
+    /// Whether the tab keyed `key` is the one the last row clicked put up.
+    pub fn put_up_last(&self, key: &str) -> bool {
+        self.compares.put.borrow().as_deref() == Some(key)
+    }
+
+    /// Let go of the tab the last row clicked put up, for a click that puts none up yet.
+    pub(super) fn clicked_past(&self) {
+        if let Some(earlier) = self.compares.put.take() {
+            (self.hooks.let_go)(&earlier);
+        }
     }
 
     /// Put up the tab of its own `what` is shown in, on the loading page until its sides are
@@ -229,13 +242,8 @@ impl Panel {
         };
         match self.is_shell_remote() {
             false => self.put_up(&what),
-            // Resolved in the host's terminal, so nothing is put up, and one an earlier click put
-            // up goes as a newer click's would let it go.
-            true => {
-                if let Some(earlier) = self.compares.put.take() {
-                    (self.hooks.let_go)(&earlier);
-                }
-            }
+            // Resolved in the host's terminal, so nothing is put up.
+            true => self.clicked_past(),
         }
         self.show_merge(what, Some(asked));
     }
@@ -259,13 +267,20 @@ impl Panel {
             let read = {
                 let (repo, rel) = (what.repo.clone(), what.rel.clone());
                 crate::work::off_thread("git", move || {
+                    #[cfg(feature = "bench")]
+                    crate::bench::hold(&crate::bench::SLOW_READ_MS);
                     [":1", ":2", ":3"].map(|stage| vault.git_show(&repo, stage, &rel))
                 })
                 .await
             };
             let fresh = panel.source_generation.get() == generation
                 && asked.is_none_or(|asked| panel.compares.asked.get() == asked);
+            let let_go = || (panel.hooks.let_go)(&what.key);
             let Some(read) = read.filter(|_| fresh) else {
+                // The click that outran another's has let go of its tab.
+                if fresh || asked.is_none() {
+                    let_go();
+                }
                 return;
             };
             let name = split_name(&what.rel).1.to_string();
@@ -275,7 +290,8 @@ impl Panel {
                     let why = read.into_iter().find_map(Result::err);
                     let why = why.map(|e| format!("{e:#}")).unwrap_or_default();
                     let why = format!("Cannot read {name}'s conflict: {why}");
-                    let (weak, rel, key) = (Rc::downgrade(&panel), what.rel.clone(), what.key);
+                    let (weak, rel, key) =
+                        (Rc::downgrade(&panel), what.rel.clone(), what.key.clone());
                     let retry = {
                         let key = key.clone();
                         move || {
@@ -288,7 +304,7 @@ impl Panel {
                     if !failed {
                         (panel.hooks.toast)(&why);
                     }
-                    return;
+                    return let_go();
                 }
             };
             let say = |why: &str| {
@@ -297,10 +313,11 @@ impl Panel {
                     Some(_) => (panel.hooks.open)(&what.key),
                     None => (panel.hooks.leave)(&what.key),
                 }
+                let_go();
             };
             let (current, incoming) = match (current, incoming) {
                 (Some(current), Some(incoming)) => (current, incoming),
-                (None, None) if asked.is_none() => return,
+                (None, None) if asked.is_none() => return let_go(),
                 _ => return say("was deleted on one side: keep it with Stage, or delete it"),
             };
             let text = |blob: Option<Blob>| match blob {
@@ -372,7 +389,7 @@ impl Panel {
                 }
                 _ => false,
             };
-            if held && !shown {
+            if !shown {
                 (panel.hooks.let_go)(&key);
             }
             if let Some(done) = done {
@@ -425,40 +442,38 @@ impl Panel {
             // refresh only ever has the index side to re-read.
             Sides::Worktree if self.in_file_tab(&what) => {
                 let (panel, key) = (Rc::downgrade(self), what.key.clone());
-                let register = move |compare: Weak<Compare>| {
+                let index = crate::diff::normalise(&left);
+                let begin = move |mine: &str, compare: Box<dyn FnOnce() -> Rc<Compare> + '_>| {
                     let Some(panel) = panel.upgrade() else {
                         return false;
                     };
-                    if let Some(compare) = compare.upgrade() {
-                        // A row names a path; it does not hold what git said about it. By the
-                        // time the comparison is read the file may have been staged, discarded
-                        // or committed — from the pane itself, or from a terminal — and then the
-                        // two sides carry the same text and the comparison shows nothing. Two
-                        // identical columns are not an answer: say so and ask git again, so the
-                        // row goes as well. Unless the file's line endings are all that changed,
-                        // which git goes on listing however often it is asked. And unless the
-                        // disk does differ from the index, and it is the tab that has not caught
-                        // up with the disk yet: the tab reads it again as it opens (`compare_file`)
-                        // and the comparison is laid again over what it reads.
-                        if compare.counts().1 == 0 {
-                            if endings {
-                                say(&format!("{name} differs only in line endings"));
-                                return false;
-                            }
-                            if unchanged {
-                                say(&format!("{name} {nothing}"));
-                                if !restored {
-                                    panel.schedule_refresh(Depth::Everything);
-                                }
-                                return false;
-                            }
+                    // A row names a path; it does not hold what git said about it. By the
+                    // time the comparison is read the file may have been staged, discarded
+                    // or committed — from the pane itself, or from a terminal — and then the
+                    // two sides carry the same text and the comparison would show nothing. Two
+                    // identical columns are not an answer: say so and ask git again, so the
+                    // row goes as well. Unless the file's line endings are all that changed,
+                    // which git goes on listing however often it is asked. And unless the
+                    // disk does differ from the index, and it is the tab that has not caught
+                    // up with the disk yet: the tab reads it again as it opens (`compare_file`)
+                    // and the comparison is laid again over what it reads.
+                    if (endings || unchanged) && crate::diff::normalise(mine) == index {
+                        if endings {
+                            say(&format!("{name} differs only in line endings"));
+                            return false;
                         }
-                        panel.offer_lines(&compare, &what);
+                        say(&format!("{name} {nothing}"));
+                        if !restored {
+                            panel.schedule_refresh(Depth::Everything);
+                        }
+                        return false;
                     }
-                    panel.watch(what, Target::Tab(compare));
+                    let compare = compare();
+                    panel.offer_lines(&compare, &what);
+                    panel.watch(what, Target::Tab(Rc::downgrade(&compare)));
                     true
                 };
-                (self.hooks.compare_file)(&key, &left_title, &left, restored, Box::new(register));
+                (self.hooks.compare_file)(&key, &left_title, &left, restored, Box::new(begin));
                 true
             }
             // A host shell has no editable file tab on this machine, nor a diagram a text one; its

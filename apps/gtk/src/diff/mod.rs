@@ -1218,6 +1218,7 @@ impl Compare {
     // --- for the bench and the tests ----------------------------------------------------------
 
     /// (rows, hunks, hidden runs, buttons laid) right now.
+    #[cfg(feature = "bench")]
     pub fn counts(&self) -> (usize, usize, usize, usize) {
         let (lines, rows) = (self.lines.borrow(), self.rows.borrow());
         (

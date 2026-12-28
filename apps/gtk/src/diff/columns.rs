@@ -1055,6 +1055,7 @@ impl Columns {
     }
 
     /// How many buttons are laid, over the columns and in the strips.
+    #[cfg(feature = "bench")]
     pub(super) fn buttons(&self) -> usize {
         self.panes.iter().map(|p| p.pool.shown()).sum::<usize>() + self.links.shown()
     }

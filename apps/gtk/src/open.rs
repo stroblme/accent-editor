@@ -108,9 +108,13 @@ impl App {
         // is read again, as its Retry does.
         if let Some(doc) = self.doc_for(&key) {
             if let Doc::Loading(held) = &doc {
+                held.compared.set(false);
                 self.read_again(held);
                 self.reveal_page(&held.page);
                 return self.focus_picked(&held.page, how);
+            }
+            if let Doc::Text(tab) = &doc {
+                tab.uncover();
             }
             self.drop_awaiting(&key, "not a text file");
             // Open as Text and Open in Accent's Editor asked of it end on that tab too.
@@ -862,14 +866,16 @@ impl App {
     /// Put up the tab a Git row compares `key` in before the comparison is read, so a click on a
     /// slow host shows it at once (DESIGN.md, Loading): its file's own, whose read waits for the
     /// comparison (`with_tab`) or [`App::let_go`]. A tab open on it comes to the front instead,
-    /// and a file that is no text tab opens as it would.
+    /// its text behind the loading page until then too, and a file that is no text tab opens as
+    /// it would.
     pub fn hold_unread(self: &Rc<Self>, key: &str) {
         if let Some(doc) = self.doc_for(key) {
-            // Its comparison asked for again ([`App::fail_held`]).
-            if let Doc::Loading(held) = &doc
-                && held.unread()
-            {
-                held.defer();
+            match &doc {
+                // Its comparison asked for again ([`App::fail_held`]).
+                Doc::Loading(held) if held.unread() => held.defer(),
+                Doc::Loading(held) => held.compared.set(true),
+                Doc::Text(tab) => tab.cover(),
+                _ => {}
             }
             return self.reveal_page(doc.page());
         }
@@ -918,11 +924,14 @@ impl App {
         }
     }
 
-    /// What a tab was put up for will not come: a file's tab reads its file, and a comparison's
-    /// tab with nothing in it closes. One saying why its comparison failed stays.
+    /// What a tab was put up for will not come: a file's tab reads its file, or shows it again,
+    /// and a comparison's tab with nothing in it closes. One saying why its comparison failed
+    /// stays.
     pub fn let_go(self: &Rc<Self>, key: &str) {
         match self.doc_for(key) {
             Some(Doc::Loading(held)) if held.unread() && !held.failed() => self.read_again(&held),
+            Some(Doc::Loading(held)) => held.compared.set(false),
+            Some(Doc::Text(tab)) => tab.uncover(),
             Some(Doc::Diff(tab)) if tab.waiting() => self.close_page(&tab.page),
             _ => {}
         }
@@ -1668,6 +1677,7 @@ impl App {
         f: impl FnOnce(&Rc<App>, &Rc<Tab>) + 'static,
     ) {
         if let Some(tab) = self.tab_for(key) {
+            tab.uncover();
             self.reveal_page(&tab.page);
             self.focus_picked(&tab.page, how);
             return f(self, &tab);

@@ -75,6 +75,7 @@ impl Pool {
     }
 
     /// How many buttons are shown.
+    #[cfg(feature = "bench")]
     pub(super) fn shown(&self) -> usize {
         let slots = self.slots.borrow();
         slots.iter().filter(|slot| slot.button.is_visible()).count()

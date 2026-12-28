@@ -628,6 +628,7 @@ impl App {
                 self.pending
                     .reveal(key, open::Reveal::Then(Box::new(preview)));
             }
+            let waits = compared.is_some() && self.git.get().is_some();
             // At once rather than from `Asked`'s idle, so nothing a landing moves is painted before
             // it is put back. A note compared with the index comes back compared, and one merging
             // as a merge while git still lists it unmerged.
@@ -642,6 +643,10 @@ impl App {
                     git.restore(what, &key, || {});
                 }
             });
+            // The comparison is what it was left on, so the text alone waits for it.
+            if let Some(Doc::Loading(held)) = self.doc_for(key).filter(|_| waits) {
+                held.compared.set(true);
+            }
         }
         // What is still on its way keeps its place; the rest has landed, or failed to open.
         self.pending.settle();

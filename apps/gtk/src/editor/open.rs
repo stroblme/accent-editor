@@ -212,7 +212,14 @@ pub fn open(
         save: SaveState::at(text.etag, text.digest()),
         scratch: None,
     };
-    let tab = assemble(body, flavour, language, |column| held.fill(column), prefs);
+    let tab = assemble(
+        body,
+        flavour,
+        language,
+        |column| held.fill_text(column),
+        prefs,
+    );
+    tab.covered.set(held.compared.get());
     tab.page.set_title(crate::doc::file_name(key));
     crate::doc::set_file_icon(&tab.page, key);
     // The title is only the file name, so where the note really lives is a hover away.
@@ -330,6 +337,7 @@ fn assemble(
         content: column.clone(),
         document: document.clone(),
         comparing: RefCell::new(None),
+        covered: Cell::new(false),
         overlays: Rc::default(),
         conflicts: crate::conflict::Conflicts::new(&view, &buffer, &scroller),
         scroller,

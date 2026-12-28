@@ -899,6 +899,36 @@ drill_compare_loading() {
 		{ cat "$dir/compare-loading"; return 1; }
 }
 
+# On a slow host a file's tab never shows the whole file ahead of the comparison asked of it, which
+# reads as a file with no changes: the loading page is up until it is in, for a file open already
+# too, and one that does not come gives the file back as it was. The second launch restores one.
+drill_compare_waiting() {
+	lines() { awk -v at="$1" 'BEGIN { for (i = 1; i <= 80; i++) print (i % at ? "Line " i : "Changed " i) ".\n" }'; }
+	commit() { git -C "$vault" -c user.name=drill -c user.email=drill@invalid -c commit.gpgsign=false commit -qam "$1"; }
+	notebook() { printf '{"cells": [{"cell_type": "markdown", "id": "a", "metadata": {}, "source": ["%s"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}' "$1"; }
+	git -C "$vault" init -qb main
+	for file in long other staged reading conflict plain; do lines 1000 >"$vault/$file.md"; done
+	notebook A >"$vault/nb.ipynb"
+	git -C "$vault" add .
+	commit one
+	git -C "$vault" switch -qc side
+	echo "# Side" >"$vault/conflict.md"
+	commit side
+	git -C "$vault" switch -q main
+	echo "# Main" >"$vault/conflict.md"
+	commit two
+	git -C "$vault" -c user.name=drill -c user.email=drill@invalid merge -q side >/dev/null 2>&1 || true
+	for file in long other staged reading; do lines 30 >"$vault/$file.md"; done
+	notebook B >"$vault/nb.ipynb"
+	launch 90 ACCENT_BENCH_COMPARE=waiting:first >"$dir/compare-waiting"
+	launch 60 ACCENT_BENCH_SLOW_READ=800 ACCENT_BENCH_COMPARE=waiting:back >>"$dir/compare-waiting"
+	export HOME="$dir/home" SHELL=/bin/sh
+	mkdir "$HOME"
+	ACCENT_BENCH_COMPARE=waiting:loose timeout 60 "$accent" --terminal "$vault" >>"$dir/compare-waiting"
+	fuser -k "$TMPDIR/accent-$(id -u)/hold-3.lock" >/dev/null 2>&1 || true
+	expect compare-waiting
+}
+
 # A view let go of while a window still has it as its focus, as a window keeps one that left it
 # until its next frame: told it lost the keyboard after that, it has to be whole still (a GTK
 # critical otherwise, which `compare_loading` met on a slow runner).

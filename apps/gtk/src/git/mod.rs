@@ -88,6 +88,11 @@ const SYNC_ICON: &str = "network-transmit-receive-symbolic";
 /// the wrong resting size and unbounded growth would push the changes and the history off the pane.
 const MESSAGE_MAX_HEIGHT: i32 = 160;
 
+/// Begins a comparison in a file's tab, told the editor's text and how to build it there: builds it
+/// where there is something to show, for a refresh to reach, and answers whether it did
+/// ([`Panel::show`]).
+pub type Begin = Box<dyn FnOnce(&str, Box<dyn FnOnce() -> Rc<Compare> + '_>) -> bool>;
+
 /// What the pane needs from the window, as closures rather than a handle: this module knows
 /// nothing about tabs or the vault tree. Every one of them holds the window weakly, or the pane
 /// would keep a closed window alive for the life of the process.
@@ -107,10 +112,9 @@ pub struct Hooks {
     pub open_diff:
         Box<dyn Fn(&str, &str, &str, (&str, &str), (&str, &str), bool) -> Option<Rc<DiffTab>>>,
     /// Compare a file's working tree with the index, inside the file's own tab: key, the index
-    /// side's title and text, whether a session restore is putting it back, and what to call once
-    /// the comparison exists so a refresh can reach it. That call answers whether the comparison
-    /// is worth keeping; `false` takes it down again ([`Panel::show`]).
-    pub compare_file: Box<dyn Fn(&str, &str, &str, bool, Box<dyn FnOnce(Weak<Compare>) -> bool>)>,
+    /// side's title and text, whether a session restore is putting it back, and what begins the
+    /// comparison once the tab is there.
+    pub compare_file: Box<dyn Fn(&str, &str, &str, bool, Begin)>,
     /// Show a file git left unmerged as a merge, in its own tab: key, the conflict's base, current
     /// and incoming texts, whether it goes into the tab already showing the file rather than the
     /// pane's preview, and what to call once the merge exists so a refresh can reach it.
@@ -356,6 +360,7 @@ impl Panel {
         self.pending.cancel();
         self.pending_ask.take();
         self.compares.forget();
+        self.clicked_past();
         self.state.replace(State {
             head_moved: true,
             ..State::default()
