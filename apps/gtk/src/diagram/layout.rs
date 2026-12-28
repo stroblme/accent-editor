@@ -662,6 +662,7 @@ mod tests {
             ascent: 8.0,
             descent: 2.0,
             items: Vec::new(),
+            tagged: None,
         });
         let (text, spans) = text_of(&runs, |tex, _| (tex != "bad").then(|| formula.clone()));
         assert_eq!(text, "ab\u{FFFC}\n\u{FFFC}\n\\(bad\\)");

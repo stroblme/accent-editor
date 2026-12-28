@@ -162,6 +162,9 @@ pub(crate) struct TableRow {
     /// Only for room (`menv-nonumber`): the gap `\\[…]` asks for, or what keeps two `\hline`s
     /// apart.
     pub spacer: bool,
+    /// The `\tag` at the right edge of a formula's line, in the table `markdown::mtable` makes of
+    /// a tagged formula.
+    pub tag: Option<Node>,
 }
 
 /// An `<mtd>`, its children an implied `mrow`.

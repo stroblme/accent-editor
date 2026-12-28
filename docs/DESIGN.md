@@ -1055,6 +1055,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Those that set the room of their argument or a frame around it mark its group for accent to put an `<mphantom>`, an `<mpadded>` or a framed row in the MathML (`markdown::atoms`), which its own layout and a browser both read.
   A box stands 0.3 em off what it holds, as LaTeX's does, and its rule is 0.06 em thick, as the engine draws every other frame.
   `\mathscr` has the letters of `\mathcal`, since Unicode has one script alphabet for the two, and a `\prescript` inside another shows the formula's source.
+- **amsmath's `\tag` stands at the right edge of the text**, on the baseline of the line it ends, in a display formula and in each row of `align`, `gather` and their like, while the formula stays in the middle as far as the tag leaves it room (`markdown::mtable`).
+  In a list or a quote that is the edge of its text, while a table's cell, a diagram's label and a notebook's LaTeX output, which have no line to go by, set the tag close after the formula.
+  `\tag*` leaves the parentheses out, a tag is text with `$…$` in it, and `\notag` and `\nonumber` do nothing, since nothing is numbered by itself.
+  A tag in an inline formula, in a part of a line or beside another shows the formula's source with a warning, where MathJax drops the one and TeX refuses them all.
 - Code blocks, fences and org src blocks alike, are coloured as the editor colours them.
   A block whose colours are not known yet is coloured once the page is in, the page's first block first and a slice of its colours a turn.
   One of more than 256 lines whose colours are known goes in 64 lines at a time with its colours on, by the batches a page goes in by (below), so none of it shows plain.

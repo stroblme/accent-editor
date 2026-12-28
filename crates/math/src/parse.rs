@@ -2,7 +2,8 @@
 // Peckham (Ophymx)), modified for accent; see crates/math/NOTICE.
 //! MathML to the element tree, for the elements and attributes pulldown-latex 0.8 writes and the
 //! `<mphantom>`, `<mpadded>` and styled `<mrow>` accent-core puts round a `\phantom`, a `\smash`, a
-//! `\mathclap` or a `\boxed` (`markdown::atoms`). pulldown-latex's
+//! `\mathclap` or a `\boxed` (`markdown::atoms`), and the table it makes of a formula with a `\tag`
+//! (`markdown::mtable`). pulldown-latex's
 //! `class` and `style` attributes are read as its `styles.css` and inline CSS mean them; the
 //! line numbers below are in its `src/mathml.rs`.
 //!
@@ -312,6 +313,7 @@ fn parse_table(node: roxmltree::Node, warnings: &mut Vec<String>) -> Node {
         class("menv-align"),
         class("menv-cases"),
     );
+    let tagged = class("menv-tagged");
     let pad = if class("menv-arraylike") { 0.4 } else { 0.0 };
     let all = if class("menv-cells-left") {
         Some(Align::Left)
@@ -335,60 +337,64 @@ fn parse_table(node: roxmltree::Node, warnings: &mut Vec<String>) -> Node {
                 rule_above: false,
                 min_height: None,
                 spacer: false,
+                tag: None,
             };
         }
-        let mut elements = row.children().filter(|c| c.is_element());
+        // A tagged formula's row stands between a column of nothing and the tags'.
+        let cells = || {
+            let cells = row.children().filter(|c| c.is_element());
+            cells.skip(usize::from(tagged))
+        };
+        let tag = cells().find(|c| has_class(*c, "menv-tag"));
+        let cells = || cells().filter(|c| Some(*c) != tag);
+        let mut elements = cells();
         let spacer = matches!(
             (elements.next(), elements.next()),
             (Some(cell), None) if has_class(cell, "menv-nonumber")
         );
-        let cells = row
-            .children()
-            .filter(|c| c.is_element())
-            .enumerate()
-            .map(|(j, cell)| {
-                if cell.tag_name().name() != "mtd" {
-                    warnings.push(format!("<{}> in <mtr>", cell.tag_name().name()));
-                    return plain(parse_node(cell, warnings));
-                }
-                let class = |c| has_class(cell, c);
-                let align = if class("cell-left") {
-                    Align::Left
-                } else if class("cell-right") {
+        let cells = cells().enumerate().map(|(j, cell)| {
+            if cell.tag_name().name() != "mtd" {
+                warnings.push(format!("<{}> in <mtr>", cell.tag_name().name()));
+                return plain(parse_node(cell, warnings));
+            }
+            let class = |c| has_class(cell, c);
+            let align = if class("cell-left") {
+                Align::Left
+            } else if class("cell-right") {
+                Align::Right
+            } else if let Some(all) = all {
+                all
+            } else if alignlike {
+                // nth-child(odd) right, nth-child(even) left.
+                if j % 2 == 0 {
                     Align::Right
-                } else if let Some(all) = all {
-                    all
-                } else if alignlike {
-                    // nth-child(odd) right, nth-child(even) left.
-                    if j % 2 == 0 {
-                        Align::Right
-                    } else {
-                        Align::Left
-                    }
                 } else {
-                    Align::Center
-                };
-                let pad = if class("menv-border-only") {
-                    (0.05, 0.05)
-                } else {
-                    let left = if align_env && j >= 2 && j % 2 == 0 {
-                        1.0
-                    } else {
-                        pad
-                    };
-                    let right = if cases && j == 0 { 1.0 } else { pad };
-                    (left, right)
-                };
-                Cell {
-                    content: Node::Row(parse_children(cell, warnings)),
-                    align,
-                    pad,
-                    rules: (
-                        class("menv-left-solid") || class("menv-left-dashed"),
-                        class("menv-right-solid") || class("menv-right-dashed"),
-                    ),
+                    Align::Left
                 }
-            });
+            } else {
+                Align::Center
+            };
+            let pad = if class("menv-border-only") {
+                (0.05, 0.05)
+            } else {
+                let left = if align_env && j >= 2 && j % 2 == 0 {
+                    1.0
+                } else {
+                    pad
+                };
+                let right = if cases && j == 0 { 1.0 } else { pad };
+                (left, right)
+            };
+            Cell {
+                content: Node::Row(parse_children(cell, warnings)),
+                align,
+                pad,
+                rules: (
+                    class("menv-left-solid") || class("menv-left-dashed"),
+                    class("menv-right-solid") || class("menv-right-dashed"),
+                ),
+            }
+        });
         TableRow {
             cells: cells.collect(),
             rule_above: has_class(row, "menv-hline") || has_class(row, "menv-hdashline"),
@@ -396,6 +402,7 @@ fn parse_table(node: roxmltree::Node, warnings: &mut Vec<String>) -> Node {
                 .find(|(p, _)| *p == "height")
                 .and_then(|(_, v)| parse_length(v)),
             spacer,
+            tag: tag.map(|c| Node::Row(parse_children(c, warnings))),
         }
     });
     let mut rows: Vec<TableRow> = rows.collect();

@@ -231,6 +231,36 @@ fn multline_steps_its_lines() {
     assert!((xf + f - l.width).abs() < 0.01, "{g:?}");
 }
 
+/// A formula's tags end where its line does, each on the baseline of its row, and the rest stands
+/// in the middle, or as near it as the tags leave room.
+#[test]
+fn tags_stand_at_the_lines_end() {
+    let l = laid(
+        r"\begin{align} a &= b \tag{1} \\ c &= d \\ e &= f \tag{22} \end{align}",
+        true,
+    );
+    let (body, tag) = (l.tagged.unwrap().0, laid(r"\text{(22)}", false).width);
+    assert!((l.width - body - 0.8 * 16.0 - tag).abs() < 0.01, "{l:?}");
+    assert_eq!(l.across(l.width), None);
+    let ends = |l: &Layout, c: &str| match l
+        .items
+        .iter()
+        .rfind(|i| matches!(i, Item::Glyph { text, .. } if **text == *c))
+    {
+        Some(&Item::Glyph { x, y, .. }) => (x, y),
+        other => panic!("{other:?}"),
+    };
+    for (width, start) in [(400.0, (400.0 - body) / 2.0), (l.width + 1.0, 1.0)] {
+        let wide = l.across(width).unwrap();
+        let (one, two) = (ends(&wide, "1"), ends(&wide, "2"));
+        assert!(sane(&wide) && wide.width == width);
+        assert_eq!((ends(&wide, "𝑏").1, ends(&wide, "𝑓").1), (one.1, two.1));
+        let paren = laid(r"\text{)}", false).width;
+        assert!((ends(&wide, ")").0 + paren - width).abs() < 0.01);
+        assert!((ends(&wide, "𝑎").0 - ends(&l, "𝑎").0 - start).abs() < 0.01);
+    }
+}
+
 /// Two `\hline`s are 0.1 em apart, the row between them for room only.
 #[test]
 fn a_doubled_hline_is_two_close_rules() {

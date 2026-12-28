@@ -84,9 +84,112 @@ pub(super) fn styled(mathml: String) -> String {
     out + rest
 }
 
+/// What starts the group a `\tag` is, a height no formula asks for, as TeX and in the MathML.
+pub(super) const TAG: &str = "\\Space{0em}{-8191em}{-1em}";
+const MARK: &str = "<mspace width=\"0em\" height=\"-8191em\" depth=\"-1em\" />";
+
+/// Why a formula whose tag is not at the end of a line of its own fails.
+pub(super) const UNTAGGED: &str = "a \\tag stands once in a line of a display formula";
+
+/// `mathml` with each `\tag` at the right edge of the page's text, its line in the middle: the
+/// formula, or the table it is, becomes a table as wide as the text, a column before it and one of
+/// the tags after it sharing what it leaves. `None` where a tag stands in an inline formula, in a
+/// part of a line, beside another, or in a line of a `multline` but the last, where TeX has it.
+pub(super) fn tagged(mathml: String) -> Option<String> {
+    if !mathml.contains(MARK) {
+        return Some(mathml);
+    }
+    let (math, all, _) = element(&mathml)?;
+    let table = element(all).filter(|(tag, rows, rest)| {
+        let lines = tag.starts_with("mtable") && !tag.contains("menv-arraylike");
+        lines && rest.is_empty() && rows.contains(MARK)
+    });
+    let mut lines = String::new();
+    let mut line = |row: &str, cells: &str, tag: &str| {
+        let side = "style=\"width:50%;padding:0";
+        lines += &format!("<{row}><mtd {side};\"></mtd>{cells}");
+        if !tag.is_empty() {
+            lines += &format!("<mtd class=\"menv-tag\" {side} 0 0 0.8em;{RIGHT}\">{tag}</mtd>");
+        }
+        lines += "</mtr>";
+    };
+    let mut class = "";
+    if let Some((table, mut rows, _)) = table {
+        class = table.split('"').nth(1).unwrap_or_default();
+        while let Some((row, cells, rest)) = element(rows) {
+            let (cells, tag) = untag(cells)?;
+            if class.contains("menv-multline") && !tag.is_empty() && !rest.is_empty() {
+                return None;
+            }
+            line(row, &cells, &tag);
+            rows = rest;
+        }
+    } else {
+        let (body, tag) = untag(all)?;
+        let body = format!("<mrow displaystyle=\"true\">{body}</mrow>");
+        line(
+            "mtr",
+            &format!("<mtd style=\"padding:0;\">{body}</mtd>"),
+            &tag,
+        );
+    }
+    math.contains("block").then(|| {
+        format!(
+            "<{math} style=\"container-type:inline-size;\"><mtable class=\"menv-tagged {class}\" \
+             style=\"width:100cqw;\">{lines}</mtable></math>"
+        )
+    })
+}
+
+/// `line` without its tag, and the tag, empty where it has none; `None` where that stands in
+/// anything but a cell and groups, or is not the only one.
+fn untag(line: &str) -> Option<(String, String)> {
+    let Some(mark) = line.find(MARK) else {
+        return Some((line.to_string(), String::new()));
+    };
+    let start = line[..mark].rfind('<')?;
+    let (row, tag, rest) = element(&line[start..])?;
+    let tag = format!("<{row}>{}</mrow>", tag.strip_prefix(MARK)?);
+    let mut open = Vec::new();
+    for piece in line[..start].split('<').skip(1) {
+        let name = piece.split('>').next()?;
+        match name.strip_prefix('/') {
+            Some(_) => drop(open.pop()),
+            None if !name.ends_with('/') => open.push(name),
+            None => {}
+        }
+    }
+    let line = format!("{}{rest}", &line[..start]);
+    let alone = open
+        .iter()
+        .all(|n| n.starts_with("mrow") || n.starts_with("mtd"));
+    (alone && !line.contains(MARK) && !tag.contains(MARK)).then_some((line, tag))
+}
+
+/// The element `xml` starts with: its tag, what it holds, and what follows it.
+fn element(xml: &str) -> Option<(&str, &str, &str)> {
+    let (tag, inner) = xml.strip_prefix('<')?.split_once('>')?;
+    let name = tag.split(' ').next()?;
+    let mut depth = 0;
+    for (at, _) in inner.match_indices('<') {
+        let next = &inner[at + 1..];
+        let closes = next.starts_with('/');
+        let Some(after) = next[usize::from(closes)..].strip_prefix(name) else {
+            continue;
+        };
+        match closes {
+            true if depth == 0 => return Some((tag, &inner[..at], after.strip_prefix('>')?)),
+            true => depth -= 1,
+            // `<mtable>` starts as `<mtd>` does not, but no name starts another's here.
+            false => depth += 1,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::markdown::mathml;
+    use crate::markdown::{math_errors, mathml};
 
     /// Each cell holds its own side and space, a row that has a height keeping it in its one
     /// `style`, and a table inside a cell counts its own.
@@ -119,6 +222,51 @@ mod tests {
         assert!(ruled.contains("border-top") && ruled.contains("border-right"));
         for tag in ruled.split('<') {
             assert!(tag.matches("style=").count() < 2, "{tag}");
+        }
+    }
+
+    /// A tag stands in the last cell of its line, whatever group it is written in, and one with no
+    /// line to end shows the formula's source and says why.
+    #[test]
+    fn a_tag_ends_its_line() {
+        let tags = |tex: &str| -> Vec<bool> {
+            let math = mathml(tex, true, &Default::default()).expect(tex);
+            assert!(!math.contains("8191em"), "{tex}");
+            let rows = math.split("</mtr>").filter(|r| r.contains("width:50%"));
+            rows.map(|r| r.contains("menv-tag\"")).collect()
+        };
+        for (tex, want) in [
+            (r"x \tag{1}", &[true][..]),
+            (r"\left( \color{red} x \tag*{$\ast$ a} \right)", &[true]),
+            (
+                r"\begin{align} a &= b \tag{1} \\ c \nonumber \\ \tag{2} d &= e \end{align}",
+                &[true, false, true],
+            ),
+            (
+                r"\begin{multline} a \\ b \tag{1} \end{multline}",
+                &[false, true],
+            ),
+        ] {
+            assert_eq!(tags(tex), want, "{tex}");
+        }
+        let plain = |tex| mathml(tex, true, &Default::default()).unwrap();
+        let whole = plain(r"\begin{aligned} a \\ b \end{aligned} \tag{1}");
+        assert_eq!(whole.matches("menv-tag\"").count(), 1);
+        assert!(whole.ends_with("<mrow><mtext>(1)</mtext></mrow></mtd></mtr></mtable></math>"));
+        assert_eq!(plain(r"a \notag + \nonumber b"), plain("a + b"));
+        for bad in [
+            r"$x \tag{1}$",
+            r"$$x \tag{1} \tag{2}$$",
+            r"$$\frac{x \tag{1}}{2}$$",
+            r"$$\begin{matrix} x \tag{1} \end{matrix}$$",
+            r"$$\begin{multline} a \tag{1} \\ b \end{multline}$$",
+        ] {
+            let errors = math_errors(bad, &Default::default());
+            assert_eq!(errors.len(), 1, "{bad}");
+            assert_eq!(errors[0].1, super::UNTAGGED, "{bad}");
+        }
+        for bad in [r"$$x \tag{\ref{a}}$$", r"$$x \tag{$a}$$"] {
+            assert_eq!(math_errors(bad, &Default::default()).len(), 1, "{bad}");
         }
     }
 }

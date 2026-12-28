@@ -55,27 +55,26 @@ pub fn math_errors(text: &str, macros: &Macros) -> (Errors, Errors) {
     }
     let mut page = read(text);
     page.define_notes();
-    let formulas: Vec<(Range<usize>, &str)> = (page.nodes.iter())
+    let formulas: Vec<(Range<usize>, &str, bool)> = (page.nodes.iter())
         .filter_map(|(node, bytes)| match node {
-            Node::Math { tex, .. }
-            | Node::Event(Event::InlineMath(tex) | Event::DisplayMath(tex)) => {
-                Some((bytes.clone(), &**tex))
-            }
+            Node::Math { tex, display, .. } => Some((bytes.clone(), &**tex, *display)),
+            Node::Event(Event::InlineMath(tex)) => Some((bytes.clone(), &**tex, false)),
+            Node::Event(Event::DisplayMath(tex)) => Some((bytes.clone(), &**tex, true)),
             _ => None,
         })
         .collect();
     let header = page.header.iter().map(|v| &text[v.clone()]);
-    let read = macros.with(header.chain(formulas.iter().map(|(_, tex)| *tex)));
+    let read = macros.with(header.chain(formulas.iter().map(|(_, tex, _)| *tex)));
     let header = (page.header.iter())
         .flat_map(|v| {
             definitions(&text[v.clone()])
                 .into_iter()
                 .map(|(r, _)| v.start + r.start..v.start + r.end)
         })
-        .filter_map(|r| Some((r.clone(), math_error(&text[r], macros)?)))
+        .filter_map(|r| Some((r.clone(), math_error(&text[r], false, macros)?)))
         .collect();
     let mut formulas: Vec<_> = (formulas.into_iter())
-        .filter_map(|(r, tex)| Some((r, math_error(tex, &read)?)))
+        .filter_map(|(r, tex, display)| Some((r, math_error(tex, display, &read)?)))
         .collect();
     formulas.sort_by_key(|(r, _)| r.start);
     (formulas, header)

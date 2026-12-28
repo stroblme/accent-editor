@@ -4,7 +4,7 @@
 
 use super::atoms::{Macros, atoms, roomed};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
-use super::mtable::styled;
+use super::mtable;
 use super::options;
 use super::page::{Asked, Block, Footnote, Node, Side, footnotes, html_page, is_plate};
 use super::uri::outside_href;
@@ -98,7 +98,7 @@ pub fn mathml(src: &str, display: bool, macros: &Macros) -> Option<String> {
         },
     )
     .ok()?;
-    Some(roomed(styled(well_formed(&out))))
+    Some(roomed(mtable::tagged(mtable::styled(well_formed(&out)))?))
 }
 
 /// pulldown-latex 0.8's MathML repaired for an XML parser (ISSUES.md): a space before `minsize`,
@@ -140,7 +140,10 @@ pub fn math_errors(text: &str, macros: &Macros) -> Vec<(Range<usize>, String)> {
     let page = macros.with(formulas.iter().map(|(_, src)| &**src));
     formulas
         .into_iter()
-        .filter_map(|(r, src)| Some((r, math_error(&src, &page)?)))
+        .filter_map(|(r, src)| {
+            let display = text[r.clone()].starts_with("$$");
+            Some((r, math_error(&src, display, &page)?))
+        })
         .collect()
 }
 
@@ -156,9 +159,16 @@ pub(crate) fn formulas_in(text: &str) -> Vec<(Range<usize>, pulldown_cmark::CowS
 }
 
 /// Why the formula `tex` does not render after `macros`, or `None` where it does.
-pub(crate) fn math_error(tex: &str, macros: &Macros) -> Option<String> {
+pub(crate) fn math_error(tex: &str, display: bool, macros: &Macros) -> Option<String> {
     let err = match atoms(tex, macros) {
-        Ok(tex) => latex(&tex, &Storage::new()).err()?,
+        Ok(read) => match latex(&read, &Storage::new()) {
+            Err(err) => err,
+            // Whether a tag has a line to stand at the edge of, its MathML alone tells.
+            Ok(_) if read.contains(mtable::TAG) && mathml(tex, display, macros).is_none() => {
+                return Some(mtable::UNTAGGED.to_string());
+            }
+            Ok(_) => return None,
+        },
         Err(reason) => return Some(reason.to_string()),
     };
     // Its `Display` draws the offending text with carets under it; the source is the reason

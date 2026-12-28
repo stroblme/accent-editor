@@ -280,7 +280,7 @@ pub(super) fn resize(page: &Page) {
         let Some(grid) = table.grid() else { continue };
         for (label, formulas) in grid.imp().formulas.borrow().iter() {
             for formula in formulas {
-                formula.lay(page);
+                formula.lay(page, None);
             }
             paint(label, formulas, painted(label));
         }

@@ -1130,6 +1130,7 @@ mod tests {
             (r"\ce{\alpha ->[$", "$]}"),
             (r"\ce{H^{$", "$}}"),
             (r"\ce{A ->[$", "$][$x$]?}"),
+            (r"\tag{$", "$}"),
         ] {
             assert_eq!(read(&nest(open, 100_000, close)), None, "{open}");
             // Past what doubling at each level could finish.

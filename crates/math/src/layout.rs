@@ -21,6 +21,26 @@ pub struct Layout {
     pub descent: f32,
     /// In painter's order: a background comes before what it is behind.
     pub items: Vec<Item>,
+    /// With a `\tag`, how wide the formula is without its tags, and the first of `items` that is
+    /// one's.
+    pub tagged: Option<(f32, usize)>,
+}
+
+impl Layout {
+    /// A tagged formula across a line `width` wide: its tags at the line's right edge and the
+    /// rest in the line's middle, or as near it as the tags leave room. `None` for one without a
+    /// tag, or wider than the line.
+    pub fn across(&self, width: f32) -> Option<Layout> {
+        let (body, tags) = self.tagged?;
+        let room = Some(width - self.width).filter(|room| *room > 0.0)?;
+        let mut across = self.clone();
+        across.width = width;
+        for (i, item) in across.items.iter_mut().enumerate() {
+            let middle = room.min((width - body) / 2.0);
+            item.translate(if i < tags { middle } else { room }, 0.0);
+        }
+        Some(across)
+    }
 }
 
 /// One thing to draw. `color: None` is the text colour around the formula.
@@ -99,14 +119,39 @@ fn script_factor(font: &MathFont, script_level: u8) -> f32 {
 pub fn layout(root: &MathRoot, font: &MathFont, size: f32) -> Layout {
     // A block formula starts in display style, an inline one in text style.
     let ctx = Ctx::derive(font, size, 0, root.display, false, None);
-    let b = layout_row(&ctx, &root.children);
+    let (b, tagged) = match &root.children[..] {
+        [Node::Table(rows)] if rows.iter().any(|r| r.tag.is_some()) => layout_tagged(&ctx, rows),
+        children => (layout_row(&ctx, children), None),
+    };
     Layout {
         // Negative space (`\!`) can pull a row narrower than nothing.
         width: b.width.max(0.0),
         ascent: b.ascent,
         descent: b.descent,
         items: b.items,
+        tagged,
     }
+}
+
+/// The formula `rows` are and after it, 0.8 em off, its tags, each on its row's baseline and
+/// their right edges in line, with what [`Layout::across`] sets it by.
+fn layout_tagged(ctx: &Ctx, rows: &[TableRow]) -> (MathBox, Option<(f32, usize)>) {
+    let (mut b, baselines) = layout_rows(ctx, rows);
+    let body = (b.width, b.items.len());
+    let tags: Vec<_> = (rows.iter().zip(baselines))
+        .filter_map(|(row, y)| Some((layout_node(ctx, row.tag.as_ref()?), y)))
+        .collect();
+    b.width += 0.8 * ctx.size + tags.iter().map(|(tag, _)| tag.width).fold(0.0, f32::max);
+    for (tag, y) in tags {
+        b.ascent = b.ascent.max(tag.ascent - y);
+        b.descent = b.descent.max(tag.descent + y);
+        let x = b.width - tag.width;
+        b.items.extend(tag.items.into_iter().map(|mut item| {
+            item.translate(x, y);
+            item
+        }));
+    }
+    (b, Some(body))
 }
 
 /// The state passed down the tree: MathML Core's math-style, math-depth and cramped, and the
@@ -449,6 +494,11 @@ fn layout_bar(ctx: &Ctx, base: &Node, under: bool) -> MathBox {
 /// as MathML Core has them; the space beside them, their alignment and the rules are what
 /// pulldown-latex's classes ask (`parse_table`).
 fn layout_table(ctx: &Ctx, rows: &[TableRow]) -> MathBox {
+    layout_rows(ctx, rows).0
+}
+
+/// [`layout_table`], with each row's baseline.
+fn layout_rows(ctx: &Ctx, rows: &[TableRow]) -> (MathBox, Vec<f32>) {
     let cell_ctx = ctx.styled_child(&StyleOverrides {
         display_style: Some(false),
         ..StyleOverrides::default()
@@ -515,8 +565,10 @@ fn layout_table(ctx: &Ctx, rows: &[TableRow]) -> MathBox {
         color: ctx.color,
     };
     let mut top = -out.ascent;
+    let mut baselines = Vec::with_capacity(rows.len());
     for ((row, cells), (ascent, descent)) in rows.iter().zip(cells).zip(extents) {
         let (baseline, bottom) = (top + ascent, top + ascent + descent);
+        baselines.push(baseline);
         if row.rule_above {
             out.items.push(line(0.0, top, total_width, rule));
         }
@@ -544,7 +596,7 @@ fn layout_table(ctx: &Ctx, rows: &[TableRow]) -> MathBox {
         }
         top = bottom;
     }
-    out
+    (out, baselines)
 }
 
 const RADICAL_CHAR: char = '\u{221A}';

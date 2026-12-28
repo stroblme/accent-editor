@@ -673,6 +673,7 @@ mod tests {
                 ascent,
                 descent,
                 items,
+                tagged: None,
             }))
         };
         let mut kept = Kept::default();

@@ -18,7 +18,7 @@
 //! ([`packages`]). A command that sets the room its argument takes, `\phantom` say, is marked for
 //! [`roomed`] to put its elements in the MathML.
 
-use super::packages;
+use super::{mtable, packages};
 use pulldown_latex::event::{Content, DelimiterType, Event, ScriptType, Visual};
 use pulldown_latex::{Parser, Storage};
 use std::borrow::Cow;
@@ -298,6 +298,9 @@ pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &
         "phantom",
         "\\smash",
         "\\prescript",
+        "\\tag",
+        "\\notag",
+        "\\nonumber",
     ];
     let packaged = packages::used(&tex);
     if !packaged && !commands.iter().any(|c| tex.contains(c)) {
@@ -716,6 +719,23 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
             let tex = format!("{{}}{room}{{\\vphantom{{{base}}}}}{ink}{{{base}}}");
             Some((rewrite(&tex), rest))
         }
+        // amsmath's tag, text with formulas in it, marked for [`mtable::tagged`].
+        "tag" => {
+            let (star, after) = star(after);
+            let (arg, rest) = argument(after)?;
+            let label = if star { arg } else { &format!("({arg})") };
+            let mut tex = format!("{{{}", mtable::TAG);
+            for (i, piece) in label.split('$').enumerate() {
+                match i % 2 {
+                    0 if piece.contains(['\\', '{', '}']) => return None,
+                    0 => tex += &format!("\\text{{{piece}}}"),
+                    _ => tex += &format!("{{{}}}", rewrite(piece)),
+                }
+            }
+            (label.matches('$').count() % 2 == 0).then(|| (tex + "}", rest))
+        }
+        // No line is numbered, so there is no number to leave out.
+        "notag" | "nonumber" => Some((" ".to_string(), after)),
         "text" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" => {
             let (arg, rest) = argument(after)?;
             Some((packages::text(name, arg)?, rest))

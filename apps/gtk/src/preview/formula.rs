@@ -31,7 +31,8 @@ const OBJECT: char = '\u{fffc}';
 pub(super) fn insert(w: &mut Writer, tex: &str, mathml: &str, display: bool) {
     let source = source(tex, display);
     let page = w.page;
-    let Some(formula) = Formula::new(page, tex, mathml, display) else {
+    let line = (w.cell().is_none()).then(|| line_width(page, &w.tags));
+    let Some(formula) = Formula::new(page, line, tex, mathml, display) else {
         w.push(&page.tags.math);
         w.text(&source);
         w.pop();
@@ -64,6 +65,27 @@ fn source(tex: &str, display: bool) -> String {
     }
 }
 
+/// How wide a display formula's line is under `tags`: the text's width less what a list, a quote
+/// or a callout sets it in by, whose margins stand for the view's or, accumulative, beside them.
+fn line_width(page: &Page, tags: &[gtk::TextTag]) -> f32 {
+    let view = [page.view.left_margin(), page.view.right_margin()];
+    let ([mut left, mut right], mut inset) = (view, 0);
+    let mut tags = tags.to_vec();
+    tags.sort_by_key(gtk::TextTag::priority);
+    for tag in tags {
+        match tag.is_accumulative_margin() {
+            true => inset += tag.left_margin(),
+            false if tag.is_left_margin_set() => left = tag.left_margin(),
+            false => {}
+        }
+        if tag.is_right_margin_set() {
+            right = tag.right_margin();
+        }
+    }
+    let set_in = left + inset + right - view[0] - view[1];
+    (page.text_width() - set_in).max(1) as f32
+}
+
 /// Every formula laid out again for the zoom and the text's width, lowered anew where its
 /// descent changed.
 pub(super) fn resize(page: &Page) {
@@ -82,7 +104,8 @@ pub(super) fn resize(page: &Page) {
             continue;
         };
         let before = formula.descent();
-        if formula.lay(page) != Some(true) {
+        let line = line_width(page, &start.tags());
+        if formula.lay(page, Some(line)) != Some(true) {
             continue;
         }
         let after = formula.descent();
@@ -171,32 +194,42 @@ fn caps(page: &Page) -> f32 {
 }
 
 impl Formula {
-    fn new(page: &Page, tex: &str, mathml: &str, display: bool) -> Option<Formula> {
+    fn new(
+        page: &Page,
+        line: Option<f32>,
+        tex: &str,
+        mathml: &str,
+        display: bool,
+    ) -> Option<Formula> {
         let formula: Formula = glib::Object::new();
         let imp = formula.imp();
         let _ = imp.tex.set(tex.to_string());
         let _ = imp.mathml.set(mathml.to_string());
         imp.display.set(display);
         let _ = imp.ink.set(page.ink.clone());
-        formula.lay(page).map(|_| formula)
+        formula.lay(page, line).map(|_| formula)
     }
 
-    /// Lay it out for the zoom and, a display formula, the text's width; whether that changed
-    /// its size, `None` where it does not lay out.
-    pub(super) fn lay(&self, page: &Page) -> Option<bool> {
+    /// Lay it out for the zoom and, a display formula, for its `line`'s width, at whose right edge
+    /// its tags stand, or in a table's cell, which has no `line`, the text's; whether that
+    /// changed its size, `None` where it does not lay out.
+    pub(super) fn lay(&self, page: &Page, line: Option<f32>) -> Option<bool> {
         let imp = self.imp();
         let mathml = imp.mathml.get()?;
         let display = imp.display.get();
         let size = inline_px(page) * if display { DISPLAY } else { 1.0 };
         let laid = crate::math::formula_of(&page.view, mathml, display, size)?;
-        let width = page.text_width() as f32;
+        let across = line.and_then(|line| laid.across(line));
+        let laid = across.map_or(laid, Rc::new);
+        let width = line.unwrap_or(page.text_width() as f32);
         let shrink = match display && laid.width > width {
             true => width / laid.width,
             false => 1.0,
         };
-        let changed = (imp.size.replace(size), imp.shrink.replace(shrink)) != (size, shrink);
-        imp.layout.replace(Some(laid));
-        Some(changed)
+        let wide = laid.width;
+        let was = (imp.size.replace(size), imp.shrink.replace(shrink));
+        let before = imp.layout.replace(Some(laid));
+        Some(was != (size, shrink) || before.is_none_or(|f| f.width != wide))
     }
 
     /// The markdown it stands for.
