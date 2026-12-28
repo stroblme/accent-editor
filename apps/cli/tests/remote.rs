@@ -643,6 +643,7 @@ fn a_remote_vault_connects_indexes_and_answers() {
         let launch = Launch {
             program: "demo.py".to_string(),
             language: "python3".to_string(),
+            test: None,
             breakpoints: vec![("demo.py".to_string(), vec![Breakpoint::at(1)])],
             exceptions: Vec::new(),
         };

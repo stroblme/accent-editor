@@ -131,6 +131,51 @@ mod tests {
 /// class's `:`, `extends` and `implements`, a Python class's bases. A lifetime, a negative or
 /// inherent `impl`, a `where` clause, a constructor's parameters and a C enum's stored type
 /// are none.
+/// What Debug starts with the caret there.
+#[test]
+fn the_rust_test_a_line_is_in() {
+    let text = r##"fn double(x: i32) -> i32 { x * 2 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Says { nothing.
+    #[test]
+    #[should_panic(expected = "}")]
+    fn doubles() {
+        fn four() -> i32 { 4 }
+        assert_eq!(double(2), four());
+    }
+
+    fn helper() {}
+
+    mod slow {
+        #[tokio::test(flavor = "multi_thread")]
+        async fn waits() {}
+    }
+}
+"##;
+    let at = |of: &str| {
+        let line = text.lines().position(|line| line.contains(of)).unwrap();
+        rust_test(text, line as u32)
+    };
+    assert_eq!(at("fn double("), None);
+    assert_eq!(at("use super"), None);
+    for line in [
+        "#[test]",
+        "#[should_panic",
+        "fn doubles",
+        "fn four",
+        "assert_eq",
+    ] {
+        assert_eq!(at(line).as_deref(), Some("tests::doubles"), "{line}");
+    }
+    assert_eq!(at("fn helper"), None);
+    assert_eq!(at("#[tokio").as_deref(), Some("tests::slow::waits"));
+    assert_eq!(at("async fn").as_deref(), Some("tests::slow::waits"));
+}
+
 #[test]
 fn supertypes_are_rows_of_their_own() {
     let impls = |lang, text: &str| -> Vec<(String, String)> {

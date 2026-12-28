@@ -37,43 +37,69 @@ struct Target {
 }
 
 impl Target {
-    /// Cargo's flag for a target that runs, `None` for a library, a bench and a build script.
-    fn flag(&self) -> Option<String> {
-        let kind = self.kind.first()?;
-        matches!(kind.as_str(), "bin" | "example" | "test").then(|| format!("--{kind}"))
+    /// The arguments that name it to cargo, none for a bench and a build script.
+    fn select(&self) -> Vec<String> {
+        match self.kind[0].as_str() {
+            kind @ ("bin" | "example" | "test") => vec![format!("--{kind}"), self.name.clone()],
+            "bench" | "custom-build" => Vec::new(),
+            _ => vec!["--lib".to_string()],
+        }
+    }
+
+    fn is(&self, kind: &str) -> bool {
+        self.kind[0] == kind
+    }
+
+    /// The path `file`'s module has in the crate this is the root of, as its tests are named by:
+    /// `code::reach::` for `src/code/reach.rs`, `None` for one outside its folder.
+    fn module(&self, file: &Path) -> Option<String> {
+        if self.src_path == file {
+            return Some(String::new());
+        }
+        let path = file.strip_prefix(self.src_path.parent()?).ok()?;
+        let path = path.with_extension("");
+        let names = path.iter().filter(|name| *name != "mod");
+        Some(names.map(|name| format!("{}::", name.display())).collect())
     }
 }
 
 /// A program of a package: the command cargo runs it by, `run` or `test`, the arguments that name
-/// it there, and the folder it runs in, the workspace's as the reader's own `cargo run` there or
-/// the package's, where cargo runs tests.
+/// it there, the test to run of it, and the folder it runs in, the workspace's as the reader's own
+/// `cargo run` there or the package's, where cargo runs tests.
 struct Program {
     command: &'static str,
+    package: String,
     select: Vec<String>,
+    test: Option<String>,
     cwd: PathBuf,
     target_directory: PathBuf,
 }
 
-/// The program of `package` that `file` belongs to: its own where cargo names it, else that of
-/// the folder it is in (`examples/show/main.rs`), else the only one, or the one `cargo run`
-/// takes.
-fn target<'a>(package: &'a Package, file: &Path) -> Result<&'a Target> {
-    let own = package.targets.iter().filter(|t| t.flag().is_some());
-    if let Some(target) = own.clone().find(|t| t.src_path == file) {
-        return Ok(target);
-    }
+/// The target of `package` that `file` is part of and of no other: its own where cargo names it,
+/// else that of the folder it is in (`examples/show/main.rs`).
+fn own<'a>(package: &'a Package, file: &Path) -> Option<&'a Target> {
+    let targets = || package.targets.iter().filter(|t| !t.select().is_empty());
     let source = package.manifest_path.with_file_name("src");
-    let folder = own.clone().find(|t| {
+    let folder = |t: &&Target| {
         let folder = t
             .src_path
             .parent()
             .filter(|_| t.src_path.ends_with("main.rs"));
         folder.is_some_and(|folder| folder != source && file.starts_with(folder))
-    });
-    if let Some(target) = folder {
+    };
+    targets()
+        .find(|t| t.src_path == file)
+        .or_else(|| targets().find(folder))
+}
+
+/// The program of `package` that `file` belongs to: its [own](own), else the only one, or the one
+/// `cargo run` takes.
+fn target<'a>(package: &'a Package, file: &Path) -> Result<&'a Target> {
+    let runs = |t: &&Target| t.is("bin") || t.is("example") || t.is("test");
+    if let Some(target) = own(package, file).filter(runs) {
         return Ok(target);
     }
-    let programs: Vec<&Target> = own.filter(|t| t.kind[0] == "bin").collect();
+    let programs: Vec<&Target> = package.targets.iter().filter(|t| t.is("bin")).collect();
     let default = |t: &&&Target| package.default_run.as_ref() == Some(&t.name);
     let name = &package.name;
     match (&programs[..], programs.iter().find(default)) {
@@ -85,6 +111,24 @@ fn target<'a>(package: &'a Package, file: &Path) -> Result<&'a Target> {
             "{name} has several programs. Open the one to debug and start it there"
         ))),
     }
+}
+
+/// The targets of `package` that may hold a test of `file`, each with the module it would be in:
+/// its [own](own), else the library and then the programs it can be a module of.
+fn tested<'a>(package: &'a Package, file: &Path) -> Vec<(&'a Target, String)> {
+    let targets: Vec<&Target> = match own(package, file) {
+        Some(own) => vec![own],
+        None => {
+            let modules = package.targets.iter();
+            let mut modules: Vec<_> = modules
+                .filter(|t| t.is("bin") || t.select() == ["--lib"])
+                .collect();
+            modules.sort_by_key(|t| t.is("bin"));
+            modules
+        }
+    };
+    let targets = targets.into_iter();
+    targets.filter_map(|t| Some((t, t.module(file)?))).collect()
 }
 
 /// A command of the toolchain cargo comes with, in `dir`, whose own it may be. Looked for in the
@@ -157,77 +201,138 @@ async fn answer(command: Command) -> Result<String> {
     Err(Error::Language(why.unwrap_or("it failed").to_string()))
 }
 
-/// The program `file` belongs to, as cargo reads the package it is in.
-async fn program(file: &Path) -> Result<Program> {
+/// The program `file` belongs to, as cargo reads the package it is in, or with `test` each that
+/// may hold that test of the file.
+async fn programs(file: &Path, test: Option<&str>) -> Result<Vec<Program>> {
     let folder = file.parent().unwrap_or(file);
     let mut metadata = tool("cargo", folder)?;
     metadata.args(["metadata", "--no-deps", "--format-version", "1"]);
     let metadata: Metadata = serde_json::from_str(&answer(metadata).await?)
         .map_err(|e| Error::Language(format!("cannot read what cargo says: {e}")))?;
-    let inside = |p: &&Package| {
-        p.manifest_path
-            .parent()
-            .is_some_and(|dir| file.starts_with(dir))
-    };
-    let package = metadata
-        .packages
-        .iter()
-        .filter(inside)
-        .max_by_key(|p| p.manifest_path.components().count())
+    let packages = metadata.packages.iter().filter_map(|p| {
+        let folder = p.manifest_path.parent()?;
+        file.starts_with(folder).then_some((p, folder))
+    });
+    let (package, folder) = packages
+        .max_by_key(|(_, folder)| folder.components().count())
         .ok_or_else(|| Error::Language("no package of the workspace holds this file".into()))?;
-    let target = target(package, file)?;
-    let (command, cwd) = match (target.kind[0].as_str(), package.manifest_path.parent()) {
-        ("test", Some(folder)) => ("test", folder.to_path_buf()),
-        _ => ("run", metadata.workspace_root),
+    let program = |target: &Target, test: Option<String>| {
+        let (command, cwd) = match target.is("test") || test.is_some() {
+            true => ("test", folder),
+            false => ("run", metadata.workspace_root.as_path()),
+        };
+        Program {
+            command,
+            package: package.name.clone(),
+            select: target.select(),
+            test,
+            cwd: cwd.to_path_buf(),
+            target_directory: metadata.target_directory.clone(),
+        }
     };
-    Ok(Program {
-        command,
-        select: vec![
-            "--package".to_string(),
-            package.name.clone(),
-            target.flag().unwrap_or_default(),
-            target.name.clone(),
-        ],
-        cwd,
-        target_directory: metadata.target_directory,
-    })
+    let Some(test) = test else {
+        return Ok(vec![program(target(package, file)?, None)]);
+    };
+    let tested = tested(package, file).into_iter();
+    let named = tested.map(|(target, module)| program(target, Some(module + test)));
+    Ok(named.collect())
 }
 
-/// How `file`'s program runs without its debugger, and from where: cargo builds it first.
-pub(super) async fn command(file: &Path) -> Result<super::Command> {
-    let program = program(file).await?;
+/// How `file`'s program, or its `test`, runs without its debugger, and from where: cargo builds it
+/// first.
+pub(super) async fn command(file: &Path, test: Option<&str>) -> Result<super::Command> {
+    let programs = programs(file, test).await?;
+    let Some(program) = programs.first() else {
+        return Err(no_test(test));
+    };
     let cargo = tool("cargo", &program.cwd)?;
     let mut args = vec![cargo.as_std().get_program().to_string_lossy().into_owned()];
-    args.push(program.command.to_string());
-    args.extend(program.select);
+    args.extend([program.command, "--package", &program.package].map(String::from));
+    args.extend(programs.iter().flat_map(|p| p.select.clone()));
+    if test.is_some() {
+        args.push("--".to_string());
+        args.extend(programs.iter().filter_map(|p| p.test.clone()));
+        args.extend(ONE.map(String::from));
+    }
     Ok(super::Command {
         args,
         cwd: program.cwd.to_string_lossy().into_owned(),
     })
 }
 
-/// Build the program `file` belongs to, each line cargo says of it to `said`: the arguments
-/// lldb-dap is to launch it with.
-pub(super) async fn build(file: PathBuf, said: impl FnMut(String)) -> Result<Value> {
-    let program = program(&file).await?;
-    let mut build = tool("cargo", &program.cwd)?;
-    match program.command {
-        "test" => build.args(["test", "--no-run"]),
-        _ => build.arg("build"),
-    };
-    build
-        .arg("--message-format=json-render-diagnostics")
-        .args(&program.select);
-    let (succeeded, printed) = run(build, said).await?;
-    // Building a test names the package's programs as well, which it may run.
-    let executable = printed
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| message["profile"]["test"] == (program.command == "test"))
-        .find_map(|message| message["executable"].as_str().map(PathBuf::from));
-    let Some(executable) = executable.filter(|_| succeeded) else {
-        return Err(Error::Language("the build failed".to_string()));
-    };
+/// What a built test program is told beside the names of the tests to run: no others whose names
+/// hold theirs, and what they print shown.
+const ONE: [&str; 2] = ["--exact", "--nocapture"];
+
+fn no_test(test: Option<&str>) -> Error {
+    let test = test.unwrap_or_default();
+    Error::Language(format!("cargo knows no test {test} in this file"))
+}
+
+impl Program {
+    /// Cargo running it with `arguments` of cargo's own.
+    fn cargo(&self, arguments: &[&str]) -> Result<Command> {
+        let mut cargo = tool("cargo", &self.cwd)?;
+        cargo
+            .args(arguments)
+            .args(["--package", &self.package])
+            .args(&self.select);
+        Ok(cargo)
+    }
+
+    /// Build it, each line cargo says of it to `said`: the executable.
+    async fn build(&self, said: impl FnMut(String)) -> Result<PathBuf> {
+        let json = "--message-format=json-render-diagnostics";
+        let (succeeded, printed) = match self.command {
+            "test" => run(self.cargo(&["test", "--no-run", json])?, said).await?,
+            _ => run(self.cargo(&["build", json])?, said).await?,
+        };
+        // Building a test names the package's programs as well, which it may run.
+        let executable = printed
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|message| message["profile"]["test"] == (self.command == "test"))
+            .find_map(|message| message["executable"].as_str().map(PathBuf::from));
+        let built = executable.filter(|_| succeeded);
+        built.ok_or_else(|| Error::Language("the build failed".to_string()))
+    }
+
+    /// The names its built tests list its test under: its own, or a case of it each.
+    async fn named(&self) -> Result<Vec<String>> {
+        let mut list = self.cargo(&["test", "--quiet"])?;
+        list.args(["--", "--list", "--format", "terse"]);
+        let test = self.test.as_deref().unwrap_or_default();
+        let cases = format!("{test}::");
+        let listed = answer(list).await?;
+        let names = listed
+            .lines()
+            .filter_map(|line| line.strip_suffix(": test"));
+        let ours = names.filter(|name| *name == test || name.starts_with(&cases));
+        Ok(ours.map(String::from).collect())
+    }
+}
+
+/// Build the program `file` belongs to, or the one with its `test`, each line cargo says of it to
+/// `said`: the arguments lldb-dap is to launch it with.
+pub(super) async fn build(
+    file: PathBuf,
+    test: Option<String>,
+    mut said: impl FnMut(String),
+) -> Result<Value> {
+    let mut found = None;
+    for program in programs(&file, test.as_deref()).await? {
+        let executable = program.build(&mut said).await?;
+        let mut args = match test {
+            Some(_) => program.named().await?,
+            None => Vec::new(),
+        };
+        if test.is_none() || !args.is_empty() {
+            args.extend(test.iter().flat_map(|_| ONE).map(String::from));
+            found = Some((program, executable, args));
+            break;
+        }
+    }
+    let (program, executable, args) = found.ok_or_else(|| no_test(test.as_deref()))?;
 
     let rustc = async |args: &[&str]| {
         let mut rustc = tool("rustc", &program.cwd)?;
@@ -255,7 +360,7 @@ pub(super) async fn build(file: PathBuf, said: impl FnMut(String)) -> Result<Val
     Ok(json!({
         "name": "accent",
         "program": executable,
-        "args": [],
+        "args": args,
         "cwd": program.cwd,
         "env": environment.unwrap_or_else(|e| {
             tracing::warn!("cargo does not say what it runs {executable:?} with: {e}");
@@ -269,7 +374,7 @@ pub(super) async fn build(file: PathBuf, said: impl FnMut(String)) -> Result<Val
     }))
 }
 
-/// What `cargo run` adds to the environment of `program`, built as `executable`, as `KEY=value`:
+/// What cargo adds to the environment of `program`, built as `executable`, as `KEY=value`:
 /// the package's `CARGO_*`, its build script's variables, `[env]` and where its libraries are.
 /// Cargo itself says it, running `env` in the program's place as the runner of its platform,
 /// `host` where the build names none. The folders commands are looked for in stay the terminal's.
@@ -282,11 +387,8 @@ async fn environment(program: &Program, executable: &Path, host: &str) -> Result
         .filter(|first| first.contains('-'))
         .unwrap_or(host);
     let runner = format!("target.{platform}.runner=[\"sh\", \"-c\", \"env -0\"]");
-    let mut cargo = tool("cargo", &program.cwd)?;
-    cargo
-        .args([program.command, "--quiet", "--config", &runner])
-        .args(&program.select);
-    let printed = answer(cargo).await?;
+    let printed =
+        answer(program.cargo(&[program.command, "--quiet", "--config", &runner])?).await?;
     let added = printed.split('\0').filter(|entry| {
         entry.split_once('=').is_some_and(|(key, value)| {
             !["PATH", "PWD", "OLDPWD", "SHLVL", "_"].contains(&key)
@@ -299,9 +401,10 @@ async fn environment(program: &Program, executable: &Path, host: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::debug::{Breakpoint, Launch, News};
+    use crate::debug::{Breakpoint, Frame, Launch, News};
     use crate::tests::{poll_until, wait_for};
     use crate::{Event, Vault, VaultConfig};
+    use std::process::Child;
     use std::sync::mpsc::Receiver;
     use std::time::Duration;
 
@@ -327,6 +430,21 @@ mod tests {
         assert_eq!(of(&package, "tests/wire.rs").unwrap(), "wire");
         assert_eq!(of(&package, "examples/show/part.rs").unwrap(), "show");
         assert_eq!(of(&package, "src/lib.rs").unwrap(), "one", "the only one");
+        let tested = |file: &str| -> Vec<String> {
+            let package: Package = serde_json::from_value(package.clone()).unwrap();
+            let tested = tested(&package, &Path::new("/w/demo").join(file)).into_iter();
+            tested
+                .map(|(t, module)| t.select().join(" ") + " " + &module)
+                .collect()
+        };
+        assert_eq!(tested("tests/wire.rs"), ["--test wire "]);
+        assert_eq!(tested("examples/show/part.rs"), ["--example show part::"]);
+        assert_eq!(tested("src/lib.rs"), ["--lib "]);
+        assert_eq!(
+            tested("src/deep/mod.rs"),
+            ["--lib deep::", "--bin one deep::"],
+            "a module of either"
+        );
         let two = json!({"name": "two", "kind": ["bin"], "src_path": "/w/demo/src/bin/two.rs"});
         package["targets"].as_array_mut().unwrap().push(two);
         assert_eq!(of(&package, "src/main.rs").unwrap(), "one", "its own");
@@ -349,9 +467,40 @@ mod tests {
         }
     }
 
+    /// The terminal session `id` asks for: the program started in it, and why and in which thread
+    /// it stopped.
+    fn stopped(vault: &Vault, events: &Receiver<Event>, id: u64) -> (Child, String, i64) {
+        let News::Terminal {
+            seq,
+            args,
+            cwd,
+            env,
+        } = next(events, id, |n| matches!(n, News::Terminal { .. }))
+        else {
+            unreachable!()
+        };
+        let version = ("CARGO_PKG_VERSION".to_string(), "1.2.3".to_string());
+        assert!(env.contains(&version), "{env:?}");
+        assert!(cwd.ends_with("/demo"), "{cwd}");
+        let program = std::process::Command::new(&args[0])
+            .args(&args[1..])
+            .current_dir(cwd)
+            .envs(env)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let answered = vault.debug_answer(id, seq, Some(program.id()));
+        accent_lsp::runtime().block_on(answered).unwrap();
+        match next(events, id, |n| matches!(n, News::Stopped { .. })) {
+            News::Stopped { thread, reason, .. } => (program, reason, thread.unwrap()),
+            _ => unreachable!(),
+        }
+    }
+
     /// A program built and debugged from start to end, under the scripted adapter and under
-    /// lldb-dap where it is installed, then one that does not build, and one stopped as it is
-    /// built.
+    /// lldb-dap where it is installed, then a test of it that panics, one that does not build, and
+    /// one stopped as it is built.
     #[test]
     fn a_rust_program_is_built_and_pauses_at_a_breakpoint() {
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../../build-aux/fake-dap.py");
@@ -360,7 +509,19 @@ mod tests {
             Ok((_, installed)) => adapters.push(installed),
             Err(e) => eprintln!("{e}: only the scripted adapter is tested"),
         }
-        let source = "fn double(value: i32) -> i32 {\n    let twice = value * 2;\n    twice\n}\n\nfn main() {\n    println!(\"total {}\", double(21));\n}\n";
+        let source = "fn double(value: i32) -> i32 {\n    let twice = value * 2;\n    twice\n}\n\nfn main() {\n    println!(\"total {}\", double(21));\n}\n
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn doubles() {
+        let four = super::double(2);
+        assert_eq!(four, 5);
+    }
+
+    #[test]
+    fn doubles_nothing() {}
+}
+";
         for adapter in adapters {
             let root = tempfile::tempdir().unwrap();
             let cache = tempfile::tempdir().unwrap();
@@ -383,6 +544,7 @@ mod tests {
             let launch = Launch {
                 program: "demo/src/main.rs".to_string(),
                 language: "rust".to_string(),
+                test: None,
                 breakpoints: vec![("demo/src/main.rs".to_string(), vec![Breakpoint::at(1)])],
                 exceptions: Vec::new(),
             };
@@ -401,38 +563,11 @@ mod tests {
             };
             let offered: Vec<_> = offered.iter().map(|e| (e.label.as_str(), e.on)).collect();
             assert_eq!(offered, [("Rust Panics", true)]);
-            let News::Terminal {
-                seq,
-                args,
-                cwd,
-                env,
-            } = next(&events, 1, |n| matches!(n, News::Terminal { .. }))
-            else {
-                unreachable!()
-            };
-            let version = ("CARGO_PKG_VERSION".to_string(), "1.2.3".to_string());
-            assert!(env.contains(&version), "{env:?}");
-            assert_eq!(
-                Path::new(&cwd),
-                root.path().join("demo").canonicalize().unwrap()
-            );
-            let mut program = std::process::Command::new(&args[0])
-                .args(&args[1..])
-                .current_dir(cwd)
-                .envs(env)
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap();
-            wait(vault.debug_answer(1, seq, Some(program.id()))).unwrap();
-            let News::Stopped { thread, reason, .. } =
-                next(&events, 1, |n| matches!(n, News::Stopped { .. }))
-            else {
-                unreachable!()
-            };
+            let (mut program, reason, thread) = stopped(&vault, &events, 1);
             assert_eq!(reason, "breakpoint");
             wait(started).unwrap();
             accent_lsp::runtime().block_on(async {
-                let calls = vault.debug_stack(1, thread.unwrap()).await.unwrap();
+                let calls = vault.debug_stack(1, thread).await.unwrap();
                 let top = &calls[0];
                 assert!(top.name.ends_with("::double"), "{top:?}");
                 assert_eq!(
@@ -453,7 +588,7 @@ mod tests {
                     "{locals:?}"
                 );
             });
-            wait(vault.debug_continue(1, thread.unwrap())).unwrap();
+            wait(vault.debug_continue(1, thread)).unwrap();
             let ended = next(&events, 1, |n| matches!(n, News::Ended { .. }));
             assert_eq!(
                 ended,
@@ -464,12 +599,48 @@ mod tests {
             );
             assert!(program.wait().unwrap().success());
 
+            let mut tested = Launch {
+                test: Some("tests::doubles".to_string()),
+                breakpoints: Vec::new(),
+                ..launch.clone()
+            };
+            let started = vault.debug_start(2, &tested);
+            let (mut program, reason, thread) = stopped(&vault, &events, 2);
+            assert_eq!(reason, "panic");
+            wait(started).unwrap();
+            let threads = accent_lsp::runtime().block_on(vault.debug_threads(2));
+            let threads = threads.unwrap();
+            assert!(threads.iter().any(|t| t.id == thread), "{threads:?}");
+            let calls = accent_lsp::runtime().block_on(vault.debug_stack(2, thread));
+            let calls = calls.unwrap();
+            // The standard library's, where its source is installed, are not the vault's.
+            let ours = |call: &&Frame| call.path.as_ref().is_some_and(|p| !p.starts_with('/'));
+            let ours = calls.iter().find(ours).unwrap();
+            assert!(ours.name.contains("tests::doubles"), "{ours:?}");
+            assert_eq!(ours.pos.line, 14);
+            wait(vault.debug_continue(2, thread)).unwrap();
+            let ended = next(&events, 2, |n| matches!(n, News::Ended { .. }));
+            assert!(
+                matches!(
+                    ended,
+                    News::Ended {
+                        code: Some(101),
+                        ..
+                    }
+                ),
+                "{ended:?}"
+            );
+            assert_eq!(program.wait().unwrap().code(), Some(101));
+            tested.test = Some("tests::triples".to_string());
+            let refused = wait(vault.debug_start(3, &tested)).unwrap_err();
+            assert!(refused.to_string().contains("no test"), "{refused}");
+
             write("demo/src/main.rs", "fn main() { nothing() }\n");
-            let refused = wait(vault.debug_start(2, &launch)).unwrap_err();
+            let refused = wait(vault.debug_start(4, &launch)).unwrap_err();
             assert_eq!(refused.to_string(), "the build failed");
             next(
                 &events,
-                2,
+                4,
                 |n| matches!(n, News::Output { text, .. } if text.contains("cannot find function `nothing`")),
             );
 
@@ -479,11 +650,11 @@ mod tests {
                 "demo/build.rs",
                 "fn main() {\n    std::fs::write(\"pid\", std::process::id().to_string()).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(600));\n}\n",
             );
-            let started = vault.debug_start(3, &launch);
+            let started = vault.debug_start(5, &launch);
             let pid = root.path().join("demo/pid");
             let read = || std::fs::read_to_string(&pid).unwrap_or_default();
             assert!(poll_until(|| !read().is_empty(), Duration::from_secs(60)));
-            wait(vault.debug_stop(3)).unwrap();
+            wait(vault.debug_stop(5)).unwrap();
             assert!(matches!(
                 wait(started),
                 Err(Error::Core(accent_core::Error::Cancelled))

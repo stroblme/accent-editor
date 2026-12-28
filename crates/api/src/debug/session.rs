@@ -75,7 +75,7 @@ pub(super) async fn start(
     let program = root.join(&launch.program);
     let cwd = session_root(&root, &program, &[]);
     let mut arguments = match native {
-        true => debugs.build(id, program).await?,
+        true => debugs.build(id, program, launch.test).await?,
         false => json!({
             "name": "accent",
             "program": program,

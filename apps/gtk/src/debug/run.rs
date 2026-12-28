@@ -21,6 +21,8 @@ pub(super) struct Run {
     id: u64,
     program: String,
     pub(super) language: String,
+    /// The Rust test of the program it runs, by its path in the file.
+    test: Option<String>,
     state: Cell<State>,
     /// The frame Variables is about.
     frame: Cell<Option<i64>>,
@@ -52,7 +54,8 @@ enum State {
 }
 
 impl App {
-    /// Start Debugging: the Code pane's file, else the program last debugged here.
+    /// Start Debugging: the Code pane's file, or the Rust test its caret is in, else the program
+    /// last debugged here.
     pub(crate) fn start_debugging(self: &Rc<Self>) {
         // The Flatpak's kernels are the host's, and debugpy with them.
         if let Some(tab) = self.code_notebook() {
@@ -72,16 +75,20 @@ impl App {
             return self.debug_cannot("start debugging", "a program is already being debugged");
         }
         let last = self.debugger.last.borrow().clone();
-        match self.code_program().or(last) {
-            Some((program, language)) => self.launch_program(program, language),
+        let here = self.code_program().map(|(program, language)| {
+            let test = self.code_test();
+            (program, language, test)
+        });
+        match here.or(last) {
+            Some((program, language, test)) => self.launch_program(program, language, test),
             None => self.debug_cannot("start debugging", NO_PROGRAM),
         }
     }
 
     /// Run Without Debugging: the Code pane's file in the program's terminal, a Python one in the
-    /// interpreter and the folder a session would run it in, a Rust one by `cargo run`, the
-    /// vault's tabs with edits written first as Start Debugging writes them. No session starts, so
-    /// the console stays as it was.
+    /// interpreter and the folder a session would run it in, a Rust one, or the test its caret is
+    /// in, by cargo, the vault's tabs with edits written first as Start Debugging writes them. No
+    /// session starts, so the console stays as it was.
     pub(crate) fn run_without_debugging(self: &Rc<Self>) {
         // As debugging a local vault there: the sandbox has neither the vault's interpreter nor
         // the host's.
@@ -101,7 +108,8 @@ impl App {
             return self.debug_cannot("run the program", NO_PROGRAM);
         };
         self.save_vault_tabs();
-        let asked = vault.debug_command(&program, &language);
+        let test = self.code_test();
+        let asked = vault.debug_command(&program, &language, test.as_deref());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(app) = weak.upgrade() else {
@@ -114,7 +122,7 @@ impl App {
                         args: command.args,
                         cwd: command.cwd,
                         env: Vec::new(),
-                        title: doc::file_name(&program).to_string(),
+                        title: title(&program, test.as_deref()),
                         link: app
                             .vault()
                             .and_then(|v| v.remote())
@@ -153,6 +161,16 @@ impl App {
         }
     }
 
+    /// The Rust test the caret is in, in the Code pane's file.
+    fn code_test(&self) -> Option<String> {
+        let Doc::Text(tab) = self.code_doc()? else {
+            return None;
+        };
+        let line = editor::caret(&tab.buffer).line().max(0) as u32;
+        let rust = native(&lang::language_id(&tab));
+        rust.then(|| accent_core::code::rust_test(&tab.text(), line))?
+    }
+
     /// The language of [`code_program`](Self::code_program).
     pub(crate) fn code_language(&self) -> Option<String> {
         Some(self.code_program()?.1)
@@ -167,7 +185,7 @@ impl App {
 
     /// Debug `program`, its edits written first as VS Code's `debug.saveBeforeStart` does: the
     /// program runs what is on disk.
-    fn launch_program(self: &Rc<Self>, program: String, language: String) {
+    fn launch_program(self: &Rc<Self>, program: String, language: String, test: Option<String>) {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
@@ -177,16 +195,18 @@ impl App {
         let launch = Launch {
             program: program.clone(),
             language: language.clone(),
+            test: test.clone(),
             breakpoints: self.debugger.files(self, &language),
             exceptions: self.debugger.exceptions_in(&language),
         };
         self.debugger
             .last
-            .replace(Some((program.clone(), language.clone())));
+            .replace(Some((program.clone(), language.clone(), test.clone())));
         let run = Rc::new(Run {
             id,
             program,
             language,
+            test,
             ..Run::default()
         });
         self.debugger.run.replace(Some(run.clone()));
@@ -371,7 +391,7 @@ impl App {
                     let place = self.program_pane();
                     self.new_console(Opened::Restored, place);
                 }
-                self.open_console(run.id, doc::file_name(&run.program));
+                self.open_console(run.id, &title(&run.program, run.test.as_deref()));
                 if self.set_active_pane(&active) {
                     self.sync_active();
                 }
@@ -385,7 +405,7 @@ impl App {
                 self.open_program(&run, seq, args, cwd, env);
                 // One that was built opened it before.
                 if self.debugger.console.session() != Some(run.id) {
-                    self.open_console(run.id, doc::file_name(&run.program));
+                    self.open_console(run.id, &title(&run.program, run.test.as_deref()));
                 }
             }
             News::Stopped { .. } | News::Continued if stopping => {}
@@ -799,7 +819,9 @@ impl App {
         self.sync_code_pane();
         match (run.restart.get(), &run.cell) {
             (true, Some(cell)) => self.debug_again(cell),
-            (true, None) => self.launch_program(run.program.clone(), run.language.clone()),
+            (true, None) => {
+                self.launch_program(run.program.clone(), run.language.clone(), run.test.clone())
+            }
             (false, _) => {}
         }
     }
@@ -882,7 +904,7 @@ impl App {
             args,
             cwd,
             env,
-            title: doc::file_name(&run.program).to_string(),
+            title: title(&run.program, run.test.as_deref()),
             link: self
                 .vault()
                 .and_then(|v| v.remote())
@@ -1081,6 +1103,11 @@ impl App {
     fn debug_cannot(&self, what: &str, why: impl std::fmt::Display) {
         self.debug_toast(&format!("Cannot {what}: {why}"));
     }
+}
+
+/// What a program's tab and the Debug Console call it: its file's name, or its test's.
+fn title(program: &str, test: Option<&str>) -> String {
+    test.unwrap_or_else(|| doc::file_name(program)).to_string()
 }
 
 impl Run {

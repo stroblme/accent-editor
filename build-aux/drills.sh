@@ -239,6 +239,18 @@ fn main() {
     let total = double(21);
     println!("total {total}");
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn doubles() {
+        let four = super::double(2);
+        assert_eq!(four, 5);
+    }
+
+    #[test]
+    fn doubles_nothing() {}
+}
 EOF
 	launch 180 ACCENT_BENCH_DEBUG_RUST=demo >"$dir/debug-rust" || { cat "$dir/debug-rust"; return 1; }
 	expect debug-rust debug_rust

@@ -883,6 +883,7 @@ mod tests {
                     &debug::Launch {
                         program: "demo.py".to_string(),
                         language: "python3".to_string(),
+                        test: None,
                         breakpoints: Vec::new(),
                         exceptions: Vec::new(),
                     },

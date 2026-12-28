@@ -20,8 +20,9 @@ const ENDLESS: &str = "fn main() {
 /// `ACCENT_BENCH_DEBUG_RUST=<folder>` debugs the cargo project `make drills` writes to `<folder>`,
 /// whose `double(value)` sets `twice` for its `main`, and prints what the window shows as `bench
 /// debug_rust …`: the build in the strip and the console, the stop, its calls, values and the
-/// console's answers, a hover on a variable and none on a function, the step, the end, a build
-/// that fails, one stopped, and Run Without Debugging. Under `ACCENT_BENCH_SHOTS=<dir>` it saves
+/// console's answers, a hover on a variable and none on a function, the step, the end, the test the
+/// caret is in at its panic and run without the debugger, a build that fails, one stopped, and
+/// Run Without Debugging. Under `ACCENT_BENCH_SHOTS=<dir>` it saves
 /// the window there at each.
 pub(super) fn bench_debug_rust(app: &Rc<App>, folder: &str) {
     scratch_only(app, "ACCENT_BENCH_DEBUG_RUST");
@@ -114,6 +115,35 @@ async fn walk(app: &Rc<App>, folder: &str) -> Option<()> {
     let total = || output(app, "total ");
     println!("bench debug_rust output {}", until("output", total).await?);
 
+    // The test the caret is in, which panics, with a call of the vault's selected.
+    app.reveal_page(&tab.page);
+    app.toggle_breakpoint(&tab, line("let twice"));
+    let failing = line("assert_eq!(four");
+    let start = tab.buffer.iter_at_line(failing as i32)?;
+    tab.buffer.place_cursor(&start);
+    act("win.debug-start");
+    let panicked = || paused_line(&tab).filter(|now| *now == failing);
+    until("panic", panicked).await?;
+    let calls = || Some(shown(app).1).filter(|calls| !calls.is_empty());
+    let calls = until("calls", calls).await?;
+    println!("bench debug_rust test {}", shown(app).4);
+    println!("bench debug_rust test calls {}", calls.join(" | "));
+    let test = program_tab(app)?.page.title();
+    println!("bench debug_rust test tab {test}");
+    shot(app, "panic").await;
+    act("win.debug-continue");
+    until("test end", ended).await?;
+    act("win.debug-console");
+    let code = until("test code", || exit_code(&console(app))).await?;
+    println!("bench debug_rust test ended {code}");
+    app.reveal_page(&tab.page);
+    act("win.debug-run");
+    // The terminal shows the session's own run until cargo's begins.
+    until("test run", || output(app, "     Running")).await?;
+    let ran = until("test result", || output(app, "test result")).await?;
+    let (ran, _) = ran.split_once(" filtered out").unwrap_or((&ran, ""));
+    println!("bench debug_rust test run {ran}");
+
     app.reveal_page(&tab.page);
     tab.buffer.set_text("fn main() { nothing() }\n");
     act("win.debug-start");
@@ -144,13 +174,10 @@ async fn walk(app: &Rc<App>, folder: &str) -> Option<()> {
     std::fs::remove_file(&script).ok()?;
 
     act("win.debug-run");
-    let exited = || output(app, "[Exited with");
-    let exited = until("run", exited).await?;
+    let total = until("run", total).await?;
+    let exited = until("run end", || output(app, "[Exited with")).await?;
     let session = app.debugger.running();
-    println!(
-        "bench debug_rust run {} {exited} session={session}",
-        total()?
-    );
+    println!("bench debug_rust run {total} {exited} session={session}");
     shot(app, "run").await;
     Some(())
 }

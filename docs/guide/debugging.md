@@ -30,6 +30,7 @@ rust = ["/opt/llvm/bin/lldb-dap"]
 
 Accent debugs the program, example or test file you have open, and for any other file of a package the program that `cargo run` would start.
 If a package has several programs and no default, open the file of the one you want and start there.
+To debug a single test, put the cursor in it before you start.
 Cargo builds the program first, and the **Debug Console** shows what it says.
 Run `rustup component add rust-src` to step through the standard library as well.
 
@@ -65,5 +66,5 @@ The Flatpak cannot debug a file in a local vault yet, though remote debugging an
 ## Run without debugging
 
 Press **Play** beside **Debug** in the Code pane, or choose **Run Without Debugging** from the command palette, to run the file in front without the debugger.
-It uses the same terminal tab as a debug session, with the same Python interpreter or `cargo run`, so the program runs past its breakpoints, on the host for a remote vault.
+It uses the same terminal tab as a debug session, with the same Python interpreter or through cargo, so the program or test runs past its breakpoints, on the host for a remote vault.
 Like debugging, it does not run a local vault's file in the Flatpak yet.

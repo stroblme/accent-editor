@@ -197,6 +197,32 @@ fn decls(lang: Lang, masked: &str, text: &str) -> Vec<Decl> {
     out
 }
 
+/// The Rust test 0-based `line` of `text` is in, an attribute of it included, by its path in the
+/// file as `cargo test` names it: `tests::adds`.
+pub fn rust_test(text: &str, line: u32) -> Option<String> {
+    let masked = mask(Lang::Rust, text);
+    let decls = decls(Lang::Rust, &masked, text);
+    let marked = |d: &&Decl| {
+        if d.kind != SymbolKind::Function {
+            return false;
+        }
+        // Its attributes follow what the declaration before it ends with.
+        let before = &masked[..d.range.start];
+        let head = before.rfind(['{', '}', ';']).map_or(0, |at| at + 1);
+        let blank = before[head..].len() - before[head..].trim_start().len();
+        let first = masked[..head + blank].matches('\n').count() as u32;
+        let body = masked[d.range.start..].find('{').unwrap_or_default();
+        (first..d.end_line).contains(&line)
+            && RUST_TEST.is_match(&masked[head..d.range.start + body])
+    };
+    let test = decls.iter().rfind(marked)?;
+    let modules = decls
+        .iter()
+        .filter(|m| m.kind == SymbolKind::Module && m.range.contains(&test.range.start));
+    let path: Vec<&str> = modules.chain([test]).map(|d| d.name.as_str()).collect();
+    Some(path.join("::"))
+}
+
 /// Where the stretch `within` of `masked`, as [`mask`] leaves it, calls a name — `name(`,
 /// `name::<T>(`, `name!(` — the names alone, in their order. A callee is looked for by these.
 pub fn calls(masked: &str, within: Range<usize>) -> Vec<Range<usize>> {
@@ -822,13 +848,14 @@ fn one_line(header: &str) -> String {
     line
 }
 
+/// The attribute that makes a Rust function a test: `#[test]`, `#[tokio::test]`, `#[rstest]`.
+static RUST_TEST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"#\[(?:[\w:]+::)?(?:test|rstest)\b").expect("a valid regex"));
+
 /// Whether the attributes or annotations before a declaration mark it a test.
 fn test_attr(lang: Lang, head: &str) -> bool {
-    static RUST: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"#\[(?:[\w:]+::)?(?:test|rstest)\b|#\[cfg\(test\)\]").expect("a valid regex")
-    });
     match lang {
-        Lang::Rust => RUST.is_match(head),
+        Lang::Rust => RUST_TEST.is_match(head) || head.contains("#[cfg(test)]"),
         Lang::Kotlin | Lang::Java => head.contains("@Test") || head.contains("@ParameterizedTest"),
         Lang::Go => head.contains("*testing.T") || head.contains("*testing.B"),
         _ => false,

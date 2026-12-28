@@ -2480,11 +2480,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   gdb is on more machines, but its adapter gives the program no terminal and shows Rust's `Option`, enums and structs empty.
 - **The file says which program**, as `cargo metadata` names each program, example and test file: a file is debugged as its own, one beside the `main.rs` of an example or a program in a folder as that one, and any other as its package's only program or its `default-run`.
   Where that leaves several, or none, Start says to open the program's or the example's file and debug it there (user decision 2026-12-28).
+  With the caret in a test, Start and Play run that test alone (user decision 2026-12-28), and the program's tab takes its name.
+  accent finds it by its attribute and names it as `cargo test` does, `tests::adds` after its file's module, then looks for it in the file's own test or example, else in the library and after that in the programs.
 - **A Rust program is built first**, by `cargo build` where the vault is.
   What cargo says goes to the Debug Console, which opens with the build in its place beside the program's tab to be, and the strip says "Building…".
   Stop ends cargo with its compilers, and a build that fails brings the console to the front under the toast.
   `cargo` and `rustc` are looked for in `~/.cargo/bin` too, which a desktop session's or a connection's `PATH` often lacks.
-- The program runs in its workspace's folder, where the reader's own `cargo run` would, with the environment that would give it, `CARGO_*`, `[env]`, its build script's variables and its libraries' folders.
+- A program runs in its workspace's folder, where the reader's own `cargo run` would, and a test in its package's, where cargo runs tests, each with the environment cargo would give it, `CARGO_*`, `[env]`, its build script's variables and its libraries' folders.
   Cargo says that itself, run once more with `env` as the runner of its platform (0.2 s, measured 2026-12-28).
   Only a project whose own runner for that platform is written as one string refuses it, and its program runs without them.
 - rustc's own formatters (`lldb_lookup.py`) show Rust's text, collections and enums as Rust has them, from LLDB 19 on, and the console says so before it.
@@ -2504,12 +2506,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   They go along with their lines when the notebook is read again after a change on disk, as a file's do.
 - A breakpoint is a foreground symbolic glyph, never red, one size whatever its kind, as VS Code's: a dot, a dot with `=` for a condition or a hit count, a diamond for a log message, and each as an outline for one the program has not bound, its tooltip saying what is set and why it is not bound where the program said.
   The dot takes its line's cell from a diagnostic's icon, which GtkSourceView would draw under it rather than hide; the line's message and underline stay.
-- **Start Debugging** (`Ctrl+F5`) runs the Code pane's file — the one in front, else the last one in front (Code) — else the program last debugged in the window, which the window remembers for its life and never in the vault's session.
+- **Start Debugging** (`Ctrl+F5`) runs the Code pane's file — the one in front, else the last one in front (Code) — or the Rust test its caret is in, else the program last debugged in the window, which the window remembers for its life and never in the vault's session.
   With a Python notebook as the Code pane's tab it is Debug Cell, a session like a program's whose debugger is the kernel's own debugpy, reached through the kernel's control channel, so the strip, the sections, the Debug Console and the keys are the same and the vault's files' breakpoints hold in it too (Notebook).
   The vault's tabs with edits are written first, as VS Code's `debug.saveBeforeStart` does: the program runs what is on disk.
   One session at a time: a second Start says "Cannot start debugging: a program is already being debugged".
   The sidebar stays on the pane it shows, and hidden if it was: the session is in the Code pane, which its button in the switcher brings up (user decision 2026-10-18).
-- **Run Without Debugging**, the strip's Play, runs the Code pane's file without the debugger (user decision 2026-11-22), a Python one in the interpreter and from the folder a session would run it in, a Rust one by `cargo run`, each worked out where the vault is, once the vault's tabs with edits are written.
+- **Run Without Debugging**, the strip's Play, runs the Code pane's file without the debugger (user decision 2026-11-22), a Python one in the interpreter and from the folder a session would run it in, a Rust one by `cargo run` or its test by `cargo test`, each worked out where the vault is, once the vault's tabs with edits are written.
   It runs in the program's terminal (Terminal), which takes the last program's place as the next session's does, its breakpoints passed by and no session started, so the strip and the Debug Console stay as they were.
   It is not offered while a session runs, since its tab would end the program being debugged, and the Flatpak runs only a remote vault's program, as it debugs only one.
 - **A stop brings the paused call's file to the front**, in the preview tab unless a tab has it already (Tabs), the caret on the line the paused line's mark shows: `go-next-symbolic` in the marks column and the warning's amber across the line.

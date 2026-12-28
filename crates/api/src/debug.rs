@@ -30,13 +30,15 @@ use session::Session;
 
 // ---------------------------------------------------------------- the façade's types
 
-/// What to debug: `program` in `language` (a GtkSourceView id), stopping at `breakpoints`, each
-/// a file and its own, and at the `exceptions` switched on, as the window last had them; one
-/// the window has not seen is as the adapter defaults it.
+/// What to debug: `program` in `language` (a GtkSourceView id), or the Rust `test` of it that
+/// [`accent_core::code::rust_test`] names, stopping at `breakpoints`, each a file and its own, and
+/// at the `exceptions` switched on, as the window last had them; one the window has not seen is as
+/// the adapter defaults it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Launch {
     pub program: String,
     pub language: String,
+    pub test: Option<String>,
     pub breakpoints: Vec<(String, Vec<Breakpoint>)>,
     pub exceptions: Vec<ExceptionFilter>,
 }
@@ -316,9 +318,9 @@ impl Debugs {
         Task::spawn(session::start(debugs, id, launch, cfg))
     }
 
-    /// Build the Rust program `file` belongs to, what cargo says of it told as output: the
-    /// arguments of its launch.
-    async fn build(&self, id: u64, file: PathBuf) -> Result<Value> {
+    /// Build the Rust program `file` belongs to, or its `test`, what cargo says of it told as
+    /// output: the arguments of its launch.
+    async fn build(&self, id: u64, file: PathBuf, test: Option<String>) -> Result<Value> {
         let events = self.events.clone();
         let emit = move |news| {
             let _ = events.send(Event::Debug { session: id, news });
@@ -330,7 +332,7 @@ impl Debugs {
                 text: format!("{line}\n"),
             })
         };
-        let build = Task::spawn(cargo::build(file, said));
+        let build = Task::spawn(cargo::build(file, test, said));
         if !self.builds.register(id, &Arc::new(build.abort_handle())) {
             return Err(accent_core::Error::Cancelled.into());
         }
@@ -453,16 +455,21 @@ sessions! {
 /// The calls the macro does not write: starting reads the vault's config, as running a program
 /// without its debugger does, and stopping a session already over is no error.
 impl Vault {
-    /// How `program`, vault-relative and in `language`, runs without its debugger: in the
-    /// interpreter and the folder [`debug_start`](Self::debug_start) would run it in, or by
-    /// `cargo run`, on the host for a remote vault.
-    pub fn debug_command(&self, program: &str, language: &str) -> Task<Command> {
+    /// How `program`, vault-relative and in `language`, or the Rust `test` of it, runs without its
+    /// debugger: in the interpreter and the folder [`debug_start`](Self::debug_start) would run it
+    /// in, or by cargo, on the host for a remote vault.
+    pub fn debug_command(
+        &self,
+        program: &str,
+        language: &str,
+        test: Option<&str>,
+    ) -> Task<Command> {
         match &self.backend {
-            Backend::Local(v) => v.debug_command(program, language),
+            Backend::Local(v) => v.debug_command(program, language, test),
             Backend::Remote(r) => remote_task_then(
                 r.clone(),
                 "debug_command",
-                json!([program, language]),
+                json!([program, language, test]),
                 crate::rpc::DEADLINE,
                 |_, answer| Ok(answer),
             ),
@@ -516,11 +523,17 @@ impl Vault {
 }
 
 impl Local {
-    pub fn debug_command(&self, program: &str, language: &str) -> Task<Command> {
+    pub fn debug_command(
+        &self,
+        program: &str,
+        language: &str,
+        test: Option<&str>,
+    ) -> Task<Command> {
         let (root, python) = (self.root().to_path_buf(), self.config().debug.python);
         if language == "rust" {
             let program = root.canonicalize().unwrap_or(root).join(program);
-            return Task::spawn(async move { cargo::command(&program).await });
+            let test = test.map(String::from);
+            return Task::spawn(async move { cargo::command(&program, test.as_deref()).await });
         }
         let program = root.join(program);
         Task::blocking(move || Ok(command(&root, &program, &python)))
@@ -592,6 +605,7 @@ mod tests {
         let launch = Launch {
             program: "demo.py".to_string(),
             language: "python3".to_string(),
+            test: None,
             breakpoints: Vec::new(),
             exceptions: Vec::new(),
         };
@@ -642,6 +656,7 @@ mod tests {
         let launch = Launch {
             program: "demo.py".to_string(),
             language: "python3".to_string(),
+            test: None,
             breakpoints: vec![("demo.py".to_string(), vec![Breakpoint::at(1)])],
             exceptions: Vec::new(),
         };

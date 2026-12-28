@@ -31,9 +31,10 @@ pub struct Debugger {
     /// The number the last session went by: the window picks it, so a session's news can come
     /// before its start is answered.
     next: Cell<u64>,
-    /// The program the last session ran, and its language, which Start Debugging runs again from
-    /// a tab it cannot run. The window's alone, never the vault's session.
-    last: RefCell<Option<(String, String)>>,
+    /// The program the last session ran, its language and the test it ran of it, which Start
+    /// Debugging runs again from a tab it cannot run. The window's alone, never the vault's
+    /// session.
+    last: RefCell<Option<(String, String, Option<String>)>>,
     /// The session, from Start until its end.
     run: RefCell<Option<Rc<Run>>>,
     /// The tab holding the paused line's mark.
