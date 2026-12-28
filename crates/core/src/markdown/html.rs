@@ -4,6 +4,7 @@
 
 use super::atoms::{Macros, atoms, roomed};
 use super::links::{is_external, is_url, percent_decode, percent_encode};
+use super::mtable::styled;
 use super::options;
 use super::page::{Asked, Block, Footnote, Node, Side, footnotes, html_page, is_plate};
 use super::uri::outside_href;
@@ -97,7 +98,7 @@ pub fn mathml(src: &str, display: bool, macros: &Macros) -> Option<String> {
         },
     )
     .ok()?;
-    Some(roomed(well_formed(&out)))
+    Some(roomed(styled(well_formed(&out))))
 }
 
 /// pulldown-latex 0.8's MathML repaired for an XML parser (ISSUES.md): a space before `minsize`,
