@@ -25,15 +25,15 @@ pub(super) fn bench_outline(app: &Rc<App>, arg: &str) {
             None => return bench_quit(app),
         },
     };
-    let other = other.to_string();
-    app.open_path(note);
+    let (note, other) = (note.to_string(), other.to_string());
     app.show_pane("outline");
     let app = app.clone();
-    // Long enough for the language layer's first answer, which is what fills the pane.
-    glib::timeout_add_local_once(Duration::from_millis(1000), move || {
-        let Some(tab) = app.active() else {
+    glib::spawn_future_local(async move {
+        let Some(tab) = opened_tab(&app, "outline", &note, 10_000).await else {
             return bench_quit(&app);
         };
+        // Long enough for the language layer's first answer, which is what fills the pane.
+        glib::timeout_future(Duration::from_millis(1000)).await;
         tab.view.grab_focus();
         if hold {
             return bench_outline_hold(&app, &tab);

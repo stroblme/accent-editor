@@ -217,13 +217,12 @@ pub(super) fn bench_typing(app: &Rc<App>, arg: &str) {
         Some((rel, kb)) if kb.parse::<usize>().is_ok() => (rel, vec![kb.parse().unwrap_or(4)]),
         _ => (arg, vec![4, 15, 64, 256]),
     };
-    app.open_path(rel);
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
-        glib::timeout_future(Duration::from_millis(400)).await;
-        let Some(tab) = app.open_tabs().into_iter().find(|tab| tab.rel() == rel) else {
+        let Some(tab) = opened_tab(&app, "typing", &rel, 10_000).await else {
             return bench_quit(&app);
         };
+        glib::timeout_future(Duration::from_millis(400)).await;
         // CPU time of the thread asking, the main one here, in nanoseconds.
         let cpu = || {
             std::fs::read_to_string("/proc/thread-self/schedstat")
