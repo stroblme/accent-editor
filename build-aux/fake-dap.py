@@ -96,7 +96,8 @@ class Adapter:
     def on_launch(self, request, arguments):
         self.launch, self.launched = arguments, request
         for command in arguments["initCommands"]:
-            self.event("output", category="console", output="(lldb) %s\n" % command)
+            if not command.startswith("?"):
+                self.event("output", category="console", output="(lldb) %s\n" % command)
         self.event("output", category="important", output="lldb has no plugin for Rust\n")
         helper = [sys.executable, os.path.abspath(__file__), "--run", self.folder]
         self.send(

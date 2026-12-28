@@ -2490,6 +2490,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Cargo says that itself, run once more with `env` as the runner of its platform (0.2 s, measured 2026-12-28).
   Only a project whose own runner for that platform is written as one string refuses it, and its program runs without them.
 - rustc's own formatters (`lldb_lookup.py`) show Rust's text, collections and enums as Rust has them, from LLDB 19 on, and the console says so before it.
+  accent sets right how they find an enum's variant, since they compare all 64 bits of its tag with the low 32 lldb names it by, and showed `None` of an `Option<String>` as `Some`.
   The standard library's calls open where `rust-src` is installed.
 - A Python program runs in the Python chosen for the vault, or in the nearest `.venv` or `venv` above it inside the vault, else in `python3`.
 - A Python program's working directory, and the adapter's, is the nearest folder inside the vault holding `.git`, else the vault root: VS Code's workspace folder.

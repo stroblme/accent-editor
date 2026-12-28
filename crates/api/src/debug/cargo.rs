@@ -264,6 +264,16 @@ pub(super) async fn command(file: &Path, test: Option<&str>) -> Result<super::Co
 /// hold theirs, and what they print shown.
 const ONE: [&str; 2] = ["--exact", "--nocapture"];
 
+/// How rustc's reader finds the variant an enum holds, set right: lldb names each by the low 32
+/// bits of its tag, which the reader compares with all 64, so `None` of an `Option<String>` showed
+/// as `Some` (rustc 1.96 to 1.99, lldb 19 to 22). The `?` has lldb-dap print a command only where
+/// it fails.
+const VARIANT: &str = "?script import lldb_providers; \
+    lldb_providers.ClangEncodedEnumProvider._getCurrentVariantIndex = \
+    lambda _, variants: next((i for name in (lambda v: '$variant$%d' % \
+    (v.GetChildMemberWithName('$discr$').GetValueAsUnsigned() & 0xffffffff), \
+    lambda v: '$variant$') for i, v in enumerate(variants) if v.GetName() == name(v)), 0)";
+
 fn no_test(test: Option<&str>) -> Error {
     let test = test.unwrap_or_default();
     Error::Language(format!("cargo knows no test {test} in this file"))
@@ -345,11 +355,14 @@ pub(super) async fn build(
     let library = Path::new(sysroot.trim()).join("lib/rustlib");
     // rustc's own readers of text, collections and enums.
     let script = library.join("etc/lldb_lookup.py");
-    let mut commands = vec![format!("command script import \"{}\"", script.display())];
+    let mut commands = vec![
+        format!("?command script import \"{}\"", script.display()),
+        VARIANT.to_string(),
+    ];
     // The types they read, a file of its own before Rust 1.98.
     let types = library.join("etc/lldb_commands");
     if types.is_file() {
-        commands.push(format!("command source -s 1 \"{}\"", types.display()));
+        commands.push(format!("?command source -s 1 \"{}\"", types.display()));
     }
     // The standard library's calls name its sources as they were built; `rust-src` has them here.
     let commit = line("commit-hash: ").unwrap_or_default();
@@ -514,8 +527,9 @@ mod tests {
 mod tests {
     #[test]
     fn doubles() {
+        let nothing: Option<String> = None;
         let four = super::double(2);
-        assert_eq!(four, 5);
+        assert_eq!(four, 5, \"{nothing:?}\");
     }
 
     #[test]
@@ -617,7 +631,18 @@ mod tests {
             let ours = |call: &&Frame| call.path.as_ref().is_some_and(|p| !p.starts_with('/'));
             let ours = calls.iter().find(ours).unwrap();
             assert!(ours.name.contains("tests::doubles"), "{ours:?}");
-            assert_eq!(ours.pos.line, 14);
+            assert_eq!(ours.pos.line, 15);
+            let locals = accent_lsp::runtime().block_on(async {
+                let scopes = vault.debug_scopes(2, ours.id).await.unwrap();
+                let locals = vault.debug_variables(2, scopes[0].reference).await;
+                locals.unwrap()
+            });
+            // The scripted adapter has none here, and lldb 18 no reader of enums.
+            let nothing = locals.iter().find(|v| v.name == "nothing");
+            assert!(
+                nothing.is_none_or(|v| !v.value.starts_with("Some")),
+                "{nothing:?}"
+            );
             wait(vault.debug_continue(2, thread)).unwrap();
             let ended = next(&events, 2, |n| matches!(n, News::Ended { .. }));
             assert!(
