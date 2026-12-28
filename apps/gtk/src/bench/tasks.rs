@@ -51,8 +51,13 @@ pub(super) async fn run(app: &Rc<App>) {
     };
     // The page followed the caret to the end: back to its top, where the boxes are.
     glib::timeout_future(Duration::from_millis(800)).await;
-    rendered.scroll_to_line(1);
-    glib::timeout_future(Duration::from_millis(400)).await;
+    let scrolled = || (rendered.preview().as_ref()).map_or(0.0, |p| p.scroll_y());
+    let to_top = async || {
+        rendered.scroll_to_line(1);
+        until("tasks", "the page's top", 5_000, || scrolled() < 1.0).await;
+        glib::timeout_future(Duration::from_millis(400)).await;
+    };
+    to_top().await;
     let boxes = || (rendered.preview().as_ref()).map_or_else(Vec::new, |p| p.boxes());
     if let Some((_, at)) = boxes().first() {
         xtest(&format!("move {}; focus", screen(*at))).await;
@@ -117,19 +122,22 @@ pub(super) async fn run(app: &Rc<App>) {
         println!("bench tasks drag changed={}", tab.text() != before);
     }
     if let Some(at) = with(&|p| p.point_of("Far")) {
-        let top = (rendered.preview().as_ref()).map_or(0.0, |p| p.scroll_y());
+        let top = scrolled();
         xtest(&format!("move {}; down; up", screen(at))).await;
-        let moved = (rendered.preview().as_ref()).map_or(0.0, |p| p.scroll_y()) - top;
+        let moved = until("tasks", "the heading", 5_000, || scrolled() - top > 100.0).await;
         println!(
             "bench tasks heading moved={} changed={}",
-            moved > 100.0,
+            moved.is_some(),
             tab.text() != before
         );
-        rendered.scroll_to_line(1);
-        glib::timeout_future(Duration::from_millis(400)).await;
+        to_top().await;
     }
     if let Some(at) = with(&|p| p.point_of("tasks-other")) {
         xtest(&format!("move {}; down; up", screen(at))).await;
+        until("tasks", "the linked note", 10_000, || {
+            app.tab_for(OTHER).is_some()
+        })
+        .await;
         println!(
             "bench tasks link opened={} changed={}",
             app.tab_for(OTHER).is_some(),
