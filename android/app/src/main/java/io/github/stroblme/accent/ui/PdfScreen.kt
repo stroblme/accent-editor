@@ -146,6 +146,20 @@ fun PdfScreen(model: VaultModel, pdf: OpenPdf, indexing: Boolean, chrome: Chrome
             model.compacting(false)
         }
     }
+    // Over a PDF that will not open, each of the palette's commands is answered with why.
+    LaunchedEffect(failed, pdf.finding, pdf.printing, pdf.compacting) {
+        val e = failed ?: return@LaunchedEffect
+        val what = when {
+            pdf.finding -> "search"
+            pdf.printing -> "print"
+            pdf.compacting -> "compact"
+            else -> return@LaunchedEffect
+        }
+        model.said(failure("Cannot $what this PDF", e))
+        model.finding(false)
+        model.printing(false)
+        model.compacting(false)
+    }
     Reader(
         doc,
         failed,
