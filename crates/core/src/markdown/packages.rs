@@ -7,6 +7,7 @@
 //! anything that is not surely read is `None`, for the formula to show its source with a warning.
 
 use super::atoms::{argument, control_sequence, delimited, marked, optional, rewrite};
+use super::physics;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
@@ -23,47 +24,59 @@ pub(super) const UNREAD: &str = "a number, unit or chemical formula accent canno
 /// every number takes the whole unit.
 pub(super) const BYTES: usize = 1 << 14;
 
-/// Whether `tex` uses one of [`COMMANDS`].
-pub(super) fn used(tex: &str) -> bool {
+/// Why `tex` cannot be read where one of [`COMMANDS`] or a command of [`physics`] is left in it.
+pub(super) fn used(tex: &str) -> Option<&'static str> {
     let mut rest = tex;
     while let Some(i) = rest.find('\\') {
         let (cs, after) = control_sequence(&rest[i..]);
         if COMMANDS.contains(&&cs[1..]) {
-            return true;
+            return Some(UNREAD);
+        }
+        if physics::known(&cs[1..]) {
+            return Some(physics::UNREAD);
         }
         rest = after;
     }
-    false
+    None
 }
 
 /// The command `\name` and its arguments, `after`, as pulldown-latex reads them, and what follows
 /// them; `None` for another command. One that cannot be read stays, with nothing after it, for
 /// [`used`] to find: reading on would read what it holds once more at every level.
-pub(super) fn command<'a>(name: &str, after: &'a str) -> Option<(String, &'a str)> {
+///
+/// `before` is the last of what stands before the command.
+pub(super) fn command<'a>(
+    name: &str,
+    after: &'a str,
+    before: Option<char>,
+) -> Option<(String, &'a str)> {
+    let group = |(tex, rest)| (format!("{{{tex}}}"), rest);
     let read = match name {
-        "ce" => argument(after).and_then(|(arg, rest)| Some((chemistry(arg, false)?, rest))),
-        _ if COMMANDS.contains(&name) => quantity(name, after),
+        "ce" => {
+            (argument(after)).and_then(|(arg, rest)| Some(group((chemistry(arg, false)?, rest))))
+        }
+        // physics' `\qty(…)`, `\qty\Big|…|` and `\qty*(…)`, no number of siunitx's.
+        "qty" if after.trim_start().starts_with(['(', '|', '*', '\\']) => {
+            physics::command(name, after, before)
+        }
+        _ if COMMANDS.contains(&name) => quantity(name, after).map(group),
+        _ if physics::known(name) => physics::command(name, after, before),
         _ => return None,
     };
-    Some(match read {
-        Some((tex, rest)) => (format!("{{{tex}}}"), rest),
-        None => (format!("\\{name}"), ""),
-    })
+    Some(read.unwrap_or_else(|| (format!("\\{name}"), "")))
 }
 
 /// `\text`'s argument, `arg`, with the [`COMMANDS`] in it set as math between its pieces of text,
 /// where pulldown-latex takes all of it as written; `None` where it holds none.
 pub(super) fn text(name: &str, arg: &str) -> Option<String> {
-    if !used(arg) {
-        return None;
-    }
+    used(arg)?;
     let mut out = String::from("{");
     let (mut rest, mut from) = (arg, 0);
     while let Some(i) = rest.find('\\') {
         let at = arg.len() - rest.len() + i;
         let (cs, after) = control_sequence(&rest[i..]);
         rest = after;
-        if let Some((tex, after)) = command(&cs[1..], after) {
+        if let Some((tex, after)) = command(&cs[1..], after, None) {
             out += &format!("\\{name}{{{}}}{tex}", &arg[from..at]);
             rest = after;
             from = arg.len() - rest.len();
@@ -1091,7 +1104,6 @@ mod tests {
             r"\unit{(kg}",
             r"\unit{\bra{x}}",
             // physics' `\qty`.
-            r"\qty(x)",
             r"\unit[sticky-per]{\per\ohm\metre}",
             r"\qty[input-ignore = {,}]{1,234}{\metre}",
             r"\qty{\frac12}{x}",
@@ -1242,6 +1254,7 @@ mod tests {
     fn definitions_go_before_packages() {
         shows(&[
             (r"x^\num{5}", "x^{5}"),
+            (r"\qty 5 m", r"{5\,\mathrm{m}}"),
             (
                 r"n_{\text{of \ce{N2}!}}",
                 r"n_{{\text{of }{\mathrm{N}{}_{2}}\text{!}}}",
@@ -1279,6 +1292,10 @@ mod tests {
             (r"\ce{H^{$", "$}}"),
             (r"\ce{A ->[$", "$][$x$]?}"),
             (r"\tag{$", "$}"),
+            (r"\abs{", "}"),
+            (r"\ip{", "}"),
+            (r"\qty(", ")"),
+            (r"\dv{", "}(x)"),
         ] {
             assert_eq!(read(&nest(open, 100_000, close)), None, "{open}");
             // Past what doubling at each level could finish.

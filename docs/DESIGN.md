@@ -1051,7 +1051,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A `\sisetup` is not read, so an option goes on the command it is for.
   `\ce` prints as MathJax's mhchem does, from the scripts, charges and states of a formula to its arrows, bonds and isotopes, `\bond`'s dashed and dotted ones and the defects of Kröger-Vink notation among them.
   The two equilibria that lean to a side, `<=>>` and `<<=>`, are put together of two harpoons and so keep their length under a label, while every other arrow stretches to it.
-  What they cannot read for certain shows the formula's source with a warning, since a wrong unit or formula is worse than none, and so does one that nests its groups past 256 levels, or has one of these commands and is longer than 16 KB.
+  What they cannot read for certain shows the formula's source with a warning, since a wrong unit or formula is worse than none, and so does one that nests its groups past 256 levels, or has one of these commands or of physics' and is longer than 16 KB.
+- **The commands of LaTeX's physics package are known without a definition** too (`markdown::physics`), with its stars, its `\Big` sizes, its powers in brackets and its counts of arguments, among them `\abs`, `\comm`, `\eval`, `\order`, `\vb`, `\grad`, `\tr`, `\dd`, `\dv`, `\pdv`, `\ip`, `\ev`, `\mel` and `\mqty`.
+  Nothing a page shows without them changes its meaning, so `\div` stays ÷ where physics has the divergence, which is `\divergence`, `\bra`, `\ket` and `\braket` stay braket's, and `\sin(x)` and its like keep their brackets at their size.
+  `\qty` is siunitx's before a brace or an option and physics' before a bracket, so `\qty(…)`, `\qty|…|` and `\qty\Big[…]` set what they hold in brackets that grow to it, while `\pqty{…}`, `\bqty{…}` and `\Bqty{…}` stand for the braced forms.
+  A mixed `\pdv{f}{x}{y}` with a power in brackets shows the formula's source, since the power says nothing of either variable.
+  The words `\qif` and its like, `\sine` and the other long names of functions LaTeX has, and `\imat`, `\xmat`, `\zmat`, `\pmat`, `\dmat` and `\admat`, which write a matrix's entries, are not read.
 - **`\boxed`, the phantoms, `\smash`, `\mathclap`, `\mathllap`, `\mathrlap`, `\mathscr` and `\prescript` are known without a definition too**, which LaTeX has from amsmath, mathtools and mathrsfs and pulldown-latex does not read.
   Those that set the room of their argument or a frame around it mark its group for accent to put an `<mphantom>`, an `<mpadded>` or a framed row in the MathML (`markdown::atoms`), which its own layout and a browser both read.
   A box stands 0.3 em off what it holds, as LaTeX's does, and its rule is 0.06 em thick, as the engine draws every other frame.

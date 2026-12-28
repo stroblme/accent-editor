@@ -6,6 +6,7 @@ Headings, lists, tables, task lists, footnotes and math work in notes.
 For example, `- [ ] Pack a notebook` makes a task, while `$x^2$` adds inline math.
 A `\newcommand` in any formula holds for the whole note, and the macros you want in every note go in a `preamble.sty` at the root of the vault.
 Quantities and chemistry need no package, so `$\qty{9.81}{\metre\per\second\squared}$` prints a number with its unit and `$\ce{2H2 + O2 -> 2H2O}$` a reaction.
+The shorthands of LaTeX's physics package work as well, so `$\dv{f}{x}$` is a derivative and `$\abs{x}$` an absolute value.
 End a display formula or a row of an `align` with `\tag{1}` to put that label at the right edge of the page.
 Press `Alt+X` to cycle a task through open `[ ]`, in progress `[/]` and done `[x]`.
 An ordinary list item becomes a task on the first press.

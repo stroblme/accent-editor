@@ -17,6 +17,7 @@ mod links;
 mod mtable;
 mod packages;
 mod page;
+mod physics;
 mod spans;
 mod table;
 mod task;

@@ -296,7 +296,7 @@ pub(crate) fn may_define(text: &str) -> bool {
 /// `tex` with the macros it uses, `macros`' or its own, expanded and every class command
 /// pulldown-latex would misread rewritten, or why its macros cannot be expanded.
 pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &'static str> {
-    if nested(tex) > NESTING {
+    if nested(tex, "{", "}") > NESTING {
         return Err(TOO_NESTED);
     }
     let shim = ["\\bra", "\\ket", "\\bm", "\\mathscr"];
@@ -319,24 +319,30 @@ pub(super) fn atoms<'t>(tex: &'t str, macros: &Macros) -> Result<Cow<'t, str>, &
         "\\nonumber",
     ];
     let packaged = packages::used(&tex);
-    if !packaged && !commands.iter().any(|c| tex.contains(c)) {
+    if packaged.is_none() && !commands.iter().any(|c| tex.contains(c)) {
         return Ok(tex);
     }
-    if nested(&tex) > NESTING {
+    // physics nests in parentheses and brackets too.
+    let (open, close) = if packaged.is_some() {
+        ("{([", "})]")
+    } else {
+        ("{", "}")
+    };
+    if nested(&tex, open, close) > NESTING {
         return Err(TOO_NESTED);
     }
-    if packaged && tex.len() > packages::BYTES {
+    if packaged.is_some() && tex.len() > packages::BYTES {
         return Err(packages::UNREAD);
     }
     let out = rewrite(&tex);
-    match packaged && packages::used(&out) {
-        true => Err(packages::UNREAD),
-        false => Ok(Cow::Owned(out)),
+    match packaged.and_then(|_| packages::used(&out)) {
+        Some(unread) => Err(unread),
+        None => Ok(Cow::Owned(out)),
     }
 }
 
-/// How deep `tex` nests its groups.
-fn nested(tex: &str) -> usize {
+/// How deep `tex` nests its groups, which one of `open` starts and one of `close` ends.
+fn nested(tex: &str, open: &str, close: &str) -> usize {
     let (mut depth, mut deepest) = (0usize, 0);
     let mut chars = tex.chars();
     while let Some(c) = chars.next() {
@@ -344,11 +350,11 @@ fn nested(tex: &str) -> usize {
             '\\' => {
                 chars.next();
             }
-            '{' => {
+            c if open.contains(c) => {
                 depth += 1;
                 deepest = deepest.max(depth);
             }
-            '}' => depth = depth.saturating_sub(1),
+            c if close.contains(c) => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
@@ -523,7 +529,7 @@ fn definition<'a>(command: &str, after: &'a str) -> Option<(Definition<'a>, &'a 
 
 /// `body` with each `#n` the `n`th of `args` and each `##` one `#`, a command's name kept from
 /// running on into a letter beside an argument; `None` where a `#` is neither.
-fn substitute(body: &str, args: &[&str]) -> Option<String> {
+pub(super) fn substitute(body: &str, args: &[&str]) -> Option<String> {
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars();
     let mut filled = false;
@@ -676,13 +682,9 @@ pub(super) fn rewrite(tex: &str) -> String {
     let mut rest = tex;
     while let Some(i) = rest.find('\\') {
         out.push_str(&rest[..i]);
-        // Nothing before it in its group, or an opening delimiter: no atom to space it from.
-        let first = matches!(
-            out.trim_end().chars().last(),
-            None | Some('{' | '&' | '(' | '[' | '\\')
-        );
+        let before = out.trim_end().chars().last();
         let (cs, after) = control_sequence(&rest[i..]);
-        rest = match command(&cs[1..], after, first) {
+        rest = match command(&cs[1..], after, before) {
             Some((rewritten, after)) => {
                 out.push_str(&rewritten);
                 after
@@ -698,8 +700,8 @@ pub(super) fn rewrite(tex: &str) -> String {
 }
 
 /// The command `\name` and what follows it rewritten, or `None` where pulldown-latex reads it
-/// right as it is; `first` where nothing stands before it to space it from.
-fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a str)> {
+/// right as it is; `before` is the last of what stands before it.
+fn command<'a>(name: &str, after: &'a str, before: Option<char>) -> Option<(String, &'a str)> {
     match name {
         "mathop" => {
             let (arg, rest) = argument(after)?;
@@ -758,11 +760,14 @@ fn command<'a>(name: &str, after: &'a str, first: bool) -> Option<(String, &'a s
         }
         _ if CLASSES.contains(&name) => {
             let (arg, rest) = argument(after)?;
+            // Nothing before it in its group, or an opening delimiter: no atom to space it from.
+            let first = matches!(before, None | Some('{' | '&' | '(' | '[' | '\\'));
             Some(class(name, arg, rest, first))
         }
         // `\sin\limits`: pulldown-latex takes `\limits` after `\mathop` alone of the functions.
         _ => {
-            if let Some(read) = packages::command(name, after).or_else(|| room(name, after)) {
+            if let Some(read) = packages::command(name, after, before).or_else(|| room(name, after))
+            {
                 return Some(read);
             }
             let next = after.trim_start();
@@ -964,7 +969,7 @@ fn modifiers(mut rest: &str) -> (String, &str) {
 /// Whether an ordinary atom follows, which TeX sets a thin space before after an operator: not
 /// a relation, a binary operator, a delimiter or punctuation, which space or fence themselves,
 /// nor a function's name, which pulldown-latex spaces, nor a space or the end of the group.
-fn ordinary_next(rest: &str) -> bool {
+pub(super) fn ordinary_next(rest: &str) -> bool {
     let next = rest.trim_start();
     if ends(next) {
         return false;

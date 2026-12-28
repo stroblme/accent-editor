@@ -136,6 +136,8 @@ const FORMULAS: &[&str] = &[
     r"\sum_{\mathclap{1 \le i \le n}} x \mathllap{/} \mathrlap{=} \mathscr{L}",
     r"\ce{A <=>>[H2O] B <<=> C <-->[$x$] D\bond{~}E\bond{~-}F\bond{~=}G\bond{-~-}H\bond{....}I}",
     r"\ce{Li^x_{Li,1-2x} + $V$''_{i,x} + V_O^{..}}",
+    r"\abs{\frac ab} \norm*{x} \eval{x^2}_0^1 \comm{A}{B} \qty\Big(x) \curl{\vb{E}} \va*{a} \tr(\rho)",
+    r"\int f \dd[3]{x} \dv[2]{f}{x} \pdv{f}{x}{y} \fdv*{F}{g} \mel**{n}{\frac AB}{m} \mqty*(a & b \\ c & d)",
     r"\prescript{14}{2}{\mathbf{C}}^{5+}_2",
 ];
 
