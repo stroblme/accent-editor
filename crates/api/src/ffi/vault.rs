@@ -25,7 +25,7 @@ use crate::vault::Backend;
 
 #[derive(uniffi::Object)]
 pub struct Vault {
-    inner: crate::Vault,
+    pub(super) inner: crate::Vault,
     /// The receiver is `Send` but not `Sync`, and one caller drains it. See [`Vault::next_events`].
     events: Mutex<Receiver<crate::Event>>,
     /// The cache folders of the books read since the vault opened, kept from pruning while it is
