@@ -212,6 +212,38 @@ EOF
 	expect debug debug
 }
 
+# A cargo project built and debugged under the scripted lldb-dap, its toolchain the user's though
+# the HOME is not. Its budget is four small builds on a loaded host.
+drill_debug_rust() {
+	export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" HOME="$dir/home"
+	unset CARGO_TARGET_DIR
+	mkdir -p "$HOME" "$vault/demo/src" "$XDG_CONFIG_HOME/accent"
+	cargo --version >/dev/null 2>&1 || { echo "SKIPPED the Rust debugger drill: no cargo"; return 0; }
+	cat >"$XDG_CONFIG_HOME/accent/config.toml" <<EOF
+[debug.adapters]
+rust = ["python3", "$repo/build-aux/fake-dap.py"]
+EOF
+	cat >"$vault/demo/Cargo.toml" <<'EOF'
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+EOF
+	cat >"$vault/demo/src/main.rs" <<'EOF'
+fn double(value: i32) -> i32 {
+    let twice = value * 2;
+    twice
+}
+
+fn main() {
+    let total = double(21);
+    println!("total {total}");
+}
+EOF
+	launch 180 ACCENT_BENCH_DEBUG_RUST=demo >"$dir/debug-rust" || { cat "$dir/debug-rust"; return 1; }
+	expect debug-rust debug_rust
+}
+
 # Under a scratch HOME too, since IPython keeps its history in `~/.ipython`. Its budget is a run on
 # a loaded host (79 s on AMCOMP, where the main thread laid the long print out for 38 s of it) and
 # then a step's own 90 s wait, so a step that never comes says so before the launch is ended, and

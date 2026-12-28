@@ -411,7 +411,7 @@ pub(super) fn answer(transcript: &str, asked: &str) -> Option<String> {
 }
 
 /// The code the console's last line says the session ended with.
-fn exit_code(transcript: &str) -> Option<String> {
+pub(super) fn exit_code(transcript: &str) -> Option<String> {
     let (_, code) = transcript.rsplit_once("Session ended (exit code ")?;
     code.split_once(')').map(|(code, _)| code.to_string())
 }

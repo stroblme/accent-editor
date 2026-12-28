@@ -29,6 +29,9 @@ pub(super) struct Code {
     /// Whether the debugger's strip is up — a session runs, or the tab in front can be debugged —
     /// which keeps the sections' page up.
     debugging: Cell<bool>,
+    /// Whether that tab's file is a [native](crate::debug::native) language's, which no Python
+    /// runs.
+    pub(super) native: Cell<bool>,
     /// The notebook in front's kernel, up while it is in front and no debug session runs.
     kernel: KernelStrip,
     /// The Python Environment dropdown, in a window with a vault: beside whichever strip is up,
@@ -106,6 +109,7 @@ impl Code {
             goals,
             debug,
             debugging: Cell::new(false),
+            native: Cell::new(false),
             kernel,
             python,
             strips,
@@ -182,7 +186,8 @@ impl Code {
         // Every strip coming or going passes here, and the dropdown stands beside either; a
         // session needs the room for its steps.
         let session = self.debug.as_ref().is_some_and(Debug::in_session);
-        let picker = self.python.as_ref().filter(|_| self.strip_up() && !session);
+        let python = self.strip_up() && !session && !self.native.get();
+        let picker = self.python.as_ref().filter(|_| python);
         if let Some(python) = &self.python {
             python.button.set_visible(picker.is_some());
         }

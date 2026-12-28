@@ -1,0 +1,19 @@
+bench debug_rust python false
+bench debug_rust strip Building… spinner=1
+bench debug_rust stopped 2 Paused on breakpoint
+bench debug_rust calls demo::double main.rs:2 | demo::main main.rs:7 | std::rt::lang_start :206 | __libc_start_main_impl :360
+bench debug_rust locals value=21
+bench debug_rust inline 1:value = 21 | 2:value = 21
+bench debug_rust tabs Debug Console | main.rs
+bench debug_rust exceptions [("Rust Panics", true)]
+bench debug_rust repl (int) $0 = 42
+bench debug_rust complete (int) $1 = 21
+bench debug_rust hover value Ok("21")
+bench debug_rust hover double false
+bench debug_rust step 3 1:value = 21 | 2:twice = 42, va… | 3:twice = 42
+bench debug_rust ended 0
+bench debug_rust output total 42
+bench debug_rust failed error[E0425]: cannot find function `nothing` in this scope
+bench debug_rust failed console=true Some("Cannot start debugging: the build failed")
+bench debug_rust stopped building Not running spinner=0
+bench debug_rust run total 42 [Exited with code 0] session=false

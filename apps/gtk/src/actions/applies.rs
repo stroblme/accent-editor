@@ -74,7 +74,7 @@ pub struct Context {
     pub bibliography: bool,
     /// Start Debugging has a program to run and no session runs.
     pub debuggable: bool,
-    /// Run Without Debugging has the Code pane's Python file to run and no session runs.
+    /// Run Without Debugging has the Code pane's file to run and no session runs.
     pub runnable: bool,
     /// The text tab in front is in a language a debugger runs, and breakpoints are set anywhere.
     pub breakable: bool,

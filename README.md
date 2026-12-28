@@ -139,7 +139,7 @@ Some general notes on the support and availability on different platforms:
 | draw.io diagrams               | Yes              | Yes                    | Yes       | No          |
 | Git                            | Yes              | Yes                    | Yes       | No          |
 | Persistent terminals           | Yes              | Yes, with host shells  | Yes       | No          |
-| Python debugging               | Yes              | Remote vaults only     | ?         | No          |
+| Python and Rust debugging      | Yes              | Remote vaults only     | ?         | No          |
 | Notebooks                      | Yes              | Yes, with host kernels | ?         | No          |
 | Spell checking                 | Yes              | Yes                    | No        | No          |
 | Remote vaults                  | x86-64 & AArch64 | Same architecture      | Yes       | No          |

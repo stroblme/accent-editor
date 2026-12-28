@@ -11,6 +11,8 @@ use terminal::Term;
 use vte4::TerminalExt as _;
 
 const PROMPT: &str = ">>> ";
+/// lldb-dap's, which takes an expression at a time and no statements over several lines.
+const PLAIN: &str = "> ";
 /// The prompt for the next line of a statement.
 const MORE: &str = "... ";
 /// DECTCEM off: with no prompt there is nothing to type at. The reset a session starts with shows
@@ -24,6 +26,8 @@ pub(super) struct Console {
     line: RefCell<Line>,
     /// The session the prompt is up for, and its program, from the program's start to its end.
     session: RefCell<Option<(u64, String)>>,
+    /// Whether that program is a [`native`] one.
+    native: Cell<bool>,
     /// Whether the prompt is on the screen, to be erased before anything is printed above it.
     shown: Cell<bool>,
     /// An answer is out: the prompt waits for it, keys still going into the line, and lines
@@ -39,12 +43,13 @@ pub(super) struct Console {
 }
 
 impl Console {
-    fn session(&self) -> Option<u64> {
+    pub(super) fn session(&self) -> Option<u64> {
         self.session.borrow().as_ref().map(|(id, _)| *id)
     }
 
     fn prompt(&self) -> &'static str {
         match self.block.borrow().is_empty() {
+            true if self.native.get() => PLAIN,
             true => PROMPT,
             false => MORE,
         }
@@ -65,6 +70,8 @@ impl App {
         console
             .session
             .replace(Some((session, program.to_string())));
+        let run = self.debugger.run();
+        (console.native).set(run.is_some_and(|run| native(&run.language)));
         console.busy.set(false);
         console.queue.borrow_mut().clear();
         console.block.borrow_mut().clear();
@@ -94,7 +101,7 @@ impl App {
         }
     }
 
-    fn new_console(self: &Rc<Self>, how: Opened, at: Option<(Rc<Pane>, i32)>) {
+    pub(super) fn new_console(self: &Rc<Self>, how: Opened, at: Option<(Rc<Pane>, i32)>) {
         let key = terminal::console_key();
         self.open_shell_at(key, terminal::Shell::Console, how, at);
         let Some(term) = self.console() else {
@@ -200,7 +207,7 @@ impl App {
             block.push(line);
             block.join("\n")
         };
-        if line::unfinished(&code) {
+        if !console.native.get() && line::unfinished(&code) {
             return self.console_prompt(term);
         }
         console.block.borrow_mut().clear();

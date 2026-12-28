@@ -6,6 +6,7 @@
 //! answers. Lines are 0-based here and 1-based on the wire; paths are vault-relative inside the
 //! vault and absolute outside, as a [`Location`](crate::Location)'s.
 
+mod cargo;
 mod session;
 
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ pub use accent_core::config::{Breakpoint, ExceptionFilter};
 use accent_core::config::DebugConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::task::AbortHandle;
 
 use crate::kernel::{Cells, Kernels};
 use crate::language::{Pos, Task, in_path, remote_task_then, session_root};
@@ -152,6 +154,8 @@ pub enum Category {
 /// What a session has to say unasked, as [`Event::Debug`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum News {
+    /// The program is built first, what is said of it coming as [`News::Output`].
+    Building,
     /// The adapter asks for the program to be run in a terminal; answer with
     /// [`Vault::debug_answer`].
     Terminal {
@@ -195,10 +199,19 @@ pub enum News {
 const ADAPTERS: &[(&str, &str, &[&str])] = &[
     ("python3", "debugpy", DEBUGPY),
     ("python", "debugpy", DEBUGPY),
+    ("rust", LLDB, &[LLDB, "--repl-mode=variable"]),
 ];
+
+/// LLVM's adapter, for programs compiled to machine code: its protocol id and its command, whose
+/// console reads a name as a variable rather than as a command of the debugger's (18 on).
+const LLDB: &str = "lldb-dap";
 
 /// debugpy serves any interpreter: the program loads debugpy from the adapter's install.
 const DEBUGPY: &[&str] = &["python3", "-m", "debugpy.adapter"];
+
+/// The exception a Rust program can stop at, by its filter's id: the function every panic goes
+/// through, on which a breakpoint stands for a filter lldb-dap does not offer.
+pub const PANIC: &str = "rust_panic";
 
 /// A day stands for no deadline: the REPL runs the reader's code, and a dropped link or the
 /// session's end frees the wait first.
@@ -214,10 +227,17 @@ pub(crate) fn adapter(cfg: &DebugConfig, language: &str) -> Result<(&'static str
     let Some((_, id, argv)) = ADAPTERS.iter().find(|(l, ..)| *l == language) else {
         return Err(Error::Language(format!("{language} cannot be debugged")));
     };
-    let argv = match cfg.adapters.get(language) {
+    let mut argv = match cfg.adapters.get(language) {
         Some(argv) => argv.clone(),
         None => argv.iter().map(|s| s.to_string()).collect(),
     };
+    // Debian and Ubuntu install it under its version alone.
+    let mut versioned = (18..=40).rev().map(|version| format!("{LLDB}-{version}"));
+    if argv.first().is_some_and(|exe| exe == LLDB && !in_path(exe))
+        && let Some(exe) = versioned.find(|exe| in_path(exe))
+    {
+        argv[0] = exe;
+    }
     let exe = argv.first().map_or("", String::as_str);
     if !in_path(exe) {
         return Err(Error::Language(format!("{exe} is not installed")));
@@ -268,6 +288,16 @@ pub(crate) struct Debugs {
     root: PathBuf,
     events: Sender<Event>,
     sessions: Registry<Session>,
+    /// The programs being built, each before its session starts.
+    builds: Registry<AbortHandle>,
+}
+
+/// End a build: answered once its commands were told.
+async fn end(build: &AbortHandle) {
+    build.abort();
+    while !build.is_finished() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 impl Debugs {
@@ -276,6 +306,7 @@ impl Debugs {
             root,
             events,
             sessions: Registry::new("debug session"),
+            builds: Registry::new("build"),
         }
     }
 
@@ -283,6 +314,29 @@ impl Debugs {
     pub(crate) fn start(self: &Arc<Self>, id: u64, launch: Launch, cfg: &DebugConfig) -> Task<()> {
         let (debugs, cfg) = (self.clone(), cfg.clone());
         Task::spawn(session::start(debugs, id, launch, cfg))
+    }
+
+    /// Build the Rust program `file` belongs to, what cargo says of it told as output: the
+    /// arguments of its launch.
+    async fn build(&self, id: u64, file: PathBuf) -> Result<Value> {
+        let events = self.events.clone();
+        let emit = move |news| {
+            let _ = events.send(Event::Debug { session: id, news });
+        };
+        emit(News::Building);
+        let said = move |line| {
+            emit(News::Output {
+                category: Category::Stdout,
+                text: format!("{line}\n"),
+            })
+        };
+        let build = Task::spawn(cargo::build(file, said));
+        if !self.builds.register(id, &Arc::new(build.abort_handle())) {
+            return Err(accent_core::Error::Cancelled.into());
+        }
+        let built = build.await;
+        self.builds.remove(id);
+        built
     }
 
     /// Attach to `attach.kernel`'s debugger; answered once it stops where asked.
@@ -296,10 +350,13 @@ impl Debugs {
         Task::spawn(async move { session::attach(debugs, id, attach, debuggee?).await })
     }
 
-    /// End the program and its adapter; a session already over is no error.
+    /// End the program and its adapter, or its build; a session already over is no error.
     pub(crate) fn stop(&self, id: u64) -> Task<()> {
-        let session = self.sessions.remove(id);
+        let (session, build) = (self.sessions.remove(id), self.builds.remove(id));
         Task::spawn(async move {
+            if let Some(build) = build {
+                end(&build).await;
+            }
             if let Some(session) = session {
                 session.stop().await;
             }
@@ -312,6 +369,7 @@ impl Debugs {
     /// gone.
     /// Blocks on the runtime, as `Languages::shutdown` does, and starts none when nothing runs.
     pub(crate) fn shutdown(&self) {
+        self.builds.shutdown(end);
         self.sessions.shutdown(Session::stop);
     }
 }
@@ -395,15 +453,16 @@ sessions! {
 /// The calls the macro does not write: starting reads the vault's config, as running a program
 /// without its debugger does, and stopping a session already over is no error.
 impl Vault {
-    /// How `program`, vault-relative, runs without its debugger: in the interpreter and the folder
-    /// [`debug_start`](Self::debug_start) would run it in, on the host for a remote vault.
-    pub fn debug_command(&self, program: &str) -> Task<Command> {
+    /// How `program`, vault-relative and in `language`, runs without its debugger: in the
+    /// interpreter and the folder [`debug_start`](Self::debug_start) would run it in, or by
+    /// `cargo run`, on the host for a remote vault.
+    pub fn debug_command(&self, program: &str, language: &str) -> Task<Command> {
         match &self.backend {
-            Backend::Local(v) => v.debug_command(program),
+            Backend::Local(v) => v.debug_command(program, language),
             Backend::Remote(r) => remote_task_then(
                 r.clone(),
                 "debug_command",
-                json!([program]),
+                json!([program, language]),
                 crate::rpc::DEADLINE,
                 |_, answer| Ok(answer),
             ),
@@ -457,8 +516,12 @@ impl Vault {
 }
 
 impl Local {
-    pub fn debug_command(&self, program: &str) -> Task<Command> {
+    pub fn debug_command(&self, program: &str, language: &str) -> Task<Command> {
         let (root, python) = (self.root().to_path_buf(), self.config().debug.python);
+        if language == "rust" {
+            let program = root.canonicalize().unwrap_or(root).join(program);
+            return Task::spawn(async move { cargo::command(&program).await });
+        }
         let program = root.join(program);
         Task::blocking(move || Ok(command(&root, &program, &python)))
     }

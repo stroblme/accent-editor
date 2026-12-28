@@ -248,6 +248,11 @@ impl Rows {
         let mut set = at.set.clone();
         let mut fields = Vec::new();
         for ((title, tooltip, setting), _) in FIELDS.into_iter().zip(offered).filter(|f| f.1) {
+            // lldb reads a count alone, and stops on every hit past it as well.
+            let tooltip = match title {
+                "Hit Count" if at.key.ends_with(".rs") => "Stop from this hit on, such as 5",
+                _ => tooltip,
+            };
             let field = adw::EntryRow::builder()
                 .title(title)
                 .text(setting(&mut set).as_deref().unwrap_or_default())

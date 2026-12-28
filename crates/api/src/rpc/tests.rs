@@ -1226,7 +1226,7 @@ fn a_program_runs_without_its_debugger_as_the_host_finds_it() {
     });
     let run: crate::debug::Command = w
         .client
-        .call("debug_command", json!(["sub/demo.py"]))
+        .call("debug_command", json!(["sub/demo.py", "python3"]))
         .unwrap();
     assert!(run.args[0].ends_with("sub/.venv/bin/python"), "{run:?}");
     assert!(run.args[1].ends_with("sub/demo.py"), "{run:?}");

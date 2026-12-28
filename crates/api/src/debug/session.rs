@@ -10,9 +10,10 @@ use std::time::Duration;
 use accent_core::config::DebugConfig;
 use accent_dap::types::Capabilities;
 use accent_dap::types::{
-    BreakpointEventBody, CompletionsResponse, EvaluateResponse, ExitedEventBody, OutputEventBody,
-    RunInTerminalRequestArguments, ScopesResponse, SetBreakpointsResponse, StackTraceResponse,
-    StoppedEventBody, ThreadsResponse, VariablesResponse,
+    BreakpointEventBody, CompletionsResponse, EvaluateResponse, ExceptionBreakpointsFilter,
+    ExitedEventBody, OutputEventBody, RunInTerminalRequestArguments, ScopesResponse,
+    SetBreakpointsResponse, StackTraceResponse, StoppedEventBody, ThreadsResponse,
+    VariablesResponse,
 };
 use accent_dap::{Client, Incoming, Incomings};
 use serde::de::DeserializeOwned;
@@ -21,7 +22,7 @@ use tokio::sync::oneshot;
 
 use super::{
     Attach, Breakpoint, Candidate, Category, Context, Debugs, Evaluated, ExceptionFilter, Frame,
-    Launch, News, Placed, Scope, Step, Supports, Thread, Variable,
+    Launch, News, PANIC, Placed, Scope, Step, Supports, Thread, Variable,
 };
 use crate::kernel::{Cells, DebugInfo, Debuggee, DumpCell};
 use crate::language::{Pos, session_root};
@@ -35,6 +36,10 @@ pub(super) struct Session {
     placed: Mutex<HashMap<String, Held>>,
     /// How a notebook's kernel names its cells' files; `None` for a program's session.
     cells: Option<Cells>,
+    /// Whether the adapter is lldb-dap, which debugs programs compiled to machine code.
+    native: bool,
+    /// The breakpoint on [`PANIC`], by the id its stops name.
+    panic: Mutex<Option<i64>>,
 }
 
 /// Why a kernel's cells cannot be debugged where it names them otherwise.
@@ -60,31 +65,62 @@ pub(super) async fn start(
     launch: Launch,
     cfg: DebugConfig,
 ) -> Result<()> {
-    let root = &debugs.root;
-    let program = root.join(&launch.program);
     let (adapter_id, argv) = super::adapter(&cfg, &launch.language)?;
-    let cwd = session_root(root, &program, &[]);
+    let native = adapter_id == super::LLDB;
+    let mut root = debugs.root.clone();
+    // Cargo and lldb name files by their real paths, whatever link the vault was opened through.
+    if native && let Ok(real) = root.canonicalize() {
+        root = real;
+    }
+    let program = root.join(&launch.program);
+    let cwd = session_root(&root, &program, &[]);
+    let mut arguments = match native {
+        true => debugs.build(id, program).await?,
+        false => json!({
+            "name": "accent",
+            "program": program,
+            "cwd": cwd,
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "subProcess": false,
+            "python": super::interpreter(&root, &program, &cfg.python),
+        }),
+    };
     let (client, incomings) = Client::spawn(&argv, &cwd)
         .map_err(|e| Error::Language(format!("cannot start {}: {e}", argv[0])))?;
-    let capabilities = match client.initialize(adapter_id).await {
+    let mut capabilities = match client.initialize(adapter_id).await {
         Ok(capabilities) => capabilities,
         Err(e) => return Err(failed(&argv[0], &client, e)),
     };
+    if native {
+        // lldb-dap offers C++'s.
+        capabilities.exception_breakpoint_filters = vec![ExceptionBreakpointsFilter {
+            filter: PANIC.to_string(),
+            label: "Rust Panics".to_string(),
+            description: None,
+            default: true,
+        }];
+        if capabilities.lldb.is_null() {
+            arguments["initCommands"] = json!([]);
+            let _ = debugs.events.send(Event::Debug {
+                session: id,
+                news: News::Output {
+                    category: Category::Console,
+                    text: "Text and collections show raw before LLDB 19\n".to_string(),
+                },
+            });
+        }
+    }
     let stop_at = told(&debugs, id, capabilities, &launch.exceptions);
     // Before `launch`: the adapter asks for the program to be run while it is out, and is
     // configured once it says `initialized`.
     let (done, configured) = oneshot::channel();
     let configuration = Some((launch.breakpoints, stop_at, done));
-    let session = register(&debugs, id, client, incomings, None, configuration).await?;
-    let arguments = json!({
-        "name": "accent",
-        "program": program,
-        "cwd": cwd,
-        "console": "integratedTerminal",
-        "justMyCode": true,
-        "subProcess": false,
-        "python": super::interpreter(root, &program, &cfg.python),
-    });
+    let session = Session {
+        native,
+        ..Session::new(client, root)
+    };
+    let session = register(&debugs, id, session, incomings, configuration).await?;
     let launched = session
         .client
         .request_unbounded::<Value>("launch", arguments);
@@ -140,7 +176,11 @@ pub(super) async fn attach(
         }
     };
     let stop_at = told(&debugs, id, capabilities, &attach.exceptions);
-    let session = register(&debugs, id, client, incomings, Some(cells.clone()), None).await?;
+    let session = Session {
+        cells: Some(cells.clone()),
+        ..Session::new(client, debugs.root.clone())
+    };
+    let session = register(&debugs, id, session, incomings, None).await?;
     // The kernel's output stays its runs', as without the debugger.
     let arguments = json!({"justMyCode": true, "redirectOutput": false});
     if let Err(e) = session.client.request::<Value>("attach", arguments).await {
@@ -201,17 +241,11 @@ fn told(
 async fn register(
     debugs: &Arc<Debugs>,
     id: u64,
-    client: Client,
+    session: Session,
     incomings: Incomings,
-    cells: Option<Cells>,
     configuration: Option<Configuration>,
 ) -> Result<Arc<Session>> {
-    let session = Arc::new(Session {
-        client,
-        root: debugs.root.clone(),
-        placed: Mutex::default(),
-        cells,
-    });
+    let session = Arc::new(session);
     if !debugs.sessions.register(id, &session) {
         session.client.shutdown().await;
         return Err(accent_core::Error::Cancelled.into());
@@ -287,7 +321,8 @@ async fn forward(
             "stopped" => {
                 if let Some(stopped) = read::<StoppedEventBody>(body) {
                     let thread = stopped.thread_id;
-                    let (reason, text, description) = why(stopped);
+                    let panic = session.upgrade().and_then(|s| *locked(&s.panic));
+                    let (reason, text, description) = why(stopped, panic);
                     emit(News::Stopped {
                         thread,
                         reason,
@@ -303,6 +338,10 @@ async fn forward(
                 };
                 let category = match output.category.as_deref() {
                     Some("telemetry") => continue,
+                    // lldb-dap's is that it reads no Rust expressions, at every start.
+                    Some("important") if session.upgrade().is_some_and(|s| s.native) => {
+                        Category::Console
+                    }
                     Some("important") => Category::Important,
                     Some("stdout") => Category::Stdout,
                     Some("stderr") => Category::Stderr,
@@ -374,6 +413,17 @@ fn read<T: DeserializeOwned>(body: Value) -> Option<T> {
 }
 
 impl Session {
+    fn new(client: Client, root: PathBuf) -> Session {
+        Session {
+            client,
+            root,
+            placed: Mutex::default(),
+            cells: None,
+            native: false,
+            panic: Mutex::default(),
+        }
+    }
+
     /// What the adapter waits for after `initialized`: the breakpoints, each file's answer told
     /// as it comes, the exceptions to stop at, then `configurationDone`, which lets the program
     /// run.
@@ -399,9 +449,24 @@ impl Session {
         {
             tracing::warn!("the debug adapter refused configurationDone: {e}");
         }
+        // lldb-dap answers the first of these with the threads the program started with, so it is
+        // asked for before a stop's are.
+        if self.native {
+            let _ = self.client.request::<Value>("threads", json!({})).await;
+        }
     }
 
     pub(super) async fn exceptions(&self, filters: Vec<String>) -> Result<()> {
+        if self.native {
+            let functions: Vec<Value> = filters.iter().map(|name| json!({"name": name})).collect();
+            let arguments = json!({"breakpoints": functions});
+            let answer: SetBreakpointsResponse = self
+                .client
+                .request("setFunctionBreakpoints", arguments)
+                .await?;
+            *locked(&self.panic) = answer.breakpoints.first().and_then(|b| b.id);
+            return Ok(());
+        }
         let arguments = json!({"filters": filters});
         self.client
             .request::<Value>("setExceptionBreakpoints", arguments)
@@ -479,10 +544,20 @@ impl Session {
     pub(super) async fn stack(&self, thread: i64) -> Result<Vec<Frame>> {
         let arguments = json!({"threadId": thread});
         let answer: StackTraceResponse = self.client.request("stackTrace", arguments).await?;
+        // lldb-dap names the sources of what is compiled as they were where it was compiled, glibc's
+        // on another machine's disk.
+        let here = |path: &String| {
+            let path = Path::new(path);
+            !self.native || (path.is_absolute() && path.is_file())
+        };
         let frames = answer.stack_frames.into_iter().map(|f| Frame {
             id: f.id,
             name: f.name,
-            path: f.source.and_then(|s| s.path).map(|p| self.ours(&p)),
+            path: f
+                .source
+                .and_then(|s| s.path)
+                .filter(here)
+                .map(|p| self.ours(&p)),
             pos: Pos {
                 line: f.line.saturating_sub(1),
                 character: f.column.saturating_sub(1),
@@ -494,10 +569,11 @@ impl Session {
     pub(super) async fn scopes(&self, frame: i64) -> Result<Vec<Scope>> {
         let arguments = json!({"frameId": frame});
         let answer: ScopesResponse = self.client.request("scopes", arguments).await?;
+        // lldb-dap calls none expensive, its `Globals` being the program's, the libraries' included.
         let scopes = answer.scopes.into_iter().map(|s| Scope {
+            expensive: s.expensive || (self.native && s.name != "Locals"),
             name: s.name,
             reference: s.variables_reference,
-            expensive: s.expensive,
         });
         Ok(scopes.collect())
     }
@@ -643,15 +719,19 @@ fn replaced(before: &[char], length: u32, text: &str) -> u32 {
 
 /// Why the program stopped: the reason, the exception's or the signal's words, and what else the
 /// adapter says of it. lldb-dap calls a signal an exception, and a pause the signal it is made
-/// with, and a breakpoint by its number, which says nothing to a reader.
-fn why(stopped: StoppedEventBody) -> (String, Option<String>, Option<String>) {
+/// with, and a breakpoint by its number, which says nothing to a reader but where it is `panic`'s.
+fn why(stopped: StoppedEventBody, panic: Option<i64>) -> (String, Option<String>, Option<String>) {
     let said = stopped.description.as_deref().unwrap_or_default();
     if stopped.reason == "exception" && said.starts_with("signal ") {
         let text = (said != "signal SIGSTOP").then(|| said.to_string());
         return ("signal".to_string(), text, None);
     }
-    let numbered = said.starts_with("breakpoint ");
-    let description = stopped.description.filter(|_| !numbered);
+    let numbered = said.strip_prefix("breakpoint ");
+    if panic.is_some_and(|id| numbered.is_some_and(|n| n.starts_with(&format!("{id}.")))) {
+        return ("panic".to_string(), None, None);
+    }
+    let described = numbered.is_none();
+    let description = stopped.description.filter(|_| described);
     (stopped.reason, stopped.text, description)
 }
 
@@ -733,7 +813,7 @@ mod tests {
                 description: Some(description.to_string()),
                 ..Default::default()
             };
-            let (reason, text, description) = why(stopped);
+            let (reason, text, description) = why(stopped, Some(2));
             (reason, text.unwrap_or_default(), description.is_some())
         };
         let own =
@@ -743,8 +823,12 @@ mod tests {
         let crash = "signal SIGSEGV: address not mapped to object";
         assert_eq!(said("exception", crash), own("signal", crash, false));
         assert_eq!(
-            said("breakpoint", "breakpoint 2.1"),
+            said("breakpoint", "breakpoint 21.1"),
             own("breakpoint", "", false)
+        );
+        assert_eq!(
+            said("breakpoint", "breakpoint 2.1"),
+            own("panic", "", false)
         );
         // debugpy's are the adapter's to word.
         assert_eq!(said("exception", "ValueError"), own("exception", "", true));

@@ -40,17 +40,17 @@ impl App {
             return;
         };
         let running = self.debugger.running();
-        let debuggable = self.code_program().is_some();
+        let language = self.code_language();
         // A notebook's Debug is on the kernel's strip (user decision 2026-11-19).
         let cells = self.code_notebook().is_some();
         sidebar.set_code_visible(self.code_doc().is_some() || running);
         self.sync_kernel();
         self.name_kernel();
         if !running {
-            sidebar.clear_debug(debuggable, cells);
+            sidebar.clear_debug(language.as_deref(), cells);
             self.refill_watches();
         }
-        if running || debuggable || cells {
+        if running || language.is_some() || cells {
             self.refill_breakpoints();
             self.refill_exceptions();
         }

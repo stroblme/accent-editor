@@ -12,12 +12,15 @@ mod cell;
 
 use cell::CellRun;
 
+/// Why there is nothing to run or debug.
+const NO_PROGRAM: &str = "no Python or Rust file is in front";
+
 /// One session, from Start until its end.
 #[derive(Default)]
 pub(super) struct Run {
     id: u64,
     program: String,
-    language: String,
+    pub(super) language: String,
     state: Cell<State>,
     /// The frame Variables is about.
     frame: Cell<Option<i64>>,
@@ -49,7 +52,7 @@ enum State {
 }
 
 impl App {
-    /// Start Debugging: the Code pane's Python file, else the program last debugged here.
+    /// Start Debugging: the Code pane's file, else the program last debugged here.
     pub(crate) fn start_debugging(self: &Rc<Self>) {
         // The Flatpak's kernels are the host's, and debugpy with them.
         if let Some(tab) = self.code_notebook() {
@@ -71,13 +74,14 @@ impl App {
         let last = self.debugger.last.borrow().clone();
         match self.code_program().or(last) {
             Some((program, language)) => self.launch_program(program, language),
-            None => self.debug_cannot("start debugging", "no Python file is in front"),
+            None => self.debug_cannot("start debugging", NO_PROGRAM),
         }
     }
 
-    /// Run Without Debugging: the Code pane's Python file in the program's terminal, in the
-    /// interpreter and the folder a session would run it in, the vault's tabs with edits written
-    /// first as Start Debugging writes them. No session starts, so the console stays as it was.
+    /// Run Without Debugging: the Code pane's file in the program's terminal, a Python one in the
+    /// interpreter and the folder a session would run it in, a Rust one by `cargo run`, the
+    /// vault's tabs with edits written first as Start Debugging writes them. No session starts, so
+    /// the console stays as it was.
     pub(crate) fn run_without_debugging(self: &Rc<Self>) {
         // As debugging a local vault there: the sandbox has neither the vault's interpreter nor
         // the host's.
@@ -92,11 +96,12 @@ impl App {
         if self.debugger.running() {
             return self.debug_cannot("run the program", "a program is being debugged");
         }
-        let (Some(vault), Some((program, _))) = (self.vault().cloned(), self.code_program()) else {
-            return self.debug_cannot("run the program", "no Python file is in front");
+        let (Some(vault), Some((program, language))) = (self.vault().cloned(), self.code_program())
+        else {
+            return self.debug_cannot("run the program", NO_PROGRAM);
         };
         self.save_vault_tabs();
-        let asked = vault.debug_command(&program);
+        let asked = vault.debug_command(&program, &language);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(app) = weak.upgrade() else {
@@ -126,7 +131,7 @@ impl App {
         });
     }
 
-    /// Whether Run Without Debugging has the Code pane's Python file to run, and no session runs.
+    /// Whether Run Without Debugging has the Code pane's file to run, and no session runs.
     pub(crate) fn can_run(&self) -> bool {
         !self.debugger.running() && self.code_program().is_some()
     }
@@ -148,6 +153,11 @@ impl App {
         }
     }
 
+    /// The language of [`code_program`](Self::code_program).
+    pub(crate) fn code_language(&self) -> Option<String> {
+        Some(self.code_program()?.1)
+    }
+
     /// `tab`'s file and language, where it is a vault's file a debugger runs.
     pub(crate) fn program_of(&self, tab: &Tab) -> Option<(String, String)> {
         Some((tab.rel(), lang::language_id(tab)))
@@ -167,8 +177,8 @@ impl App {
         let launch = Launch {
             program: program.clone(),
             language: language.clone(),
-            breakpoints: self.debugger.files(self),
-            exceptions: self.debugger.exceptions(),
+            breakpoints: self.debugger.files(self, &language),
+            exceptions: self.debugger.exceptions_in(&language),
         };
         self.debugger
             .last
@@ -208,6 +218,13 @@ impl App {
                 // Stopping while starting fails the start: the reader's doing, not news.
                 (Err(_), State::Stopping) => app.debug_ended(run.id),
                 (Err(e), _) => {
+                    // The console says what of the program did not build.
+                    if native(&run.language)
+                        && app.debugger.console.session() == Some(run.id)
+                        && let Some(term) = app.console()
+                    {
+                        app.reveal_page(&term.page);
+                    }
                     app.debug_cannot("start debugging", e);
                     app.debug_ended(run.id);
                 }
@@ -347,7 +364,18 @@ impl App {
         match news {
             // A Stop sent before the session was registered reached nothing: this is the session
             // it missed.
-            News::Terminal { .. } if stopping => self.send_stop(&run),
+            News::Terminal { .. } | News::Building if stopping => self.send_stop(&run),
+            News::Building => {
+                let active = self.pane();
+                if self.console().is_none() && self.program_tab().is_none() {
+                    let place = self.program_pane();
+                    self.new_console(Opened::Restored, place);
+                }
+                self.open_console(run.id, doc::file_name(&run.program));
+                if self.set_active_pane(&active) {
+                    self.sync_active();
+                }
+            }
             News::Terminal {
                 seq,
                 args,
@@ -355,7 +383,10 @@ impl App {
                 env,
             } => {
                 self.open_program(&run, seq, args, cwd, env);
-                self.open_console(run.id, doc::file_name(&run.program));
+                // One that was built opened it before.
+                if self.debugger.console.session() != Some(run.id) {
+                    self.open_console(run.id, doc::file_name(&run.program));
+                }
             }
             News::Stopped { .. } | News::Continued if stopping => {}
             News::Stopped {
@@ -369,6 +400,7 @@ impl App {
                     ("breakpoint", _) => "Paused on breakpoint".to_string(),
                     ("exception", Some(text)) => format!("Paused on exception: {text}"),
                     ("exception", None) => "Paused on exception".to_string(),
+                    ("panic", _) => "Paused on panic".to_string(),
                     ("signal", Some(text)) => format!("Paused on {text}"),
                     _ => "Paused".to_string(),
                 };
@@ -377,7 +409,7 @@ impl App {
                     run.state.set(State::Paused { thread });
                 }
                 self.sync_debug();
-                self.show_stop(&run, thread);
+                self.show_stop(&run, thread, matches!(reason.as_str(), "panic" | "signal"));
             }
             News::Continued => {
                 if matches!(run.state.get(), State::Paused { .. }) {
@@ -401,7 +433,11 @@ impl App {
                 self.refill_breakpoints();
             }
             News::Exceptions(offered) => {
-                self.debugger.exceptions.replace(offered);
+                // The other debugger's stay as they are.
+                let mut known = self.debugger.exceptions.borrow_mut();
+                known.retain(|e| (e.filter == PANIC) != native(&run.language));
+                known.extend(offered);
+                drop(known);
                 self.save_session_soon();
                 self.refill_exceptions();
             }
@@ -424,8 +460,9 @@ impl App {
     }
 
     /// Where the program stopped: its threads with the paused one open on its calls, and the
-    /// innermost of those selected. A stop that names no thread is the first one's.
-    fn show_stop(self: &Rc<Self>, run: &Rc<Run>, thread: Option<i64>) {
+    /// innermost of those selected, or with `own` the innermost in the vault, where a panic and a
+    /// signal are the reader's to look at. A stop that names no thread is the first one's.
+    fn show_stop(self: &Rc<Self>, run: &Rc<Run>, thread: Option<i64>, own: bool) {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
@@ -450,8 +487,10 @@ impl App {
                 let why = run.paused.borrow().clone();
                 sidebar.set_debug_threads(&threads, Some((thread, frames.clone())), &why);
             }
-            if let Some(top) = frames.first() {
-                app.select_frame(top);
+            let path = |f: &&Frame| f.path.as_deref().is_some_and(|p| !doc::is_loose_key(p));
+            let ours = frames.iter().find(path).filter(|_| own);
+            if let Some(frame) = ours.or(frames.first()) {
+                app.select_frame(frame);
             }
         });
     }
@@ -645,6 +684,25 @@ impl App {
         Some(vault.debug_evaluate(run.id, run.frame.get(), expression, context))
     }
 
+    /// What a hover in file `key` asks the paused program for `expression`, where its debugger runs
+    /// the file. lldb finds a name the call selected has not got among the libraries' symbols, so
+    /// a Rust program is asked only for the call's own variables.
+    pub(crate) fn debug_hover(
+        &self,
+        key: &str,
+        expression: String,
+    ) -> Option<accent_api::Task<Evaluated>> {
+        let run = self
+            .debugger
+            .run()
+            .filter(|run| takes(&run.language, key))?;
+        let first = expression.split('.').next().unwrap_or_default();
+        if native(&run.language) && !self.debugger.values.has(first) {
+            return None;
+        }
+        self.debug_evaluate(expression, Context::Hover)
+    }
+
     /// Where the program is paused, as a count of its moves: an answer about it holds only while
     /// this stays the same.
     pub(super) fn paused_at(&self) -> Option<u32> {
@@ -792,10 +850,11 @@ impl App {
         };
         let (Some(run), Some(state)) = (run, state) else {
             let cells = self.code_notebook().is_some();
-            return sidebar.clear_debug(self.code_program().is_some(), cells);
+            return sidebar.clear_debug(self.code_language().as_deref(), cells);
         };
         let said = run.paused.borrow();
         let line = match state {
+            State::Starting if native(&run.language) => "Building…",
             State::Starting => "Starting…",
             State::Running => "Running",
             State::Paused { .. } => said.0.as_str(),
@@ -851,20 +910,16 @@ impl App {
     /// were, and with them the Code pane over the program's file.
     fn put_program(self: &Rc<Self>, program: terminal::Program) {
         let old = self.program_tab();
-        let place = old.as_ref().and_then(|old| {
-            let pane = self.pane_of(&old.page)?;
-            let at = pane.tabs.page_position(&old.page);
+        // Else before the console, open already where the program was built.
+        let built = self.debugger.console.session().and_then(|_| self.console());
+        let before = old.clone().or(built);
+        let place = before.as_ref().and_then(|before| {
+            let pane = self.pane_of(&before.page)?;
+            let at = pane.tabs.page_position(&before.page);
             Some((pane, at))
         });
         let active = self.pane();
-        let side = match self.config.borrow().debug_terminal {
-            DebugTerminal::Same => None,
-            DebugTerminal::Right => Some(Side::Right),
-            DebugTerminal::Left => Some(Side::Left),
-            DebugTerminal::Up => Some(Side::Up),
-            DebugTerminal::Down => Some(Side::Down),
-        };
-        let place = place.or_else(|| Some((self.split_beside(&active, side?), 0)));
+        let place = place.or_else(|| self.program_pane());
         // Put in its place, not moved there: AdwTabBar's reorder animation stalls on a tab that
         // closes while it runs, and leaves the new tab undrawn.
         let shell = terminal::Shell::Program(Rc::new(program));
@@ -873,9 +928,9 @@ impl App {
         if self.set_active_pane(&active) {
             self.sync_active();
         }
-        // In front of its pane where the last session's was.
-        if let (Some(old), Some(new)) = (&old, self.doc_for(&key))
-            && old.page.is_selected()
+        // In front of its pane where the last session's was, or the console.
+        if let (Some(before), Some(new)) = (&before, self.doc_for(&key))
+            && before.page.is_selected()
             && let Some(pane) = self.pane_of(new.page())
         {
             pane.tabs.set_selected_page(new.page());
@@ -890,6 +945,19 @@ impl App {
                 }
             });
         }
+    }
+
+    /// The pane split off the active one for a program's terminal, as Preferences says, `None` for
+    /// the active one itself.
+    fn program_pane(self: &Rc<Self>) -> Option<(Rc<Pane>, i32)> {
+        let side = match self.config.borrow().debug_terminal {
+            DebugTerminal::Same => return None,
+            DebugTerminal::Right => Side::Right,
+            DebugTerminal::Left => Side::Left,
+            DebugTerminal::Up => Side::Up,
+            DebugTerminal::Down => Side::Down,
+        };
+        Some((self.split_beside(&self.pane(), side), 0))
     }
 
     /// Tell the adapter the program runs.
@@ -916,7 +984,7 @@ impl App {
         if !run.started() {
             return;
         }
-        let exceptions = self.debugger.exceptions();
+        let exceptions = self.debugger.exceptions_in(&run.language);
         let on = exceptions.into_iter().filter(|e| e.on).map(|e| e.filter);
         let asked = vault.debug_exceptions(run.id, on.collect());
         glib::spawn_future_local(async move {
@@ -926,10 +994,14 @@ impl App {
         });
     }
 
-    /// The Breakpoints section's switches, one per exception the adapter offered.
+    /// The Breakpoints section's switches, one per exception the adapter offered: the session's, or
+    /// that of the Code pane's file.
     pub(crate) fn refill_exceptions(&self) {
         if let Some(sidebar) = self.sidebar.get() {
-            sidebar.set_debug_exceptions(&self.debugger.exceptions());
+            let run = self.debugger.run().map(|run| run.language.clone());
+            let language = run.or_else(|| self.code_language());
+            let exceptions = self.debugger.exceptions_in(&language.unwrap_or_default());
+            sidebar.set_debug_exceptions(&exceptions);
         }
     }
 
@@ -1020,6 +1092,9 @@ impl Run {
     /// Whether the program takes `key`'s breakpoints now. One still starting is told once it
     /// runs, so the file is noted; one stopping needs none.
     fn takes_breakpoints(&self, key: &str) -> bool {
+        if !takes(&self.language, key) {
+            return false;
+        }
         if self.state.get() == State::Starting {
             self.changed.borrow_mut().insert(key.to_string());
         }
@@ -1041,5 +1116,7 @@ mod tests {
         run.state.set(State::Stopping);
         assert!(!run.takes_breakpoints("demo.py"));
         assert_eq!(run.changed.take().len(), 1, "noted only while starting");
+        run.state.set(State::Running);
+        assert!(!run.takes_breakpoints("main.rs"), "another debugger's");
     }
 }

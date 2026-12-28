@@ -1585,11 +1585,10 @@ impl App {
                     self,
                     #[upgrade_or_default]
                     move |tab: &Rc<Tab>, expression: String| {
-                        use accent_api::debug::{Context, debuggable};
-                        if !debuggable(&lang::language_id(tab)) {
+                        if !accent_api::debug::debuggable(&lang::language_id(tab)) {
                             return None;
                         }
-                        app.debug_evaluate(expression, Context::Hover)
+                        app.debug_hover(&tab.rel(), expression)
                     }
                 )),
                 on_too_long: Rc::new(glib::clone!(

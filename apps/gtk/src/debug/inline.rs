@@ -21,6 +21,8 @@ const LONGEST: usize = 150;
 #[derive(Default)]
 pub(crate) struct Values {
     painted: RefCell<Option<(sourceview5::View, sourceview5::AnnotationProvider)>>,
+    /// The variables of the call selected.
+    names: RefCell<HashSet<String>>,
     /// Each line painted and what it says, for the drills.
     #[cfg(feature = "bench")]
     shown: RefCell<Vec<(i32, String)>>,
@@ -32,6 +34,8 @@ impl Values {
     /// annotations on one line draw over each other.
     pub(super) fn show(&self, tab: &impl Gutter, paused: u32, values: &[(String, String)]) {
         self.clear();
+        let names = values.iter().map(|(name, _)| name.clone());
+        self.names.replace(names.collect());
         let buffer = tab.buffer();
         let end = buffer
             .iter_at_line(paused as i32 + 1)
@@ -92,8 +96,14 @@ impl Values {
         if let Some((view, provider)) = self.painted.take() {
             view.annotations().remove_provider(&provider);
         }
+        self.names.take();
         #[cfg(feature = "bench")]
         self.shown.take();
+    }
+
+    /// Whether the call selected has a variable `name`.
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.names.borrow().contains(name)
     }
 
     /// Each line painted, from 1, and what it says.

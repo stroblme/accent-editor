@@ -632,9 +632,13 @@ impl Sidebar {
     }
 
     /// No session: Call Stack and Variables go, and the strip, offering Start Debugging, stays only
-    /// while the tab in front can be debugged (`debuggable`), and Watch and Breakpoints then or
-    /// while a notebook's `cells` can be, whose Debug is on the kernel's strip.
-    pub fn clear_debug(&self, debuggable: bool, cells: bool) {
+    /// while the tab in front can be debugged, its file in `language`, and Watch and Breakpoints
+    /// then or while a notebook's `cells` can be, whose Debug is on the kernel's strip.
+    pub fn clear_debug(&self, language: Option<&str>, cells: bool) {
+        let debuggable = language.is_some();
+        self.code
+            .native
+            .set(language.is_some_and(crate::debug::native));
         if let Some(debug) = &self.code.debug {
             debug.set_idle(debuggable, debuggable || cells);
             self.code.set_debugging(debuggable);

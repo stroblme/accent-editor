@@ -16,6 +16,7 @@ mod config_file;
 mod corpus;
 mod dangling;
 mod debug;
+mod debug_rust;
 mod diagnostics;
 mod diagram;
 mod diagram_nav;
@@ -534,6 +535,8 @@ use user_commands::bench_commands;
 ///   from `make drills`.
 /// - `ACCENT_BENCH_DEBUG=<rel>:<line>`: a debugpy session from a breakpoint on
 ///   `<line>` of the program `make drills` writes (`debug::bench_debug`).
+/// - `ACCENT_BENCH_DEBUG_RUST=<folder>`: the cargo project it writes there, built, debugged and
+///   run (`debug_rust::bench_debug_rust`). Edits it: a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_KERNEL=<rel>`: a Jupyter notebook it writes at `<rel>`, run on an ipykernel
 ///   (`kernel::bench_kernel`). Saves: a scratch vault under `/tmp`. `ACCENT_BENCH_KERNEL_SHOT=<png>`
 ///   adds a picture of the window while a cell's last outputs wait, dimmed, for its new ones.
@@ -758,6 +761,7 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     let info = std::env::var("ACCENT_BENCH_INFO").ok();
     let goals = std::env::var("ACCENT_BENCH_GOALS").ok();
     let debug = std::env::var("ACCENT_BENCH_DEBUG").ok();
+    let debug_rust = std::env::var("ACCENT_BENCH_DEBUG_RUST").ok();
     let kernel = std::env::var("ACCENT_BENCH_KERNEL").ok();
     let notebook_debug = std::env::var("ACCENT_BENCH_NOTEBOOK_DEBUG").ok();
     let search = std::env::var("ACCENT_BENCH_SEARCH").ok();
@@ -792,6 +796,7 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         && info.is_none()
         && goals.is_none()
         && debug.is_none()
+        && debug_rust.is_none()
         && kernel.is_none()
         && notebook_debug.is_none()
         && search.is_none()
@@ -1131,6 +1136,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(arg) = debug {
             return debug::bench_debug(&app, &arg);
+        }
+        if let Some(folder) = debug_rust {
+            return debug_rust::bench_debug_rust(&app, &folder);
         }
         if let Some(rel) = kernel {
             return kernel::bench_kernel(&app, &rel);

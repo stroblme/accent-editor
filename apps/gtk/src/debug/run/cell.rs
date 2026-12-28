@@ -111,8 +111,8 @@ impl App {
         }
         let attach = Attach {
             kernel: session,
-            breakpoints: self.debugger.files(self),
-            exceptions: self.debugger.exceptions(),
+            breakpoints: self.debugger.files(self, &run.language),
+            exceptions: self.debugger.exceptions_in(&run.language),
         };
         let attached = vault.debug_kernel(run.id, &attach);
         let (weak, run) = (Rc::downgrade(self), run.clone());

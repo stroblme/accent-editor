@@ -39,6 +39,10 @@ pub struct Capabilities {
     pub supports_conditional_breakpoints: bool,
     pub supports_hit_conditional_breakpoints: bool,
     pub supports_log_points: bool,
+    /// What lldb-dap says of its version, from 19 on and under another name from 21 on; `null`
+    /// from other adapters.
+    #[serde(rename = "$__lldb_version", alias = "__lldb")]
+    pub lldb: serde_json::Value,
 }
 
 /// A kind of exception the program can stop at, which the reader switches on and off.

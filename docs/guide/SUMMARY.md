@@ -18,7 +18,7 @@
 
 - [Code editing](code.md)
 - [Notebooks](notebooks.md)
-- [Debugging Python](debugging.md)
+- [Debugging](debugging.md)
 
 # Tools
 

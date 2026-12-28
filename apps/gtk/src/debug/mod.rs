@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::notebook::NotebookTab;
-use accent_api::debug::{Breakpoint, ExceptionFilter, Supports, debuggable};
+use accent_api::debug::{Breakpoint, ExceptionFilter, PANIC, Supports, debuggable};
 use accent_core::notebook::CellId;
 use std::collections::BTreeMap;
 
@@ -70,11 +70,12 @@ impl Debugger {
         saved
     }
 
-    /// The files' breakpoints a session starts with: a notebook's cells' reach its kernel through
-    /// the files the kernel writes them to, never by the notebook's own path.
-    pub(crate) fn files(&self, app: &App) -> Vec<(String, Vec<Breakpoint>)> {
+    /// The files' breakpoints a session in `language` starts with: a notebook's cells' reach its
+    /// kernel through the files the kernel writes them to, never by the notebook's own path.
+    pub(crate) fn files(&self, app: &App, language: &str) -> Vec<(String, Vec<Breakpoint>)> {
         let saved = self.saved(app).into_iter();
-        saved.filter(|(key, _)| !is_notebook(key)).collect()
+        let ours = |key: &str| !is_notebook(key) && takes(language, key);
+        saved.filter(|(key, _)| ours(key)).collect()
     }
 
     /// Hold on to a closing tab's breakpoints, for when its file is opened again.
@@ -118,8 +119,16 @@ impl Debugger {
         self.watches.borrow().clone()
     }
 
+    /// The exceptions every debugger offered.
     pub(crate) fn exceptions(&self) -> Vec<ExceptionFilter> {
         self.exceptions.borrow().clone()
+    }
+
+    /// The exceptions the debugger of `language` stops at.
+    pub(crate) fn exceptions_in(&self, language: &str) -> Vec<ExceptionFilter> {
+        let mut known = self.exceptions();
+        known.retain(|e| (e.filter == PANIC) == native(language));
+        known
     }
 
     /// The values painted after the lines, each `line:text`, for `ACCENT_BENCH_DEBUG`.
@@ -163,6 +172,17 @@ fn keep_cells(map: &mut BTreeMap<String, Vec<Breakpoint>>, tab: &NotebookTab) {
         saved if saved.is_empty() => map.remove(&tab.key()),
         saved => map.insert(tab.key(), saved),
     };
+}
+
+/// Whether `language`'s programs are compiled to machine code, which lldb-dap debugs, and not
+/// Python's, which debugpy does.
+pub(crate) fn native(language: &str) -> bool {
+    language == "rust"
+}
+
+/// Whether a session in `language` runs file `key`, and is told its breakpoints.
+fn takes(language: &str, key: &str) -> bool {
+    native(language) == key.ends_with(".rs")
 }
 
 /// Whether file `key` is a Jupyter notebook, whose breakpoints are its cells'.
