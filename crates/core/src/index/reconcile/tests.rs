@@ -28,6 +28,7 @@ fn a_stop_mid_walk_keeps_its_rows_and_the_next_reconcile_finishes_them() {
             "",
             &ScanOptions::default(),
             &|| stopped.load(std::sync::atomic::Ordering::Relaxed),
+            |_, _| {},
             |_, p| {
                 if p.phase == Phase::Index {
                     stopped.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -77,6 +78,7 @@ fn a_first_index_syncs_as_usual_again_once_it_ends() {
         "",
         &ScanOptions::default(),
         &|| stopped.load(std::sync::atomic::Ordering::Relaxed),
+        |_, _| {},
         |ix, p| {
             if p.phase == Phase::Index {
                 during.push((sync(ix), sync(&other), marker()));
@@ -97,6 +99,7 @@ fn a_first_index_syncs_as_usual_again_once_it_ends() {
         "",
         &ScanOptions::default(),
         &|| false,
+        |_, _| {},
         |ix, p| {
             if p.phase == Phase::Index {
                 during.push((sync(ix), sync(&other), marker()));
@@ -236,6 +239,7 @@ fn a_row_another_connection_wrote_mid_walk_is_not_written_twice() {
         "",
         &ScanOptions::default(),
         &|| false,
+        |_, _| {},
         |_, p| {
             // Between the first batch and the second: the other connection indexes it all.
             if p.phase == Phase::Index
@@ -288,6 +292,7 @@ fn a_walk_of_one_folder_changes_that_folder_alone() {
             &ScanOptions::default(),
             &|| false,
             |_, _| {},
+            |_, _| {},
         )
         .unwrap();
 
@@ -339,6 +344,7 @@ fn a_warm_walk_resolves_each_batch_as_it_commits_it() {
         "",
         &ScanOptions::default(),
         &|| false,
+        |_, _| {},
         |ix, p| {
             if p.phase == Phase::Index && between.is_none() {
                 between = Some(ix.backlinks("old.md").unwrap().len());
@@ -353,6 +359,28 @@ fn a_warm_walk_resolves_each_batch_as_it_commits_it() {
         "a.md's link was unresolved between batches"
     );
     assert_eq!(ix.backlinks("z.md").unwrap().len(), 1);
+}
+
+/// The folders git ignores are told as the scan ends, before a file is read, so a listing of what
+/// they hold need not walk the vault again beside the walk.
+#[test]
+fn the_ignored_folders_are_told_as_the_scan_ends() {
+    let (vault, db) = fixture();
+    fs::write(vault.path().join(".gitignore"), "build/\n").unwrap();
+    fs::create_dir_all(vault.path().join("sub/build")).unwrap();
+    let mut ix = open(&db);
+    let told = std::cell::RefCell::new(None);
+    ix.reconcile_with(
+        vault.path(),
+        "",
+        &ScanOptions::default(),
+        &|| false,
+        |dir, ignored| *told.borrow_mut() = Some((dir.to_string(), ignored)),
+        |_, p| assert!(p.phase == Phase::Scan || told.borrow().is_some()),
+    )
+    .unwrap();
+    let ignored = vec!["sub/build".to_string()];
+    assert_eq!(told.into_inner(), Some((String::new(), ignored)));
 }
 
 /// A scan cut short is short of files the vault holds, and the diff would read every one of
@@ -371,6 +399,7 @@ fn a_stop_during_the_scan_writes_nothing_and_deletes_nothing() {
             "",
             &ScanOptions::default(),
             &|| true,
+            |_, _| panic!("a scan cut short has not found them all"),
             |_, p| assert_eq!(p.total, 0, "a stopped scan reports no more than its count"),
         )
         .unwrap();
@@ -405,6 +434,7 @@ fn a_scan_still_running_says_how_many_files_it_has_found() {
             }
             false
         },
+        |_, _| {},
         |_, p| {
             if p.phase == Phase::Scan {
                 counted.store(true, Ordering::Relaxed);

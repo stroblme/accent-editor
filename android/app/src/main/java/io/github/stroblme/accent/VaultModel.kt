@@ -333,7 +333,8 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             runCatching(f).onFailure { logged(what, it) }.getOrNull()
         val indexed = read("Cannot list the notes") { v.names(_names.value) } ?: return@withContext
         if (vault === v) _names.value = indexed
-        // The rest reads the disk, so the index's names are up before it.
+        // The rest reads the disk, and during the opening walk waits for that to say where to
+        // look, so the index's names are up before it.
         _listing.value = walk
         try {
             val whole = read("Cannot list the notes on the disk") { v.namesOnDisk(indexed, walk) }

@@ -75,10 +75,11 @@ pub(crate) fn spawn(
         pdf_text,
         opened,
     };
+    worker.ignored.looking();
     std::thread::Builder::new()
         .name("accent-vault".to_string())
         .spawn(move || {
-            let events = worker.events.clone();
+            let (events, ignored) = (worker.events.clone(), worker.ignored.clone());
             // The language providers hold the channel open, so a panic is said here or unheard.
             if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(|| worker.run())) {
                 let why = panic
@@ -90,6 +91,7 @@ pub(crate) fn spawn(
                     "indexing and watching the vault stopped: {why}"
                 )));
                 let _ = events.send(Event::WorkerGone);
+                ignored.looked();
             }
         })
         .map_err(|e| accent_core::Error::io("the vault worker", e).into())
@@ -710,6 +712,7 @@ impl Worker {
             links,
             held,
             stop,
+            ignored,
             ..
         } = self;
         let stats = index.reconcile_with(
@@ -717,6 +720,7 @@ impl Worker {
             dir,
             &ScanOptions::default(),
             &|| stop.load(Ordering::Relaxed) != RUN,
+            |dir, found| ignored.found(dir, found),
             |index, p| {
                 let _ = events.send(Event::Progress(p));
                 let mut written = BTreeSet::new();
@@ -748,6 +752,7 @@ impl Worker {
                 }
             },
         );
+        self.ignored.looked();
         match self.walked {
             true => self.look(),
             false => self.newest = self.index.newest_row().unwrap_or(self.newest),
@@ -776,8 +781,6 @@ impl Worker {
         match stats {
             Ok(mut stats) => {
                 if !stats.stopped {
-                    let found = std::mem::take(&mut stats.ignored_dirs);
-                    self.ignored.found(&stats.dir, found);
                     self.wake_pdf_text();
                     let dir = stats.dir.as_str();
                     self.dangling

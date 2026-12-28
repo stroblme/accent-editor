@@ -36,13 +36,16 @@ impl Index {
         root: &Path,
         mut on_progress: impl FnMut(Progress),
     ) -> Result<ReconcileStats> {
-        self.reconcile_with(root, "", &ScanOptions::default(), &|| false, |_, p| {
-            on_progress(p)
-        })
+        let opts = ScanOptions::default();
+        self.reconcile_with(root, "", &opts, &|| false, |_, _| {}, |_, p| on_progress(p))
     }
 
     /// Reconcile one folder with explicit walk options. `on_progress` receives the index between
     /// batches, with no transaction open, so it may write during a long walk.
+    ///
+    /// `on_scanned` is told as the scan ends, long before the files are read on a first index, the
+    /// folder walked and the folders below it git ignores, which the walk did not enter: where the
+    /// files it leaves out are ([`walk::ignored_files`]). A scan cut short or failed tells nothing.
     ///
     /// `stop` is checked for each scanned entry and write batch. Stopping preserves written rows;
     /// the next reconcile resumes by diffing the vault. [`ReconcileStats::stopped`] identifies a
@@ -58,6 +61,7 @@ impl Index {
         dir: &str,
         opts: &ScanOptions,
         stop: &(dyn Fn() -> bool + Sync),
+        on_scanned: impl FnOnce(&str, Vec<String>),
         mut on_progress: impl FnMut(&mut Index, Progress),
     ) -> Result<ReconcileStats> {
         let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -72,9 +76,10 @@ impl Index {
         };
         match &top {
             Some(top) if !top.canonical.starts_with(&canonical_root) => {
-                return self.reconcile_with(root, "", opts, stop, on_progress);
+                return self.reconcile_with(root, "", opts, stop, on_scanned, on_progress);
             }
             None if !dir.is_empty() => {
+                on_scanned(dir, Vec::new());
                 return Ok(ReconcileStats {
                     dir: dir.to_string(),
                     removed: self.remove_file_batched(dir)?,
@@ -130,7 +135,7 @@ impl Index {
                 })
                 .collect()
         };
-        stats.ignored_dirs = skipped(walk::SkipReason::GitIgnored);
+        on_scanned(dir, skipped(walk::SkipReason::GitIgnored));
         stats.dangling = skipped(walk::SkipReason::Dangling);
         on_progress(
             self,

@@ -284,7 +284,8 @@ impl Vault {
     }
 
     /// `names` with the notes in the folders git ignores, walked again when `fresh`, and the ones
-    /// linked to and not created yet; `None` when it holds them already. Reads the disk.
+    /// linked to and not created yet; `None` when it holds them already. Reads the disk, and
+    /// during the opening walk waits for that to find the ignored folders. Blocking.
     pub fn names_on_disk(&self, names: Arc<Names>, fresh: bool) -> Answer<Option<Arc<Names>>> {
         let (ignored, missing) = self.local().switcher_rest(fresh)?;
         let now = names.with(ignored, missing);

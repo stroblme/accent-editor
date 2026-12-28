@@ -382,8 +382,10 @@ impl Local {
     }
 
     /// What the switcher lists behind the files, which takes the disk to tell: the ignored notes,
-    /// walked again when `fresh`, and the missing ones.
+    /// walked again when `fresh`, and the missing ones. Waits for the opening walk to say which
+    /// folders are ignored rather than walk the vault beside it.
     pub(crate) fn switcher_rest(&self, fresh: bool) -> Result<(Vec<String>, Vec<String>)> {
+        self.lang.ignored.wait();
         let ignored = self.lang.ignored.listing(fresh);
         let mut missing = self.grapher().missing_notes()?;
         missing.retain(|rel| ignored.resolve(rel).is_none());

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use accent_core::markdown;
 use accent_core::path::{FileType, file_type};
@@ -57,9 +57,19 @@ impl Listing {
 pub(crate) struct Ignored {
     root: PathBuf,
     listing: Mutex<Option<Arc<Listing>>>,
-    /// The ignored folders the vault's walks found, the only ones a listing walks; `None` until
-    /// the first walk ends, when a listing walks the vault to find them.
-    dirs: Mutex<Option<BTreeSet<String>>>,
+    dirs: Mutex<Dirs>,
+    /// Told once `dirs` is no longer [`Dirs::Coming`].
+    told: Condvar,
+}
+
+/// The ignored folders the vault's walks found.
+enum Dirs {
+    /// None has told yet, and a listing walks the vault to find them.
+    Unknown,
+    /// As `Unknown`, with the opening walk on its way to telling them.
+    Coming,
+    /// All of them, the only ones a listing walks.
+    Found(BTreeSet<String>),
 }
 
 impl Ignored {
@@ -67,22 +77,51 @@ impl Ignored {
         Ignored {
             root,
             listing: Mutex::new(None),
-            dirs: Mutex::new(None),
+            dirs: Mutex::new(Dirs::Unknown),
+            told: Condvar::new(),
         }
+    }
+
+    /// The opening walk is about to start.
+    pub(crate) fn looking(&self) {
+        *locked(&self.dirs) = Dirs::Coming;
+    }
+
+    /// A walk is over, or no more will come: whether or not it told them, nobody waits for it.
+    pub(crate) fn looked(&self) {
+        let mut dirs = locked(&self.dirs);
+        if matches!(*dirs, Dirs::Coming) {
+            *dirs = Dirs::Unknown;
+            self.told.notify_all();
+        }
+    }
+
+    /// Wait for the opening walk to tell the ignored folders, if it is on its way to: a listing
+    /// asked for meanwhile would walk the whole vault beside it for what it is about to say.
+    #[cfg(feature = "android")]
+    pub(crate) fn wait(&self) {
+        let coming = |dirs: &mut Dirs| matches!(dirs, Dirs::Coming);
+        let dirs = self.told.wait_while(locked(&self.dirs), coming);
+        drop(dirs.unwrap_or_else(|e| e.into_inner()));
     }
 
     /// What a walk of folder `dir` (`""` for the vault) found: the ignored folders below it. The
     /// folder itself is not the walk's to report.
     pub(crate) fn found(&self, dir: &str, found: Vec<String>) {
         let mut dirs = locked(&self.dirs);
-        let dirs = dirs.get_or_insert_with(BTreeSet::new);
-        dirs.retain(|d| !(dir.is_empty() || d.starts_with(&format!("{dir}/"))));
-        dirs.extend(found);
+        let mut now = match std::mem::replace(&mut *dirs, Dirs::Unknown) {
+            Dirs::Found(dirs) => dirs,
+            Dirs::Unknown | Dirs::Coming => BTreeSet::new(),
+        };
+        now.retain(|d| !(dir.is_empty() || d.starts_with(&format!("{dir}/"))));
+        now.extend(found);
+        *dirs = Dirs::Found(now);
+        self.told.notify_all();
     }
 
     /// An ignored folder made since the last walk.
     pub(crate) fn add(&self, dir: &str) {
-        if let Some(dirs) = locked(&self.dirs).as_mut() {
+        if let Dirs::Found(dirs) = &mut *locked(&self.dirs) {
             dirs.insert(dir.to_string());
         }
     }
@@ -93,9 +132,10 @@ impl Ignored {
         if !fresh && let Some(listing) = locked(&self.listing).as_ref() {
             return listing.clone();
         }
-        let dirs: Option<Vec<String>> = locked(&self.dirs)
-            .as_ref()
-            .map(|dirs| dirs.iter().cloned().collect());
+        let dirs: Option<Vec<String>> = match &*locked(&self.dirs) {
+            Dirs::Found(dirs) => Some(dirs.iter().cloned().collect()),
+            Dirs::Unknown | Dirs::Coming => None,
+        };
         let files = walk::ignored_files(&self.root, dirs.as_deref());
         let listing = Arc::new(Listing::new(files));
         *locked(&self.listing) = Some(listing.clone());
@@ -130,6 +170,33 @@ mod tests {
         assert_eq!(l.resolve("paper.pdf"), Some("out/paper.pdf"));
         assert_eq!(l.resolve("paper"), Some("out/paper.pdf"));
         assert_eq!(l.resolve("Nowhere"), None);
+    }
+
+    /// Who asks during the opening walk waits for the folders its scan finds, and is let go by a
+    /// walk that ends without telling them, the listing then finding them by itself.
+    #[cfg(feature = "android")]
+    #[test]
+    fn a_listing_waits_for_the_opening_walk_and_for_no_other() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".gitignore"), "build/\n").unwrap();
+        std::fs::create_dir(root.path().join("build")).unwrap();
+        std::fs::write(root.path().join("build/a.md"), "").unwrap();
+        let ignored = super::Ignored::new(root.path().to_path_buf());
+        ignored.wait();
+        let tells: [&(dyn Fn() + Sync); 2] = [&|| ignored.looked(), &|| {
+            ignored.found("", vec!["build".to_string()])
+        }];
+        for tell in tells {
+            ignored.looking();
+            std::thread::scope(|s| {
+                let waiting = s.spawn(|| ignored.wait());
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                assert!(!waiting.is_finished());
+                tell();
+            });
+            let listing = ignored.listing(true);
+            assert_eq!(listing.notes().collect::<Vec<_>>(), ["build/a.md"]);
+        }
     }
 
     #[test]
