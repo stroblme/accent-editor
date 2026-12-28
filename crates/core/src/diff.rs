@@ -791,7 +791,8 @@ mod tests {
     /// Each row of `old` against `new` as [`align`] lays it, a side's line with its emphasis in
     /// brackets, and `None` where the side has blank space.
     fn laid(old: &str, new: &str) -> Vec<(Option<String>, Option<String>)> {
-        let d = lines(old, new);
+        // Every pair's words, however loaded the machine is.
+        let d = lines_within(old, new, Duration::from_secs(3600)).0;
         let shown = |i: Option<usize>| {
             i.map(|i| {
                 let (line, mut at, mut out) = (&d[i], 0, String::new());
