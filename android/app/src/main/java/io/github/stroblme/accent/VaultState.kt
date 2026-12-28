@@ -98,6 +98,9 @@ sealed interface Back {
 
     /** Reopen a backlink source at its last PDF or note position; images open fitted. */
     data class File(val rel: String, val at: PdfPlace? = null, val scroll: Int = 0) : Back
+
+    /** The graph a file was opened from, over the tab used before it ([VaultState.graph]). */
+    data object Graph : Back
 }
 
 /**
@@ -134,6 +137,11 @@ data class VaultState(
      */
     val ready: Boolean = false,
     /**
+     * Latch once a walk has run to its end: the ignored folders are known then, so asking for the
+     * notes links name and nobody wrote does not wait for them.
+     */
+    val complete: Boolean = false,
+    /**
      * Revision incremented as indexing publishes batches or finishes, triggering list refreshes.
      */
     val revision: Int = 0,
@@ -148,6 +156,8 @@ data class VaultState(
     /** Why [searched] could not be searched, said where [results] would say nothing matched. */
     val searchFailed: String? = null,
     val doc: Doc? = null,
+    /** The graph lies over [doc], until a file is opened or Back closes it. */
+    val graph: Boolean = false,
     /** The files open behind [doc], the one used last first ([behind]). */
     val tabs: List<Tab> = emptyList(),
     val message: String? = null,
@@ -201,13 +211,22 @@ data class VaultState(
         Tab(d.rel, place.at, place.scroll, d.back)
     }
 
-    /** [doc] brought to the front by [how], the one it replaces read at [here] ([behind]). */
-    fun opened(doc: Doc, how: Arrival, here: Back.File?): VaultState =
-        copy(doc = doc, tabs = behind(tabs, frontTab(here), doc.rel, how))
+    /**
+     * [doc] brought to the front by [how], the one it replaces read at [here] ([behind]). It covers
+     * the graph, unless it comes back from behind the file that closes.
+     */
+    fun opened(doc: Doc, how: Arrival, here: Back.File?): VaultState = copy(
+        doc = doc,
+        graph = graph && how == Arrival.Closing,
+        tabs = behind(tabs, frontTab(here), doc.rel, how),
+    )
 
     /** A blank page in front, for a new tab, the document there kept as the tab used last. */
-    fun blank(here: Back.File?): VaultState =
-        copy(doc = null, tabs = (listOfNotNull(frontTab(here)) + tabs).take(MAX_TABS - 1))
+    fun blank(here: Back.File?): VaultState = copy(
+        doc = null,
+        graph = false,
+        tabs = (listOfNotNull(frontTab(here)) + tabs).take(MAX_TABS - 1),
+    )
 
     /**
      * [rel] could not be shown: no tab holds it any more, and Back from the front no longer tries
@@ -279,6 +298,7 @@ data class VaultState(
         scanned = 0,
         phase = null,
         ready = ready || !stopped,
+        complete = complete || !stopped,
         revision = revision + 1,
     )
 

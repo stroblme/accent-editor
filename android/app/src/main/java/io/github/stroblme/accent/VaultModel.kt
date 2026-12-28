@@ -483,10 +483,12 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     ) {
         val held = _state.value.tabs.find { it.rel == rel }
             ?: return show(rel, ticket, find, at, back, anchor = anchor, how = how)
+        // Opened from the graph, Back returns there whatever it was reached from before.
+        val way = back.takeIf { it == Back.Graph } ?: held.back
         if (find != null || at != null || anchor != null) {
-            show(rel, ticket, find, at, held.back, anchor = anchor, how = how)
+            show(rel, ticket, find, at, way, anchor = anchor, how = how)
         } else {
-            show(rel, ticket, at = held.at, back = held.back, scroll = held.scroll, how = how)
+            show(rel, ticket, at = held.at, back = way, scroll = held.scroll, how = how)
         }
     }
 
@@ -590,6 +592,10 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.closed() }
                     here = Back.File(to.pdf.rel, to.pdf.at)
                     keepTabs()
+                }
+                Back.Graph -> {
+                    if (shown.holds(ticket)) _state.update { it.copy(graph = true) }
+                    closeFront(ticket)
                 }
                 null -> closeFront(ticket)
             }
@@ -1016,10 +1022,10 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         return v.saveNew(rel, text)
     }
 
-    private suspend fun makeNote(v: Vault, rel: String, ticket: Int) {
+    private suspend fun makeNote(v: Vault, rel: String, ticket: Int, back: Back? = null) {
         val made = withContext(Dispatchers.IO) { runCatching { v.createNote(rel, null) } }
         if (!shown.holds(ticket) || vault !== v) return
-        made.onSuccess { leave { bring(rel, ticket, how = Arrival.Tab) } }
+        made.onSuccess { leave { bring(rel, ticket, back = back, how = Arrival.Tab) } }
             .onFailure { fail("Cannot create this note", it) }
     }
 
@@ -1048,14 +1054,56 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
      * Create a missing linked note or open it if another writer created it first, a tab of its own
      * as every note Browse makes is.
      */
-    fun create(rel: String) {
+    fun create(rel: String, back: Back? = null) {
         val v = vault ?: return
         val ticket = shown.next()
         viewModelScope.launch {
             val exists = withContext(Dispatchers.IO) { v.exists(rel) }
             if (!shown.holds(ticket) || vault !== v) return@launch
-            if (exists) leave { bring(rel, ticket, how = Arrival.Tab) } else makeNote(v, rel, ticket)
+            if (exists) leave { bring(rel, ticket, back = back, how = Arrival.Tab) }
+            else makeNote(v, rel, ticket, back)
         }
+    }
+
+    // ------------------------------------------------------------------------------ the graph
+
+    /** Each vault's graphs by its root, whose nodes stay settled for as long as the app runs. */
+    private val graphs = mutableMapOf<String, Graphs>()
+
+    /** The graphs of the vault open now. */
+    fun graphs(): Graphs = graphs.getOrPut(_state.value.root.orEmpty()) { Graphs() }
+
+    /** Show the whole vault's graph over the document in front, fitted and with nothing tapped. */
+    fun showGraph() {
+        graphs().run {
+            around = null
+            whole.camera = null
+            whole.tapped = null
+        }
+        _state.update { it.copy(graph = true) }
+    }
+
+    /** Back in the graph: from a file's links to the whole vault as it was left, then out of it. */
+    fun graphBack() {
+        val graphs = graphs()
+        if (graphs.around != null) graphs.around = null else _state.update { it.copy(graph = false) }
+    }
+
+    /** Bring [view] level with the vault and let it settle, until the caller is cancelled. */
+    suspend fun settle(view: GraphView, animated: Boolean) {
+        val v = vault ?: return
+        try {
+            view.settle(v, _state.value.complete, animated)
+        } catch (e: AccentException) {
+            fail("Cannot show the graph", e)
+        }
+    }
+
+    /** Open [rel] from the graph for Back to return there, made first if it is [unwritten]. */
+    fun openFromGraph(rel: String, unwritten: Boolean) = when {
+        unwritten -> create(rel, Back.Graph)
+        rel == _state.value.front -> _state.update { it.copy(graph = false) }
+        else -> openFile(rel, back = Back.Graph, how = Arrival.Tab)
     }
 
     // ----------------------------------------------------------------------- sync conflicts

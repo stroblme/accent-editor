@@ -40,7 +40,7 @@ fun HomeScreen(model: VaultModel) {
     val snackbar = remember { SnackbarHostState() }
 
     // Whatever opens arrives with its chrome up, however the last thing read was left.
-    LaunchedEffect(state.doc?.rel) { chrome.show() }
+    LaunchedEffect(state.doc?.rel, state.graph) { chrome.show() }
 
     // The overview goes with the last tab: a list of none is nothing to look at.
     val count = state.tabCount
@@ -108,11 +108,20 @@ fun HomeScreen(model: VaultModel) {
                     onCloseVault = { model.closeVault() },
                 )
             }
+            // Over the document, which stays composed under it as it does under Browse.
+            AnimatedVisibility(
+                visible = state.graph,
+                enter = slideInVertically(arriving()) { it } + fadeIn(arriving()),
+                exit = slideOutVertically(leaving()) { it } + fadeOut(leaving()),
+            ) {
+                BackHandler(enabled = screen == Screen.Home && state.graph) { model.graphBack() }
+                GraphScreen(model, state, chrome)
+            }
             BrowseButton(
                 tabs = count,
                 // Not while the document's own find is open: that bar has the foot of the screen,
                 // and a pill over it would offer the vault's search to a reader already searching
-                // the page in front.
+                // the page in front. Nor while the graph names a file there.
                 //
                 // And not until there is something to browse. A button that would open an empty
                 // tree, an empty switcher and a search with nothing to search is a control that
@@ -122,6 +131,7 @@ fun HomeScreen(model: VaultModel) {
                 // cannot disagree about whether the reader may start.
                 visible = screen == Screen.Home && chrome.shown &&
                     (doc as? Open)?.finding != true && (doc as? OpenPdf)?.finding != true &&
+                    !(state.graph && model.graphs().view.tapped != null) &&
                     state.ready,
                 onBrowse = {
                     browseTag = null

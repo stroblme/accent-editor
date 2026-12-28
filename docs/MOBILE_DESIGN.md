@@ -149,6 +149,29 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   The WebView is asked, as it draws kinds nothing else in the app reads, so JavaScript is on there for that one question while the page itself may run none.
 - A TIFF is not an image here (`imageKind`), unlike on the desktop: neither `BitmapFactory` nor the WebView reads one, so it opens as any other file, and an embed of one in a note, which the shared markdown makes an image, shows as one that did not load.
 
+### Graph
+
+- The whole vault's graph, the desktop's (DESIGN.md, Graph) with the files and links it shows by default, lies over the document in front as Browse does (user decision 2026-12-28).
+  Graph at the end of the Links heading opens it, and so does Show Graph in Command.
+- It opens fitted to the screen, the file being read in the accent under a ring, its links lit and everything else dimmed.
+  A large vault starts as a blob to zoom into, and names come up beside the files as soon as their discs are large enough to tell apart.
+  A small one is enlarged to 150 % at most, so a handful of files is not blown up to fill the screen.
+- A name goes under its disc, or above or beside it where another name or disc is in the way, and one without room on any side is left out until a tap or a zoom.
+  Where the discs crowd together, the lit and the best linked files are named over them all the same, one to fifty discs, as landmarks to zoom in by.
+- A tap finds the nearest file within 24 dp and lights it with its links, and a strip at the foot of the screen names it with Open and Show Its Links.
+  Only the lit files keep their names, as the others are faded too far to read.
+  The Browse button makes room for the strip, and a file the strip would cover moves up out from under it.
+  A tap on empty space lets the file go, or moves the chrome when none is lit.
+- Show Its Links leaves the vault for that file and the files linked with it, fitted, which is where a finger has room.
+  Every link there is one of that file's or joins two of the files, so nothing is lit before a tap, and the file being read is only marked.
+  Asked again there for another file, it adds that file's links.
+- Back goes from a file's links to the whole vault as it was left, and from there to the document.
+  A file opened from the graph is a tab of its own, and Back from it returns to the graph as it was left.
+- A note not written yet is a ring as on the desktop, and the strip offers Create in place of Open.
+  Those join once a walk has run to its end, because telling them apart from notes in ignored folders waits for the walk to find those, and the graph would wait with it.
+- No finger moves a file, since a graph on a phone is there to be read (user decision 2026-12-28).
+  Finding in the graph, the switches for tags, images, unlinked files and arrows, and the Spread slider are the desktop's for now.
+
 ### Print
 
 - Print… is a palette command, listed while a note or a PDF is in front.
@@ -219,7 +242,9 @@ Provide a visible control for each action that otherwise depends on a gesture.
 | Tap an image in a note | Opens it on its own screen, to zoom and invert; an image inside a link follows the link | The image |
 | Long press on an image in a note | Inverts its colours against the recolouring rule, until the app is closed | Invert on the image's own screen, a tap away |
 | Pinch on an image | Zooms it, the WebView's own | — |
-| Double tap and drag on a page or an image | Zooms about the second tap as the finger moves, down in and up out, within the pinch's limits, as Google Maps does | — |
+| Tap a file in the graph | Lights it with its links and names it in the strip | The strip, and Links in Browse |
+| Drag or pinch on the graph | Moves it and zooms it, from the whole graph up to 400 % | — |
+| Double tap and drag on a page, an image or the graph | Zooms about the second tap as the finger moves, down in and up out, within the pinch's limits, as Google Maps does | — |
 
 - Use the WebView hit test for image taps and long presses; an image inside a link follows the link on tap, while a long press inverts a still image.
   Elsewhere, a tap toggles chrome and a long press selects text.
@@ -257,6 +282,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
   Share this state through `Chrome` (`ui/Common.kt`).
 - A jump to a heading in a note, in the same note or another, is no scroll of the reader's, so it brings the bar up and leaves it there, as Back and a PDF's Contents do.
 - Two things never fade: the bar while the editor is open, Done being the only way out of it; and the content, a message, or anything holding a decision.
+- The strip that names a file in the graph takes the Browse button's place for as long as it is there.
 - A note's find bar is the exception to the keyboard rule: it stays while the keyboard is up, the keyboard being what it is for, and the Browse button goes instead, so the vault's search and the page's find are never on screen together.
   It takes its space from the note rather than lying over it — a bar across the last lines would cover the match it just found — and Back puts it away, as Back closes the panel.
 - Use 200 ms for arrivals and 150 ms for departures or sideways steps (`ui/Common.kt`), with deceleration on entry and acceleration on exit.
@@ -305,6 +331,13 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **PDF rules**: use the shared core for highlights, links and annotation data; Compose handles gestures and drawing.
 - **A page zoomed past 8 Mpx is drawn as one tile of the screen**, drawn again every 180 ms while a pan or fling moves it, over the page's fit-width render stretched to the zoom, so the edge the screen reaches before its tile is blurred, as on the desktop, and never blank.
   That stand-in comes from the page cache, or is rendered once after the tile when the cache has let it go, and costs one fit-width bitmap per page on screen.
+- **The graph is settled by the core and drawn here**: `GraphSession` (`ffi/graph.rs`) holds the desktop's model and layout, and hands over links and places as bytes, as a list of numbers would cross one by one.
+  An answer that changes nothing on screen comes back empty, so a rescan sets nothing moving.
+  The layout steps off the main thread, a frame's time a step at the least, and the picture follows as fast as it is drawn.
+  Up to 3,000 files and links are drawn every frame, while a larger graph is drawn into a bitmap off the main thread, which a pan or a pinch moves until the next one is there.
+  Panning the generated vault's 7,702 files and 48,808 links takes the main thread 1.3 ms a frame at the median and 3 ms at the 90th percentile once zoomed in, and 2.4 and 6.1 ms fitted with a file of 654 links lit (AMCOMP emulator, release, load 14–21, 2026-12-28).
+  At load 25–45 its first answer took 4 to 8 s there, and it had settled 13 to 20 s after it was opened.
+  Each vault's graph keeps its places, zoom and tapped file while the app runs, so it opens again as it was left without settling, which costs 18 MB for that vault.
 - **An ebook is converted into `cacheDir/books`**, which Android empties under pressure, so a book there is converted again when it is opened next, and a book read since the vault opened is kept from the cache's own pruning (DESIGN.md, Architecture, Ebooks).
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.

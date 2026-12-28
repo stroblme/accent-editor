@@ -306,7 +306,15 @@ fun BrowseScreen(
                     notes = links,
                     rows = placesIn(links),
                     instead = instead,
-                    action = if (note) ({ Turn(out) { outgoing = !out } }) else null,
+                    action = {
+                        Row {
+                            TextButton(onClick = {
+                                model.showGraph()
+                                onClose()
+                            }) { Text("Graph") }
+                            if (note) Turn(out) { outgoing = !out }
+                        }
+                    },
                     unwritten = if (out) unwritten else emptySet(),
                 ) {
                     // Made as the switcher makes a note not created yet, and opened with Back
@@ -623,7 +631,7 @@ private data class Ranked(
 )
 
 /** How long a query goes unanswered before the bar says it is still being looked for. */
-private const val SLOW_MS = 200L
+internal const val SLOW_MS = 200L
 
 /** Status shown while indexing is paused with incomplete results. */
 internal fun readingLine(paused: Boolean): String? =
@@ -807,11 +815,15 @@ val Find = Command("Find") { it.finding(true) }
 /** Close the tab in front, the one used before it coming forward. */
 val CloseTab = Command("Close Tab") { it.closeTab() }
 
+/** The whole vault's graph, the file in front lit in it ([VaultModel.showGraph]). */
+val ShowGraph = Command("Show Graph") { it.showGraph() }
+
 val Commands = listOf(
     Command("New Note") { it.newNote(newName()) },
     NewFromTemplate,
     TodaysNote,
     Find,
+    ShowGraph,
     Command("Reload Vault") { it.reloadVault() },
     CloseTab,
     Command("Close Vault") { it.closeVault() },

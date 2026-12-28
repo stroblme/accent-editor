@@ -18,8 +18,19 @@ Search accepts the same [words and qualifiers](search.md#narrow-a-search) as the
 Tap a tag in a note to see its notes in Browse.
 Links shows which notes link to the document you are reading.
 On a note, its arrow button switches to the files that note links to.
+**Graph** beside it shows how the whole vault is linked (see [below](#see-the-graph)).
 Command includes **New Note**, **Find** and **Print…** when they apply.
 **New from Template…** and **Today's Note** use the vault's [templates](notes.md#templates).
+
+## See the graph
+
+Tap **Graph** on the Links page, or **Show Graph** in Command, to see your files and the links between them.
+The file you are reading is marked in the accent colour.
+Drag to move around, and pinch to zoom until the names appear.
+
+Tap a file to light it with its links.
+**Open** then opens it, and Back returns to the graph.
+**Show Its Links** leaves only that file and the files linked with it, and Back returns to the whole vault.
 
 ## Read and write
 
