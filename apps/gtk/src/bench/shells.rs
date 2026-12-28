@@ -168,29 +168,34 @@ pub(super) fn bench_hold(app: &Rc<App>, step: &str) {
         "named" => return bench_hold_named(app),
         _ => {}
     }
-    if app.terminals().is_empty() {
-        app.open_terminal();
-    }
-    let Some(term) = app.terminals().first().cloned() else {
-        return bench_quit(app);
-    };
     let (app, open) = (app.clone(), step == "open");
-    // Typed once the shell is up rather than into the pty ahead of it: switching the tty to raw
-    // mode may flush what is waiting there.
-    glib::timeout_add_local_once(Duration::from_millis(1000), move || {
+    glib::spawn_future_local(async move {
+        // The session's own shell first, which one opened meanwhile would stand in for.
+        until("hold", "the session", 20_000, || app.restored.get()).await;
+        if app.terminals().is_empty() {
+            app.open_terminal();
+        }
+        let Some(term) = app.terminals().first().cloned() else {
+            return bench_quit(&app);
+        };
+        // Typed once the shell has prompted rather than into the pty ahead of it: switching the
+        // tty to raw mode may flush what is waiting there.
+        let shown = || super::debug::text(&term);
+        let prompted = || shown().trim_end().ends_with(['$', '#']);
+        until("hold", "the prompt", 20_000, prompted).await;
         if open {
             // Enough lines to fill the screen, so a replay drawn at another size shows.
             term.view
                 .feed_child(b"cd /tmp && seq 1 100 && echo held-marker\n");
+            let said = || shown().lines().any(|line| line == "held-marker");
+            until("hold", "the marker", 20_000, said).await;
         }
-        glib::timeout_add_local_once(Duration::from_millis(1500), move || {
-            bench_hold_step(&app, &term, open)
-        });
+        bench_hold_step(&app, &term, open).await;
     });
 }
 
-/// The half of [`bench_hold`] once its shell has had time to answer.
-fn bench_hold_step(app: &Rc<App>, term: &Rc<crate::terminal::Term>, open: bool) {
+/// The half of [`bench_hold`] once its shell has answered.
+async fn bench_hold_step(app: &Rc<App>, term: &Rc<crate::terminal::Term>, open: bool) {
     let (key, at) = (term.key(), term.at().unwrap_or_default());
     // A window without a vault toasts nothing else, so this is 0, or 1 when no `accent-cli` is
     // there to hold its shells: that is said once, however many it opens.
@@ -202,14 +207,8 @@ fn bench_hold_step(app: &Rc<App>, term: &Rc<crate::terminal::Term>, open: bool) 
         }
         return;
     }
-    let replayed = term
-        .view
-        .text_format(vte4::Format::Text)
-        .is_some_and(|text| text.contains("held-marker"));
-    let text = term
-        .view
-        .text_format(vte4::Format::Text)
-        .unwrap_or_default();
+    let text = super::debug::text(term);
+    let replayed = text.contains("held-marker");
     let restored = text.contains("Restored output from ");
     let lines = text.lines().filter(|line| !line.trim().is_empty()).count();
     let focused = gtk::prelude::GtkWindowExt::focus(&app.window)
@@ -220,14 +219,14 @@ fn bench_hold_step(app: &Rc<App>, term: &Rc<crate::terminal::Term>, open: bool) 
         term.view.row_count()
     );
     let _ = WidgetExt::activate_action(&app.window, "win.close-tab", None);
-    let app = app.clone();
-    glib::timeout_add_local_once(Duration::from_millis(500), move || {
+    let kept = || {
         let state = accent_core::config::xdg("XDG_STATE_HOME", ".local/state");
-        let kept = std::fs::read_dir(accent_core::config::kept_dir(&state))
-            .map_or(0, |files| files.count());
-        println!("bench hold held={} kept={kept}", bench_held());
-        bench_quit(&app);
-    });
+        std::fs::read_dir(accent_core::config::kept_dir(&state)).map_or(0, |files| files.count())
+    };
+    let ended = || bench_held() == "0" && kept() == 0;
+    until("hold", "the shell's end", 10_000, ended).await;
+    println!("bench hold held={} kept={}", bench_held(), kept());
+    bench_quit(app);
 }
 
 /// The `=early` half of [`bench_hold`].

@@ -753,21 +753,26 @@ drill_terminal_links() {
 # is SIGKILL, which no holder hears), and none kept once Restore Terminal Output is off. The
 # shell is real, so under a scratch HOME.
 drill_terminal_restore() {
+	# The holder ended as a logout ends it, and gone, what it keeps written.
+	logout() {
+		fuser -sk -TERM "$lock"
+		for _ in $(seq 100); do fuser -s "$lock" || return 0; sleep 0.1; done
+		echo "the holder is still up 10 s after SIGTERM"
+		return 1
+	}
 	export HOME="$dir/home" SHELL=/bin/sh
 	mkdir "$HOME" "$XDG_CONFIG_HOME/accent"
 	lock="$TMPDIR/accent-$(id -u)/hold-3.lock" kept="$XDG_STATE_HOME/accent/terminals"
 	echo 'restore_terminal_output = true' >"$XDG_CONFIG_HOME/accent/config.toml"
 	launch 60 ACCENT_BENCH_HOLD=open >"$dir/restore"
-	fuser -sk -TERM "$lock"
-	sleep 1
+	logout
 	[ "$(stat -c %a "$kept" "$kept"/*)" = "$(printf '700\n600')" ] || { ls -la "$kept"; return 1; }
 	launch 60 ACCENT_BENCH_HOLD=back >>"$dir/restore"
 	grep -q '^bench hold back .* replayed=true restored=true ' "$dir/restore" || { cat "$dir/restore"; return 1; }
 	has "$dir/restore" 'bench hold held=0 kept=0'
 	echo 'restore_terminal_output = false' >"$XDG_CONFIG_HOME/accent/config.toml"
 	launch 60 ACCENT_BENCH_HOLD=open >>"$dir/restore"
-	fuser -sk -TERM "$lock"
-	sleep 1
+	logout
 	[ ! -e "$kept" ] || { ls -la "$kept"; return 1; }
 	launch 60 ACCENT_BENCH_HOLD=back >>"$dir/restore"
 	grep -q '^bench hold back .* replayed=false restored=false ' "$dir/restore" || { cat "$dir/restore"; return 1; }
