@@ -110,11 +110,13 @@ pub(crate) fn has_ipykernel() -> bool {
 /// A debug adapter that needs no debugpy, for what happens around the protocol: `python3`
 /// answering every request with an empty success, and `launch` with `initialized` after it, but
 /// never `evaluate`, like a console running `while True: pass`. In its folder it leaves a file
-/// named for each request it reads, answers nothing while a `hold` file is there, and leaves
-/// `ended` once its input closes.
+/// named for each request it reads and its process id in `pid`, and it answers nothing while a
+/// `hold` file is there.
 pub(crate) fn fake_adapter() -> accent_core::config::DebugConfig {
     const ADAPTER: &str = r#"
 import json, os, sys, time
+with open("pid", "w") as pid:
+    pid.write(str(os.getpid()))
 seq = 0
 while True:
     length = 0
@@ -141,13 +143,21 @@ while True:
         body = json.dumps({"seq": seq, **answer}).encode()
         sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
         sys.stdout.buffer.flush()
-open("ended", "w").close()
 "#;
     let argv = ["python3", "-c", ADAPTER].map(String::from).to_vec();
     accent_core::config::DebugConfig {
         adapters: [("python3".to_string(), argv)].into(),
         ..Default::default()
     }
+}
+
+/// Whether the [`fake_adapter`] run in `dir` ends: by itself, or killed where a loaded host has it
+/// take more than its second.
+pub(crate) fn adapter_ends(dir: &Path) -> bool {
+    let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+    let pid = pid.parse::<i32>().unwrap();
+    // SAFETY: signal 0 is sent to nobody, only asking whether the process is there.
+    poll_until(|| unsafe { libc::kill(pid, 0) } != 0, BUDGET)
 }
 
 pub(crate) fn names(rows: &[FileRow]) -> Vec<String> {

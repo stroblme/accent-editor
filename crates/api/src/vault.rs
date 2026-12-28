@@ -901,7 +901,7 @@ mod tests {
         f.vault.shutdown_window_services();
 
         assert!(local.lang.provider("note.md").is_err());
-        assert!(poll_until(|| f.root.path().join("ended").exists(), BUDGET));
+        assert!(adapter_ends(f.root.path()));
     }
 
     /// Assert the vault can cross threads: the desktop runs costly vault-wide

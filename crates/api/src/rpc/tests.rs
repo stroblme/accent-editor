@@ -1578,10 +1578,9 @@ fn the_window_gone_ends_a_debug_session(quiet: bool) {
     assert!(started.get("result").is_some(), "{started}");
     let forever = json!([1, null, "while True: pass", Context::Repl]);
     ask(2, "debug_evaluate", forever);
-    let appears = |name: &str| {
-        crate::tests::poll_until(|| root.path().join(name).exists(), Duration::from_secs(10))
-    };
-    assert!(appears("evaluate"), "the adapter was never asked");
+    let asked = || root.path().join("evaluate").exists();
+    let asked = crate::tests::poll_until(asked, Duration::from_secs(10));
+    assert!(asked, "the adapter was never asked");
 
     // Pinged once, the server takes the silence that follows for the window gone.
     match quiet {
@@ -1591,7 +1590,8 @@ fn the_window_gone_ends_a_debug_session(quiet: bool) {
     let ended = crate::tests::poll_until(|| server.is_finished(), Duration::from_secs(10));
     assert!(ended, "serve waits on the evaluation (quiet: {quiet})");
     server.join().unwrap();
-    assert!(appears("ended"), "the adapter outlived serve");
+    let ends = crate::tests::adapter_ends(root.path());
+    assert!(ends, "the adapter outlived serve");
 }
 
 /// The session belongs to the machine the window is on, so it is not on the wire at all.

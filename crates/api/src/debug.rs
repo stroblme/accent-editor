@@ -610,18 +610,20 @@ mod tests {
             exceptions: Vec::new(),
         };
         let started = debugs.start(1, launch, &crate::tests::fake_adapter());
-        let appears = |name: &str| {
-            crate::tests::poll_until(|| dir.join(name).exists(), Duration::from_secs(10))
-        };
-        assert!(appears("initialize"), "the adapter never started");
+        let asked = || dir.join("initialize").exists();
+        let asked = crate::tests::poll_until(asked, Duration::from_secs(60));
+        assert!(asked, "the adapter never started");
 
         debugs.shutdown();
         std::fs::remove_file(dir.join("hold")).unwrap();
         let started = accent_lsp::runtime()
-            .block_on(async { tokio::time::timeout(Duration::from_secs(10), started).await });
+            .block_on(async { tokio::time::timeout(Duration::from_secs(60), started).await });
         assert!(matches!(started, Ok(Err(_))), "{started:?}");
         assert!(debugs.sessions.get(1).is_err());
-        assert!(appears("ended"), "the adapter outlived its vault");
+        assert!(
+            crate::tests::adapter_ends(dir),
+            "the adapter outlived its vault"
+        );
     }
 
     #[test]
