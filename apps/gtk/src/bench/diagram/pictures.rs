@@ -176,6 +176,9 @@ pub(super) fn shapes(app: &Rc<App>, rel: &str) {
         let state = async |when: &str| {
             pumped().await;
             let embed = crate::diagram::embed::svg(&tab.path(), None, false, tab.files()).await;
+            // Drawn anew after a download, with nothing on it until its next frame.
+            let painted = || middle(&tab, "w").is_some();
+            until("diagram", "the canvas painted", 10_000, painted).await;
             println!(
                 "bench diagram shapes {when} offer={:?} library={:?} picture={:?} embed={:?}",
                 tab.shapes_offer(),
@@ -184,8 +187,14 @@ pub(super) fn shapes(app: &Rc<App>, rel: &str) {
                 embed.map(|svg| (svg.contains("rgb(100%, 0%, 0%)"), svg.contains("<image"))),
             );
         };
+        // The files are looked for and read off the main thread.
+        let drawn = || middle(&tab, "w") == Some([0, 0, 255]);
+        until("diagram", "the picture or its offer", 10_000, || {
+            drawn() || tab.shapes_offer().is_some()
+        })
+        .await;
         state("opened").await;
-        if middle(&tab, "w") == Some([0, 0, 255]) {
+        if drawn() {
             return bench_quit(&app);
         }
         // Twice, as a double click does.
@@ -197,10 +206,7 @@ pub(super) fn shapes(app: &Rc<App>, rel: &str) {
         println!("bench diagram shapes toast={failed:?} picture kept={part}");
         state("failed").await;
         tab.press_download();
-        until("diagram", "the picture", 10_000, || {
-            middle(&tab, "w") == Some([0, 0, 255])
-        })
-        .await;
+        until("diagram", "the picture", 10_000, drawn).await;
         state("downloaded").await;
         for request in requests.try_iter() {
             println!(

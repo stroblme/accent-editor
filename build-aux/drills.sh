@@ -1339,6 +1339,9 @@ drill_diagram_loose_picture() {
 drill_diagram_shapes() {
 	mkdir -p "$vault/d"
 	launch 60 LC_ALL=C.UTF-8 ACCENT_BENCH_DIAGRAM=shapes:d/shapes.drawio >"$dir/shapes"
+	# The diagram the session brings back could be drawn, and accent's own list of files read for
+	# good, before the drill has put its list in the place of that.
+	rm -rf "$XDG_STATE_HOME/accent"
 	launch 60 LC_ALL=C.UTF-8 ACCENT_BENCH_DIAGRAM=shapes:d/shapes.drawio >>"$dir/shapes"
 	expect shapes "diagram shapes"
 }
