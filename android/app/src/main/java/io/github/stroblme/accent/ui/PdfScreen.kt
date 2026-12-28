@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.text.format.Formatter
-import android.util.Log
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -63,7 +62,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -75,7 +73,6 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
-import io.github.stroblme.accent.Native
 import io.github.stroblme.accent.OpenPdf
 import io.github.stroblme.accent.PdfModel
 import io.github.stroblme.accent.PdfPlace
@@ -93,7 +90,6 @@ import io.github.stroblme.accent.ffi.PdfLinkBox
 import io.github.stroblme.accent.ffi.Point
 import io.github.stroblme.accent.ffi.Rect
 import io.github.stroblme.accent.ffi.Theme
-import io.github.stroblme.accent.why
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.transform
@@ -292,22 +288,7 @@ private fun Reader(
     }
 
     if (failed != null) {
-        Column(
-            Modifier.fillMaxSize().padding(Gutter),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("Cannot open this PDF", style = MaterialTheme.typography.headlineSmall)
-            why(failed)?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    it.replaceFirstChar(Char::uppercase),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-        LaunchedEffect(failed) { Log.w(Native.TAG, "Cannot open this PDF", failed) }
+        Refused("Cannot open this PDF", failed)
         return
     }
     if (doc == null) {

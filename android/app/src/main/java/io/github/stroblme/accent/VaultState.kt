@@ -328,14 +328,19 @@ class Latest {
 /** [what] could not be done, with the reason when there is one ([why]). */
 fun failure(what: String, e: Throwable): String = why(e)?.let { "$what: $it" } ?: what
 
+/** An image the WebView could not draw, which it says nothing more of. */
+class UndrawnImage : Exception()
+
 /**
  * Why [e] happened, in the core's words or the platform's. A PDF that will not open and a file
- * another app keeps to itself are refused in the names of types, so those two have words here.
+ * another app keeps to itself are refused in the names of types and an image without a word, so
+ * those three have words here.
  */
 fun why(e: Throwable): String? = when (e) {
     is AccentException.Failed -> e.reason
     is AccentException.ChangedOnDisk -> "the file changed on disk"
     is AccentException.Unreadable -> "the file is damaged, locked with a password or not a PDF"
+    is UndrawnImage -> "the file is damaged or not an image"
     is SecurityException -> "the app it comes from does not let Accent read it"
     else -> e.message
 }?.ifBlank { null }

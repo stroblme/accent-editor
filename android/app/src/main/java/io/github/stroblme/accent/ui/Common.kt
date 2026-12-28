@@ -3,6 +3,7 @@ package io.github.stroblme.accent.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -46,6 +47,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -53,6 +55,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.stroblme.accent.Native
+import io.github.stroblme.accent.why
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.pow
@@ -295,6 +299,27 @@ fun DocumentFrame(
             }
         }
     }
+}
+
+/** In place of a document that will not open: [what] could not be done and why, [e] logged. */
+@Composable
+fun Refused(what: String, e: Throwable, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxSize().padding(Gutter),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(what, style = MaterialTheme.typography.headlineSmall)
+        why(e)?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                it.replaceFirstChar(Char::uppercase),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+    LaunchedEffect(e) { Log.w(Native.TAG, what, e) }
 }
 
 /** A screen's name. The way out is Back, or a pull down; see [PullDownPanel]. */

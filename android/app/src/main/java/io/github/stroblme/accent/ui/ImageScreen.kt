@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.stroblme.accent.OpenImage
+import io.github.stroblme.accent.UndrawnImage
 import io.github.stroblme.accent.VaultModel
 import java.io.File
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,12 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
     val serving by rememberUpdatedState(dark)
     val shown by rememberUpdatedState(image)
     var web by remember { mutableStateOf<WebView?>(null) }
+    // At its vault path: the WebViews share one cache, and an address two files could answer to
+    // would be one image shown for the other.
+    val address = "accent://file/" + Uri.encode(image.rel, "/")
+    // The address the page last loaded could not draw, as the script answers it: in quotes.
+    var undrawn by remember { mutableStateOf<String?>(null) }
+    val refused = undrawn == "\"$address\""
     DocumentFrame(
         barShown = chrome.shown,
         bar = {
@@ -55,12 +62,17 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
                     "Invert",
                     on = image.path in inverted,
                     onClick = { Inverted.toggle(image.path) },
-                    enabled = !image.animated,
+                    enabled = !image.animated && !refused,
                 )
                 DetailsMenu { details = true }
             }
         },
     ) {
+        if (refused) {
+            val why = remember(address) { UndrawnImage() }
+            Refused("Cannot open this image", why, Modifier.onTap(chrome))
+            return@DocumentFrame
+        }
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -79,7 +91,8 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
                     // height wraps its content lays the page out zero pixels tall, and the image,
                     // at 100 % of that, is not drawn at all.
                     layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
-                    settings.javaScriptEnabled = false
+                    // For [onPageFinished]'s question alone: the page lets no script of its own run.
+                    settings.javaScriptEnabled = true
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     // The pinch, without the on-screen buttons that come with it.
@@ -92,6 +105,14 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
                             request: WebResourceRequest,
                         ): Boolean = true
 
+                        /**
+                         * Asked once the image is in or refused, which the WebView tells nobody: it
+                         * decodes kinds nothing else here reads.
+                         */
+                        override fun onPageFinished(view: WebView, url: String) {
+                            view.evaluateJavascript(UNDRAWN) { undrawn = it }
+                        }
+
                         /** The page asks for one thing, the image, and gets the file. */
                         override fun shouldInterceptRequest(
                             view: WebView,
@@ -102,9 +123,7 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
                 }
             },
             update = { web ->
-                // At its vault path: the WebViews share one cache, and an address two files could
-                // answer to would be one image shown for the other.
-                val page = imagePage("accent://file/" + Uri.encode(image.rel, "/"), colors.surface)
+                val page = imagePage(address, colors.surface)
                 val load = Triple(page, dark, inverted)
                 if (web.tag != load) {
                     web.tag = load
@@ -140,9 +159,17 @@ private fun WebView.zoomAt(anchor: Offset, step: Float, rest: Offset): Offset {
     return moved - Offset(x.toFloat(), y.toFloat())
 }
 
-/** Fit the image to the screen, enlarging small images and sizing dimensionless SVGs. */
+/** The address of the page's image if it could not be drawn, else null. */
+private const val UNDRAWN =
+    "(i => i && !i.naturalWidth ? i.getAttribute('src') : null)(document.images[0])"
+
+/**
+ * Fit the image to the screen, enlarging small images and sizing dimensionless SVGs. No script on
+ * the page runs, an SVG's neither.
+ */
 private fun imagePage(src: String, bg: Color): String = """
 <!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { color-scheme: ${if (bg.dark()) "dark" else "light"}; }

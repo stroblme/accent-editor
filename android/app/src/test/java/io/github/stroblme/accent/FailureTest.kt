@@ -39,5 +39,6 @@ class FailureTest {
             "Cannot read the file: the app it comes from does not let Accent read it",
             failure("Cannot read the file", SecurityException("Permission Denial: ProcessRecord{5d081a8}")),
         )
+        assertEquals("the file is damaged or not an image", why(UndrawnImage()))
     }
 }

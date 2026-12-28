@@ -144,6 +144,8 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A pinch zooms it, the WebView's own, and so does one finger after a double tap (Gestures), and Back from one tapped in a note returns to the note where it was left.
 - It is drawn by the note's rule (Colour), and the bar's one action is Invert, which sends this file to the other theme's page for as long as the app runs, as a long press on the image in a note does.
   A photo in the dark theme, which the light page would show as it is too, goes onto the dark page instead.
+- An image that will not open says in its place that the file is damaged or not an image, under the bar with Invert disabled.
+  The WebView is asked, as it draws kinds nothing else in the app reads, so JavaScript is on there for that one question while the page itself may run none.
 - A TIFF is not an image here (`imageKind`), unlike on the desktop: neither `BitmapFactory` nor the WebView reads one, so it opens as any other file, and an embed of one in a note, which the shared markdown makes an image, shows as one that did not load.
 
 ### Print
@@ -320,7 +322,7 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
   Recent files keeps each vault's file by the vault's root and its path in it, since the switcher's notes are kept by their paths alone and cannot say which vault they are in.
   A file a resume's rescan finds new, a sync's or a download's, counts as used in Files as on the desktop (`Event::FilesUsed`), and since one rescan is one burst, more than ten found together count as none.
 - **The rendered view is a `WebView`** over the vault's `to_html` for the note's syntax (`note::Syntax`, an `.org` file's org, its styling spans too), its formulas read after the vault's `preamble.sty`, with the desktop's `accent://` scheme and generated CSS — it is the only thing on the platform that draws MathML.
-- **Mermaid**: serve the shared bootstrap (`vendor/mermaid/bootstrap.js`) and library at `accent://app/`, enabling JavaScript only for notes with Mermaid fences.
+- **Mermaid**: serve the shared bootstrap (`vendor/mermaid/bootstrap.js`) and library at `accent://app/`, and of the notes enable JavaScript only in those with Mermaid fences.
   A fresh Content-Security-Policy nonce allows only app scripts; keep the JavaScript interface, file access and network access off, and allow requests only for vault images and the app assets.
   Use Mermaid's strict security level so labels are sanitized and click handlers are dropped.
 - **Images**: `ui/Images.kt` serves animations unchanged, classifies still rasters from a 512 px copy, applies EXIF orientation, and recolours document-like images at up to 2048 px before serving a PNG.
