@@ -1305,6 +1305,11 @@ impl NotebookTab {
         self.kernel().is_some_and(|k| !k.runs.borrow().is_empty()) || self.kernel.due.get()
     }
 
+    /// Whether the kernel has said that a run it has not ended began.
+    pub fn bench_begun(&self) -> bool {
+        self.kernel().is_some_and(|k| !k.heard.borrow().is_empty())
+    }
+
     /// What cell `n` says under its outputs once the kernel stopped sending output.
     pub fn bench_muted(&self, n: usize) -> Option<gtk::Label> {
         self.views.borrow().get(n)?.muted()

@@ -814,11 +814,11 @@ async fn answer(app: &Rc<App>, tab: &NotebookTab, value: &str, say: bool) -> boo
 /// Interrupt cell `n`'s run once it has begun, and wait for the kernel to be idle; `say` prints
 /// the cell as the run left it till then.
 async fn interrupt(app: &Rc<App>, tab: &NotebookTab, n: usize, say: bool) -> bool {
-    // Its outputs going say it began; the sleep is under way a moment later.
+    // The kernel says it began, and the sleep is under way a moment later. A kernel still starting
+    // takes no interrupt, and a flood it misses never ends.
     let running = || {
-        let busy = tab.bench_busy();
         let others_done = (0..n).all(|m| tab.bench_cell(m).is_some_and(|(c, ..)| c != "[*]"));
-        (busy && others_done).then_some(())
+        (tab.bench_begun() && others_done).then_some(())
     };
     if until_or_stop_kernels(app, "kernel", "running", WAIT, running)
         .await
