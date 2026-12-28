@@ -102,7 +102,8 @@ pub(super) async fn start(
             default: true,
         }];
         if capabilities.lldb.is_null() {
-            arguments["initCommands"] = json!([]);
+            // Without rustc's readers.
+            arguments["initCommands"] = json!([super::cargo::RESIZED]);
             let _ = debugs.events.send(Event::Debug {
                 session: id,
                 news: News::Output {

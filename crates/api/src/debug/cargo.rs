@@ -289,6 +289,10 @@ const VARIANT: &str = "?script import lldb_providers; \
     (v.GetChildMemberWithName('$discr$').GetValueAsUnsigned() & 0xffffffff), \
     lambda v: '$variant$') for i, v in enumerate(variants) if v.GetName() == name(v)), 0)";
 
+/// A terminal sends this signal as its size changes, its tab's first showing included, and lldb
+/// would pause the program at each, which still gets it.
+pub(super) const RESIZED: &str = "?process handle SIGWINCH -s false -n false -p true";
+
 fn no_test(test: Option<&str>) -> Error {
     let test = test.unwrap_or_default();
     Error::Language(format!("cargo knows no test {test} in this file"))
@@ -374,6 +378,7 @@ pub(super) async fn build(
     let mut commands = vec![
         format!("?command script import \"{}\"", script.display()),
         VARIANT.to_string(),
+        RESIZED.to_string(),
     ];
     // The types they read, a file of its own before Rust 1.98.
     let types = library.join("etc/lldb_commands");
@@ -668,6 +673,10 @@ mod tests {
                     "{locals:?}"
                 );
             });
+            // Its terminal changes size, which is no reason to pause.
+            let resized = ["-WINCH", &program.id().to_string()];
+            let sent = std::process::Command::new("kill").args(resized).status();
+            assert!(sent.unwrap().success());
             wait(vault.debug_continue(1, thread)).unwrap();
             let ended = next(&events, 1, |n| matches!(n, News::Ended { .. }));
             assert_eq!(

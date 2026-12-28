@@ -2573,6 +2573,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Code outside the vault opens in a kept tab on a local vault, read-only where a package manager put it (Language servers); a remote vault's, and code the adapter holds no file of, open nothing, Call Stack still listing them.
 - A Rust panic stops the program (user decision 2026-12-28), through a breakpoint on the function every panic goes through (`rust_panic`), lldb-dap offering C++'s exceptions alone.
   There, and where a signal stopped it (a crash, a Pause), the call selected is the innermost in the vault, scrolled into view, since those above it are the library's.
+  A change of its terminal's size does not stop it, though lldb would at each `SIGWINCH`, the first as the tab is shown, and the program still gets the signal.
 - Continue and the steps go from the thread that stopped, and the mark, Call Stack and Variables go at once; Pause stops the first thread the adapter lists.
   A breakpoint toggled while the program runs tells it the file's breakpoints, all of them, and the marks move to where it holds them; the program runs the text it started with, so edits since are not its business.
   One toggled while it starts is told once it runs, the adapter's answer for the lines it was launched with leaving the marks be, and an answer that does not come leaves them as the reader set them.
