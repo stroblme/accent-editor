@@ -1185,6 +1185,82 @@ fn a_conflict_copy_emits_conflict_and_stays_out_of_search() {
     );
 }
 
+/// A note's conflict copies go along with a rename outside accent, and back, never over a file
+/// that is there. Depends on real inotify events.
+#[test]
+fn a_conflict_copy_follows_its_note_through_a_rename_outside() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("Note.md"), "mine").unwrap();
+    std::fs::write(root.path().join(CONFLICT), "theirs").unwrap();
+    let f = Fixture::open_dir(root, VaultConfig::default());
+    let rename = |from: &str, to: &str| {
+        let at = |rel: &str| f.vault.root().join(rel);
+        std::fs::rename(at(from), at(to)).unwrap();
+    };
+    let copies = |rel: &str, copy: &str| {
+        let found = || f.vault.conflicts_of(rel).unwrap() == [copy];
+        assert!(poll_until(found, BUDGET), "{:?}", f.vault.file_paths(true));
+    };
+    let moved = CONFLICT.replace("Note", "Moved");
+
+    std::fs::create_dir(f.vault.root().join("Sub")).unwrap();
+    rename("Note.md", "Sub/Moved.md");
+    copies("Sub/Moved.md", &format!("Sub/{moved}"));
+    let told =
+        |e: &Event| matches!(e, Event::Conflict { original, .. } if original == "Sub/Moved.md");
+    assert!(f.wait(told).is_some());
+    assert_eq!(f.read(&format!("Sub/{moved}")), "theirs");
+    rename("Sub/Moved.md", "Note.md");
+    copies("Note.md", CONFLICT);
+
+    f.write(&moved, "another's");
+    rename("Note.md", "Moved.md");
+    copies("Moved.md", &moved);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        (f.read(CONFLICT), f.read(&moved)),
+        ("theirs".into(), "another's".into())
+    );
+}
+
+/// A checkout, and any rename on macOS or in a polled vault, is told as a removal and a new file:
+/// the copies go along to one of the note's own text, and back to a name they had, whatever was
+/// edited meanwhile, but not to another file.
+#[test]
+fn a_conflict_copy_follows_its_note_through_a_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("Note.md"), "mine").unwrap();
+    std::fs::write(root.path().join(CONFLICT), "theirs").unwrap();
+    let f = Fixture::open_dir(root, VaultConfig::default());
+    let checkout = |from: &str, to: &str, text: &str| {
+        std::fs::remove_file(f.vault.root().join(from)).unwrap();
+        f.write(to, text);
+        assert!(
+            f.wait(|e| matches!(e, Event::FileRemoved(rel) if rel == from))
+                .is_some()
+        );
+        assert!(f.wait(|e| matches!(e, Event::FilesAdded(_))).is_some());
+    };
+    let copies = |rel: &str, copy: &str| {
+        let found = || f.vault.conflicts_of(rel).unwrap() == [copy];
+        assert!(poll_until(found, BUDGET), "{:?}", f.vault.file_paths(true));
+    };
+
+    checkout("Note.md", "Sub/Moved.md", "mine");
+    copies(
+        "Sub/Moved.md",
+        &format!("Sub/{}", CONFLICT.replace("Note", "Moved")),
+    );
+    f.write("Sub/Moved.md", "mine, edited");
+    assert!(f.wait(|e| matches!(e, Event::FileChanged(_))).is_some());
+    checkout("Sub/Moved.md", "Note.md", "mine");
+    copies("Note.md", CONFLICT);
+
+    checkout("Note.md", "Other.md", "unrelated");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(f.read(CONFLICT), "theirs");
+}
+
 /// A note renamed away and written anew is still the note, its tab staying with it: Emacs makes
 /// its backup so, and Syncthing its conflict copy of what it is about to replace, which is told
 /// as any other. Depends on real inotify events.

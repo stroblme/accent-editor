@@ -49,6 +49,14 @@ impl Index {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The hash of the text of the file at `rel`, or `None` for one empty or not read as text.
+    pub fn content_hash(&self, rel: &str) -> Result<Option<Vec<u8>>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT content_hash FROM files WHERE rel_path = ?1 AND size > 0")?;
+        Ok(st.query_row([rel], |r| r.get(0)).optional()?.flatten())
+    }
+
     /// Every directory the walk kept, as an absolute vault path: the watcher's watch set.
     ///
     /// A tree the walk skipped — `.git`, a `.venv`, a cargo `target/` — never got a row here, so

@@ -20,8 +20,8 @@ use accent_core::watch::opened::Files;
 use accent_core::watch::{DEBOUNCE, VaultEvent, Watcher};
 
 use crate::local::Ignored;
-use crate::paths::{conflict_original_rel, conflict_pairs};
-use crate::{Etag, Event};
+use crate::paths::{conflict_moved, conflict_original_rel, conflict_pairs};
+use crate::{Etag, Event, fs};
 
 /// Start a vault worker; the returned handle joins it on drop. One that panics ends with
 /// [`Event::WorkerGone`].
@@ -53,6 +53,8 @@ pub(crate) fn spawn(
         watch,
         watcher: None,
         seen_conflicts: BTreeSet::new(),
+        gone: Vec::new(),
+        followed: Vec::new(),
         reported: BTreeSet::new(),
         git_dirs: Vec::new(),
         unindexed: BTreeSet::new(),
@@ -195,6 +197,11 @@ struct Worker {
     watcher: Option<Watcher>,
     /// Conflict copies the UI has already been offered, so a rescan never repeats one.
     seen_conflicts: BTreeSet<String>,
+    /// The files with conflict copies that left the index within [`TEMPORARY`], each with its
+    /// text's hash: a rename the watcher tells as a removal and a new file ([`Worker::rejoin`]).
+    gone: Vec<(String, Option<Vec<u8>>, Instant)>,
+    /// The renames `(from, to)` conflict copies went along with, the last one last.
+    followed: Vec<(String, String)>,
     /// Failures the UI has already been told about, so a recurring one is said once. See
     /// [`Worker::fail`].
     reported: BTreeSet<String>,
@@ -1028,24 +1035,32 @@ impl Worker {
                     b.dirs.insert(parent_dir(&from).to_string());
                     b.dirs.insert(parent_dir(&to).to_string());
                     self.retake(aliased, b);
+                    self.seen_conflicts.remove(&from);
+                    self.conflict_came(to.clone());
                     self.renamed(from, to);
                 }
             }
             VaultEvent::ConflictAppeared(p) => {
                 if let Some(conflict) = self.rel(&p) {
                     self.update(&conflict, false, b);
-                    if let Some(original) = conflict_original_rel(&conflict)
-                        && self.seen_conflicts.insert(conflict.clone())
-                    {
-                        self.emit(Event::Conflict { original, conflict });
-                    }
+                    self.conflict_came(conflict);
                 }
             }
         }
     }
 
+    /// Offer `conflict` for resolving, if it is a conflict copy not offered yet.
+    fn conflict_came(&mut self, conflict: String) {
+        if let Some(original) = conflict_original_rel(&conflict)
+            && self.seen_conflicts.insert(conflict.clone())
+        {
+            self.emit(Event::Conflict { original, conflict });
+        }
+    }
+
     /// Take a path, and everything under it, out of the index.
     fn remove(&mut self, rel: &str, b: &mut Batch) {
+        self.goes(rel);
         let aliased = self.aliases_under(rel);
         if let Err(e) = self.index.remove_file_batched(rel) {
             self.fail(&format!("removing {rel}"), e);
@@ -1191,7 +1206,10 @@ impl Worker {
         // What a row that goes held by its second paths, taken in afresh once it has (`retake`).
         let aliased = match self.root.join(rel).exists() {
             true => Vec::new(),
-            false => self.aliases_under(rel),
+            false => {
+                self.goes(rel);
+                self.aliases_under(rel)
+            }
         };
         // The links the file holds and the ones its names answer to are resolved as it goes, in a
         // few index lookups: a pass over every link is 0.1–0.35 s a batch at `make vault`.
@@ -1338,6 +1356,7 @@ impl Worker {
         if !self.walked || added.is_empty() {
             return;
         }
+        self.rejoin(&added);
         self.burst.extend(added.iter().cloned());
         // Past `BULK_ADDED` none of the burst counts, whatever else comes, so a sync of thousands
         // keeps no more of it, nor makes each rename `follow` scans them all.
@@ -1362,10 +1381,77 @@ impl Worker {
         }
     }
 
-    /// Tell the window `from` was renamed `to`, and the burst too ([`Worker::follow`]).
+    /// Tell the window `from` was renamed `to`, and the burst too ([`Worker::follow`]), its
+    /// conflict copies going along.
     fn renamed(&mut self, from: String, to: String) {
         self.follow(&from, &to);
+        self.take_copies(&from, &to);
         self.emit(Event::FileRenamed { from, to });
+    }
+
+    /// The conflict copies of the file at `rel`.
+    fn copies_of(&mut self, rel: &str) -> Vec<String> {
+        let mut copies = self.index.conflicts().unwrap_or_else(|e| {
+            self.fail("listing the conflicts in the vault", e);
+            Vec::new()
+        });
+        copies.retain(|copy| conflict_original_rel(copy).as_deref() == Some(rel));
+        copies
+    }
+
+    /// Rename the conflict copies of the file renamed `from` → `to` as a rename of ours does
+    /// (`Local::rename`), told as news from outside is. One whose new name is taken stays.
+    fn take_copies(&mut self, from: &str, to: &str) {
+        // A file made a conflict copy itself is no note's new name.
+        if conflict_original_rel(to).is_some() {
+            return;
+        }
+        for copy in self.copies_of(from) {
+            let Some(now) = conflict_moved(&copy, to) else {
+                continue;
+            };
+            let (copy, now) = (self.root.join(copy), self.root.join(now));
+            match fs::rename(&copy, &now) {
+                Ok(()) => {
+                    self.followed.push((from.to_string(), to.to_string()));
+                    let (from, to) = (copy, now);
+                    let _ = self.tx.send(Msg::Fs(VaultEvent::Renamed { from, to }));
+                }
+                Err(e) if copy.exists() => {
+                    tracing::warn!("moving the conflict copy {}: {e:#}", copy.display());
+                }
+                // Taken along already, by a rename of ours or by another accent.
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// Remember `rel`, about to leave the index, if it leaves conflict copies behind.
+    fn goes(&mut self, rel: &str) {
+        if !self.copies_of(rel).is_empty() {
+            let hash = self.index.content_hash(rel).ok().flatten();
+            self.gone.push((rel.to_string(), hash, Instant::now()));
+        }
+    }
+
+    /// Have the conflict copies of a file that went follow it to one of `added`: the name they
+    /// followed it from, or the only file with its text, which a checkout, FSEvents and polling
+    /// tell of a rename by.
+    fn rejoin(&mut self, added: &[String]) {
+        let root = &self.root;
+        self.gone
+            .retain(|(from, _, at)| at.elapsed() < TEMPORARY && !root.join(from).exists());
+        for (from, hash, _) in self.gone.clone() {
+            let before = self.followed.iter().rev().find(|(_, to)| *to == from);
+            let back = before.and_then(|(before, _)| added.iter().find(|rel| *rel == before));
+            let text = |rel: &String| self.index.content_hash(rel).ok().flatten();
+            let same = |rel: &&String| hash.is_some() && text(rel) == hash;
+            let mut same = added.iter().filter(same);
+            let to = back.or_else(|| same.next().filter(|_| same.next().is_none()));
+            if let Some(to) = to.cloned() {
+                self.take_copies(&from, &to);
+            }
+        }
     }
 
     /// Give the files of the burst at `from` or under it their names under `to`, as the window,

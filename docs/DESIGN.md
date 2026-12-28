@@ -145,6 +145,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **Delete** is the system trash (`gio::File::trash`) — Syncthing propagates the deletion and Files restores it; on a remote vault it is permanent behind a dialog, the static server having no trash portal.
 - **Moves keep their links**: a rename or move rewrites every wikilink, embed, markdown link, reference definition and HTML `src`/`href` it would leave naming the wrong place, in the notes pointing at what moved and in the moved notes, after one Update Links? question naming only the notes that change.
   A file's sync conflict copies go along without a question of their own, `Note.sync-conflict-….md` as `Moved.sync-conflict-….md`, since a copy is found by the name it carries, and one that cannot move is counted among the files not updated.
+  A rename outside accent takes them along too, never over a file that is there.
+  Where the watcher tells one as a removal and a new file, as for a checkout, on macOS and in a polled vault, the copies follow to the one new file with the note's text, or back to a name they came from.
   Updating links rewrites the conflict copies' relative links too, so a comparison shows none of them as differences, while the question names no copy.
   One question per link: from its note's place after the move, does it still find the file it found before?
   A wikilink resolves by name, so it changes only when its key no longer names the file and keeps its author's spelling; a markdown link is a path, so it becomes the percent-encoded relative path from its note's new folder; nothing the index did not resolve to a vault file before the move is touched.
