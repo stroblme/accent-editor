@@ -2,7 +2,7 @@
 //! XTEST as a reader's pointer reaches them.
 
 use super::files::WAIT;
-use super::git::xtest;
+use super::git::{xtest, xtest_now};
 use super::*;
 use vte4::TerminalExt as _;
 
@@ -46,17 +46,25 @@ pub(super) fn bench_links(app: &Rc<App>) {
         for line in &screen {
             term.view.feed(format!("{line}\r\n").as_bytes());
         }
-        glib::timeout_future(Duration::from_millis(300)).await;
+        until("links", "the screen", WAIT, || {
+            super::debug::text(&term).contains("markdown link")
+        })
+        .await;
+        // Each with the tab and the caret a Ctrl+click on it leaves in front.
         let steps = [
-            ("read", 0, "links"),
-            ("line_col", 1, "links"),
-            ("home", 2, "outside"),
-            ("missing", 3, "missing"),
-            ("url", 4, "example"),
-            ("osc8", 5, "osc8"),
-            ("markdown", 6, "markdown"),
+            ("read", 0, "links", "links/target.rs (0, 0)"),
+            ("line_col", 1, "links", "links/target.rs (11, 2)"),
+            ("home", 2, "outside", "~/outside.md (1, 0)"),
+            ("missing", 3, "missing", "terminal"),
+            ("url", 4, "example", ""),
+            ("osc8", 5, "osc8", "links/target.rs (4, 0)"),
+            ("markdown", 6, "markdown", "links/target.rs (6, 0)"),
         ];
-        for (name, row, word) in steps {
+        let pointer = || {
+            let cursor = term.view.cursor().and_then(|c| c.name());
+            cursor.is_some_and(|name| name == "pointer")
+        };
+        for (name, row, word, lands) in steps {
             let shown = super::debug::text(&term);
             let col = shown
                 .lines()
@@ -68,7 +76,18 @@ pub(super) fn bench_links(app: &Rc<App>) {
             // thread lights on the motion after its answer.
             let to = screen_at(&app, &term, x, y);
             let on = screen_at(&app, &term, x + 1.0, y);
-            xtest(&format!("move {to}; sleep 0.3; move {on}")).await;
+            let steps = format!("move {to}; sleep 0.3; move {on}");
+            xtest(&steps).await;
+            // Again until it lights, as the lookup may take a loaded machine longer.
+            if name != "missing" {
+                for _ in 0..20 {
+                    if pointer() {
+                        break;
+                    }
+                    xtest_now(&steps).await;
+                }
+                until("links", &format!("{name} lit"), WAIT, pointer).await;
+            }
             let lit = term.lit_at(x, y);
             let url = term.view.check_match_at(x, y).0.filter(|_| lit.is_none());
             let osc8 = term.view.check_hyperlink_at(x, y);
@@ -82,8 +101,16 @@ pub(super) fn bench_links(app: &Rc<App>) {
                 continue;
             }
             xtest("keydown ctrl; down; up; keyup ctrl").await;
+            until("links", &format!("open {name}"), WAIT, || {
+                in_front(&app, &home) == lands
+            })
+            .await;
             println!("bench links open {name} {}", in_front(&app, &home));
             app.reveal_page(&term.page);
+            until("links", "the shell back", WAIT, || {
+                in_front(&app, &home) == "terminal" && term.view.is_mapped()
+            })
+            .await;
             glib::timeout_future(Duration::from_millis(200)).await;
         }
         // A path found at once lights on the one motion that reaches it, ahead of VTE's own look.
@@ -91,6 +118,7 @@ pub(super) fn bench_links(app: &Rc<App>) {
         xtest(&format!("move {}", screen_at(&app, &term, x, y))).await;
         let (x, y) = cell(&term, 2, 3);
         xtest(&format!("move {}", screen_at(&app, &term, x, y))).await;
+        until("links", "the path lit", WAIT, pointer).await;
         let cursor = term.view.cursor().and_then(|c| c.name());
         println!("bench links first cursor={cursor:?}");
         // The context menu over a path offers it as it offers a URL, the address its absolute path.
@@ -100,8 +128,16 @@ pub(super) fn bench_links(app: &Rc<App>) {
             screen_at(&app, &term, x, y)
         ))
         .await;
+        let labels = || {
+            let menu = term.view.context_menu_model();
+            menu.as_ref().map(crate::fileops::labels)
+        };
+        until("links", "the menu over it", WAIT, || {
+            labels().is_some_and(|l| l.iter().any(|label| label == "Open Link"))
+        })
+        .await;
         let menu = term.view.context_menu_model();
-        let labels = menu.as_ref().map(crate::fileops::labels);
+        let labels = labels();
         let links = menu.and_then(|m| m.item_link(m.n_items() - 1, gio::MENU_LINK_SECTION));
         let copied = links
             .and_then(|l| l.item_attribute_value(1, gio::MENU_ATTRIBUTE_TARGET, None))
