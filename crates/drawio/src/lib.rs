@@ -12,6 +12,7 @@ pub mod diff;
 pub mod downloads;
 pub mod edit;
 pub mod entities;
+mod er;
 pub mod geom;
 pub mod guide;
 pub mod handle;

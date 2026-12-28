@@ -817,6 +817,62 @@ fn a_stencil_is_drawn_as_its_program_says() {
     assert_eq!(s.hit(Point::new(10.0, 10.0), 1.0), None);
 }
 
+/// The page of one Basic palette shape `v`, 100 by 60 at (20, 20).
+fn basic(shape: &str) -> Page {
+    let r = Rect::new(20.0, 20.0, 100.0, 60.0);
+    let style = format!("shape=mxgraph.basic.{shape}");
+    page(vec![Cell::new_vertex("v", "1", r, &style, "")])
+}
+
+#[test]
+fn a_basic_shape_takes_a_click_where_it_is_filled() {
+    let hit = |shape: &str, x: f64| {
+        let s = scene(&basic(shape));
+        s.hit(Point::new(x, 50.0), 1.0).is_some()
+    };
+    for ring in ["frame;dx=10;", "plaque_frame;dx=10;", "donut;dx=10;"] {
+        assert!(hit(ring, 25.0) && !hit(ring, 70.0), "{ring}");
+    }
+    assert!(hit("layered_rect;dx=20;", 105.0), "where two layers meet");
+    let scoop = scene(&basic("plaque;dx=10;"));
+    assert_eq!(scoop.hit(Point::new(25.0, 25.0), 1.0), None);
+}
+
+#[test]
+fn an_arrow_pinned_to_a_basic_shape_ends_on_its_outline_however_it_is_turned() {
+    let path = |s: &Scene, id: &str| -> Vec<Vec<Point>> {
+        let of = |p: &Prim| match p {
+            Prim::Path { cell, path, .. } if cell == id => geom::flatten(path),
+            _ => Vec::new(),
+        };
+        s.prims.iter().flat_map(of).collect()
+    };
+    for shape in [
+        "rounded_frame;dx=40;",
+        "diag_snip_rect;dx=10;",
+        "wave2;",
+        "cone2;dx=0.2;",
+    ] {
+        for turned in ["", "flipH=1;", "direction=south;", "rotation=30;"] {
+            let alone = basic(&format!("{shape}{turned}"));
+            for (at, pin) in crate::anchors(&alone, "v") {
+                let style = crate::presets::constrained("endArrow=none;", None, Some(&pin));
+                let from = (None, Point::new(300.0, 10.0));
+                let mut joined = alone.clone();
+                let edge = Cell::new_edge("e", "1", from, (Some("v"), at), &style);
+                joined.cells.push(edge);
+                let s = scene(&joined);
+                let end = *path(&s, "e")[0].last().unwrap();
+                let outline = path(&s, "v");
+                let far = (outline.iter().flat_map(|l| l.windows(2)))
+                    .map(|side| geom::distance_to_segment(end, side[0], side[1]))
+                    .fold(f64::MAX, f64::min);
+                assert!(far < 1e-6, "{shape}{turned} {pin:?} ends {far} off");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_cloud_rect_and_a_pointed_oval_fill_their_box() {
     for shape in ["cloud_rect", "pointed_oval"] {

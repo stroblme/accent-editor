@@ -17,7 +17,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Whether accent draws it rather than its dashed stand-in: a shape ported
+    /// Whether accent draws it rather than its dashed stand-in: a shape it knows
     /// ([`shapes::KNOWN`]) or a stencil of the Basic palette.
     pub fn drawn(&self) -> bool {
         let style = Style::parse(self.style).resolve(false);
@@ -161,9 +161,9 @@ mod tests {
     }
 
     /// Every General entry is drawn, and of the Basic ones all but those draw.io draws in code and
-    /// nobody has ported yet.
+    /// accent does not draw yet.
     #[test]
-    fn the_ported_shapes_and_the_basic_stencils_are_drawn() {
+    fn the_known_shapes_and_the_basic_stencils_are_drawn() {
         assert!(GENERAL.iter().all(Entry::drawn));
         let drawn = |title: &str| BASIC.iter().any(|e| e.title == title && e.drawn());
         assert!(drawn("Diagonal Rounded Rectangle") && drawn("Message"));

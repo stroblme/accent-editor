@@ -827,12 +827,12 @@ impl Cut {
 pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
     let (w, h) = (b.w, b.h);
     let absolute = style.flag("absoluteCornerSize", true);
-    let size = super::basic::within(style, "size", 10.0, w);
+    let size = super::basic::limited(style, "size", 10.0, w);
     let size = match absolute {
         true => size.min(w.min(h) * 0.5),
         false => size.min(50.0) * w.min(h) / 100.0,
     };
-    let indent = super::basic::within(style, "indent", 2.0, w);
+    let indent = super::basic::limited(style, "indent", 2.0, w);
     let indent = match absolute {
         true => indent,
         false => indent.min(50.0) * w.min(h) / 100.0,

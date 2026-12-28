@@ -1,6 +1,7 @@
-// Derived from draw.io mxgraph/src/shape/mxMarker.js, js/grapheditor/Shapes.js, shapes/er/mxER.js (Apache-2.0, Copyright (c) 2006-2026 JGraph Holdings Ltd / draw.io AG), ported to Rust and modified for accent; see crates/drawio/NOTICE.
-//! Arrow heads on the ends of an edge.
+// Derived from draw.io mxgraph/src/shape/mxMarker.js, js/grapheditor/Shapes.js (Apache-2.0, Copyright (c) 2006-2026 JGraph Holdings Ltd / draw.io AG), ported to Rust and modified for accent; see crates/drawio/NOTICE.
+//! Arrow heads on the ends of an edge, those of entity-relationship diagrams aside ([`er`]).
 
+use crate::er;
 use crate::geom::{PathCmd, Point, Rect};
 use crate::shapes;
 use crate::style::Color;
@@ -21,7 +22,7 @@ pub struct Marker {
 /// unknown kinds and `none`.
 ///
 /// `source` selects the edge end. `fill` colours filled heads; line-only heads stay unfilled and
-/// `ERzero…` circles use white. Follows draw.io's `mxMarker.createMarker`.
+/// an [`er`] head's circle uses white. Follows draw.io's `mxMarker.createMarker`.
 pub fn marker(
     kind: &str,
     end: &mut Point,
@@ -67,23 +68,12 @@ pub fn marker(
                 kind == "mermaidDiamond",
             ))]
         }
-        "manyOptional" | "ERzeroToMany" | "ERzeroToOne" => {
-            // `manyOptional` fills its circle like any head, the ER ones white.
-            let er = kind.starts_with("ER");
-            let ring = match er {
-                true => fill.map(|_| Color::WHITE),
-                false => fill,
-            };
-            let (circle, rest) = optional(end, unit, size, sw, kind, er && fill.is_some());
-            vec![
-                Marker {
-                    path: circle,
-                    fill: ring,
-                },
-                line(rest),
-            ]
+        "manyOptional" => {
+            let (circle, rest) = many_optional(end, unit, size, sw);
+            vec![filled(circle), line(rest)]
         }
-        _ => vec![line(across(*end, unit, size, sw, kind)?)],
+        "baseDash" | "dash" | "cross" => vec![line(across(*end, unit, size, sw, kind))],
+        _ => er::head(kind, end, unit, size, sw, fill.is_some())?,
     };
     Some(heads)
 }
@@ -323,66 +313,26 @@ fn mermaid(pe: &mut Point, unit: Point, size: f64, sw: f64, diamond: bool) -> Ve
     }
 }
 
-/// `manyOptional` and the `ERzero…` heads: a circle behind a crow's foot or a bar, and the line
-/// cut at the circle's back unless `solid` (an ER head filled, whose white circle covers the
-/// line instead), where the ER heads carry a stub of the line on to the end (mxMarker.js
-/// 264-289, mxER.js 1309-1400). The circle, then the lines.
-fn optional(
-    pe: &mut Point,
-    unit: Point,
-    size: f64,
-    sw: f64,
-    kind: &str,
-    solid: bool,
-) -> (Vec<PathCmd>, Vec<PathCmd>) {
+/// `manyOptional`: a circle behind a crow's foot, the line cut at the circle's back and drawn on
+/// to the tip of the foot (mxMarker.js 264-289). The circle, then the lines.
+fn many_optional(pe: &mut Point, unit: Point, size: f64, sw: f64) -> (Vec<PathCmd>, Vec<PathCmd>) {
     let (nx, ny) = (unit.x * (size + sw + 1.0), unit.y * (size + sw + 1.0));
     let a = size / 2.0;
     let pt = *pe;
-    if !solid {
-        pe.x -= 2.0 * nx - unit.x * sw / 2.0;
-        pe.y -= 2.0 * ny - unit.y * sw / 2.0;
-    }
+    pe.x -= 2.0 * nx - unit.x * sw / 2.0;
+    pe.y -= 2.0 * ny - unit.y * sw / 2.0;
     let p = |x: f64, y: f64| Point::new(pt.x + x, pt.y + y);
     let ring = Rect::new(pt.x - 1.5 * nx - a, pt.y - 1.5 * ny - a, 2.0 * a, 2.0 * a);
     let foot = [p(ny / 2.0, -nx / 2.0), p(-nx, -ny), p(-ny / 2.0, nx / 2.0)];
-    let rest = match kind {
-        "ERzeroToOne" => {
-            let bar = [
-                p(-nx / 2.0 - ny / 2.0, -ny / 2.0 + nx / 2.0),
-                p(-nx / 2.0 + ny / 2.0, -ny / 2.0 - nx / 2.0),
-            ];
-            let stub = [p(-nx - unit.x * sw / 2.0, -ny - unit.y * sw / 2.0), pt];
-            match solid {
-                true => lines(&[&bar]),
-                false => lines(&[&bar, &stub]),
-            }
-        }
-        "ERzeroToMany" => match solid {
-            true => lines(&[&foot]),
-            false => lines(&[&foot, &[p(-nx, -ny), pt]]),
-        },
-        // `manyOptional`: the line on to the tip of the foot.
-        _ => lines(&[&[pt, p(-nx, -ny)], &foot]),
-    };
+    let rest = lines(&[&[pt, p(-nx, -ny)], &foot]);
     (shapes::ellipse(ring), rest)
 }
 
 /// The heads drawn across the end, which leave the line as it is: `baseDash` (mxMarker.js
-/// 164-181), `dash` and `cross` (Shapes.js 7726-7786) and mxER.js's `ERone`, `ERmandOne`,
-/// `ERmany` and `ERoneToMany` (1247-1307). `None` for any other kind.
-fn across(pe: Point, unit: Point, size: f64, sw: f64, kind: &str) -> Option<Vec<PathCmd>> {
+/// 164-181), `dash` and, for any other `kind`, `cross` (Shapes.js 7726-7786).
+fn across(pe: Point, unit: Point, size: f64, sw: f64, kind: &str) -> Vec<PathCmd> {
     let (nx, ny) = (unit.x * (size + sw + 1.0), unit.y * (size + sw + 1.0));
     let p = |x: f64, y: f64| Point::new(pe.x + x, pe.y + y);
-    // A bar across the line, half the head's length back from the end, and one a length back.
-    let bar = [
-        p(-nx / 2.0 - ny / 2.0, -ny / 2.0 + nx / 2.0),
-        p(-nx / 2.0 + ny / 2.0, -ny / 2.0 - nx / 2.0),
-    ];
-    let far_bar = [
-        p(-nx - ny / 2.0, -ny + nx / 2.0),
-        p(-nx + ny / 2.0, -ny - nx / 2.0),
-    ];
-    let foot = [p(ny / 2.0, -nx / 2.0), p(-nx, -ny), p(-ny / 2.0, nx / 2.0)];
     // The dash and the cross's strokes slant back across the line.
     let slash = [
         p(-nx / 2.0 - ny / 2.0, -ny / 2.0 + nx / 2.0),
@@ -392,16 +342,11 @@ fn across(pe: Point, unit: Point, size: f64, sw: f64, kind: &str) -> Option<Vec<
         p(-nx / 2.0 + ny / 2.0, -ny / 2.0 - nx / 2.0),
         p(-ny / 2.0 - 3.0 * nx / 2.0, -3.0 * ny / 2.0 + nx / 2.0),
     ];
-    Some(match kind {
+    match kind {
         "baseDash" => lines(&[&[p(-ny / 2.0, nx / 2.0), p(ny / 2.0, -nx / 2.0)]]),
         "dash" => lines(&[&slash]),
-        "cross" => lines(&[&slash, &backslash]),
-        "ERone" => lines(&[&bar]),
-        "ERmandOne" => lines(&[&bar, &far_bar]),
-        "ERmany" => lines(&[&foot]),
-        "ERoneToMany" => lines(&[&far_bar, &foot]),
-        _ => return None,
-    })
+        _ => lines(&[&slash, &backslash]),
+    }
 }
 
 /// Open polylines, each its own stroke.
@@ -519,15 +464,7 @@ mod tests {
 
     #[test]
     fn heads_across_the_line_leave_it_uncut() {
-        for kind in [
-            "baseDash",
-            "dash",
-            "cross",
-            "ERone",
-            "ERmandOne",
-            "ERmany",
-            "ERoneToMany",
-        ] {
+        for kind in ["baseDash", "dash", "cross"] {
             let (m, end) = head(kind, true);
             let m = m.unwrap();
             assert!(
@@ -536,23 +473,6 @@ mod tests {
             );
             assert_eq!(end, Point::new(100.0, 0.0), "{kind}");
         }
-        // A crow's foot: its toes `size + sw + 1` back from the end.
-        let (m, _) = head("ERmany", true);
-        let toe = Point::new(92.0, 0.0);
-        assert_eq!(m.unwrap().path[1], PathCmd::LineTo(toe));
-    }
-
-    #[test]
-    fn an_er_zero_head_rings_the_line_in_white_when_filled() {
-        let (m, end) = heads("ERzeroToMany", true);
-        let m = m.unwrap();
-        assert_eq!(m[0].fill, Some(Color::WHITE), "the circle covers the line");
-        assert!(m[1].fill.is_none());
-        assert_eq!(end, Point::new(100.0, 0.0));
-        let (m, end) = heads("ERzeroToMany", false);
-        assert!(m.unwrap()[0].fill.is_none());
-        // Cut at the circle's back: two head lengths less half the stroke.
-        assert!(near(end.x, 100.0 - (2.0 * 8.0 - 0.5)), "{end:?}");
     }
 
     #[test]

@@ -15,4 +15,5 @@ and mxGraph's Basic stencils (src/shapes/basic.xml):
     Licensed under the Apache License, Version 2.0 (see LICENSE-APACHE).
 
 The derived code was ported from JavaScript to Rust and modified for accent. Each derived source
-file names, in its header, the draw.io file it was ported from.
+file names, in its header, the draw.io file it was ported from. src/shapes/basic.rs and src/er.rs
+are not derived: they are accent's own drawings of shapes and line ends that draw.io names.

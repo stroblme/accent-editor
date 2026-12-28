@@ -39,7 +39,7 @@ pub const PERIMETERS: &[&str] = &[
     "centerPerimeter",
 ];
 
-/// The heads `marker` draws (mxMarker.js, Shapes.js and mxER.js).
+/// The heads `marker` draws (mxMarker.js, Shapes.js and the `ER…` ones of `er`).
 pub const ARROWS: &[&str] = &[
     "none",
     "classic",

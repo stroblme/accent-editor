@@ -1,8 +1,8 @@
 // Derived from draw.io mxgraph/src/shape/mxShape.js, mxgraph/src/util/mxSvgCanvas2D.js, mxgraph/src/util/mxConstants.js (Apache-2.0, Copyright (c) 2006-2026 JGraph Holdings Ltd / draw.io AG), ported to Rust and modified for accent; see crates/drawio/NOTICE.
 //! Outlines of vertex shapes and edge lines, as path commands in absolute page coordinates,
 //! before rotation. [`mxgraph`] holds the shapes mxGraph registers itself, [`grapheditor`] those
-//! draw.io adds in `Shapes.js`, [`basic`] those of its Basic palette, and [`stencil`] draws the
-//! ones an XML program describes.
+//! draw.io adds in `Shapes.js`, [`basic`] accent's own drawings of those its Basic palette draws
+//! in code, and [`stencil`] draws the ones an XML program describes.
 
 mod basic;
 mod constraints;
@@ -110,8 +110,8 @@ const RECTANGLE_ROUNDING_FACTOR: f64 = 0.15;
 /// Control points this far towards the corner put a cubic's midpoint on the quarter circle.
 const KAPPA: f64 = 4.0 / 3.0 * (std::f64::consts::SQRT_2 - 1.0);
 
-/// The shapes [`vertex`] draws: mxGraph's registry, draw.io's General palette and those of its
-/// Basic palette ported so far (`mxCellRenderer`, `Sidebar.addGeneralPalette`, `mxBasic.js`). Of
+/// The shapes [`vertex`] draws: mxGraph's registry, draw.io's General palette
+/// (`mxCellRenderer`, `Sidebar.addGeneralPalette`) and of its Basic palette those in [`basic`]. Of
 /// the others the scene draws a stencil as its program says ([`Stencil::of`]) and a placeholder
 /// for the rest, the shapes draw.io draws in code.
 // ponytail: mxGraph's `arrow` and `arrowConnector`, edge shapes older than `flexArrow`, are not
@@ -238,31 +238,12 @@ pub fn vertex(shape: &str, bounds: Rect, style: &Resolved) -> Vec<Part> {
         "offPageConnector" => ge::off_page_connector(b, style),
         "waypoint" => ge::waypoint(b, style),
         "mxgraph.basic.rect" => ge::basic_rect(b, style),
-        "mxgraph.basic.diag_round_rect" => basic::diag_round_rect(b, style),
-        "mxgraph.basic.corner_round_rect" => basic::corner_round_rect(b, style),
-        "mxgraph.basic.three_corner_round_rect" => basic::three_corner_round_rect(b, style),
-        "mxgraph.basic.diag_snip_rect" => basic::diag_snip_rect(b, style),
-        "mxgraph.basic.plaque" => basic::plaque(b, style),
-        "mxgraph.basic.frame" => basic::frame(b, style),
-        "mxgraph.basic.rounded_frame" => basic::rounded_frame(b, style),
-        "mxgraph.basic.plaque_frame" => basic::plaque_frame(b, style),
-        "mxgraph.basic.frame_corner" => basic::frame_corner(b, style),
-        "mxgraph.basic.diag_stripe" => basic::diag_stripe(b, style),
-        "mxgraph.basic.layered_rect" => basic::layered_rect(b, style),
-        "mxgraph.basic.octagon2" => basic::octagon(b, style),
-        "mxgraph.basic.cross2" => basic::cross(b, style),
-        "mxgraph.basic.acute_triangle" => basic::acute_triangle(b, style),
-        "mxgraph.basic.obtuse_triangle" => basic::obtuse_triangle(b, style),
-        "mxgraph.basic.4_point_star_2" => basic::four_point_star(b, style),
-        "mxgraph.basic.drop" => basic::drop(b),
-        "mxgraph.basic.donut" => basic::donut(b, style),
-        "mxgraph.basic.wave2" => basic::wave(b, style),
-        "mxgraph.basic.isocube" => basic::isocube(b, style),
-        "mxgraph.basic.cone2" => basic::cone(b, style),
-        "mxgraph.basic.pyramid" => basic::pyramid(b, style),
-        // `label`, `rectangle`, `rect` (a name draw.io has no shape for, which it draws as its
-        // fallback rectangle), and the stand-in for every other shape.
-        _ => vec![Part::body(mxgraph::rectangle(b, style))],
+        _ => match basic::figure(shape, b, style) {
+            Some(figure) => figure.parts,
+            // `label`, `rectangle`, `rect` (a name draw.io has no shape for, which it draws as its
+            // fallback rectangle), and the stand-in for every other shape.
+            None => vec![Part::body(mxgraph::rectangle(b, style))],
+        },
     }
 }
 
@@ -546,7 +527,7 @@ fn polygon(b: Rect, style: &Resolved, pts: &[(f64, f64)], exclude: &[usize]) -> 
 }
 
 /// Straight lines through `pts`, open.
-fn polyline(pts: &[Point]) -> Vec<PathCmd> {
+pub(crate) fn polyline(pts: &[Point]) -> Vec<PathCmd> {
     add_points(pts, false, 0.0, false)
 }
 
