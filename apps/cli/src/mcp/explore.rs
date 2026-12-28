@@ -539,6 +539,11 @@ fn parse(s: &Shared, query: &str) -> Result<Query, String> {
                 continue;
             }
         }
+        // An extension, `.ipynb`, is a word and no file's name.
+        let ext = token
+            .strip_prefix('.')
+            .filter(|e| e.chars().all(char::is_alphanumeric));
+        let token = ext.filter(|_| named_file(token)).unwrap_or(token);
         let before = i.checked_sub(1).map_or("", |i| tokens[i]);
         let kind = KINDS.contains(&before);
         // One written as code is expected to be declared.

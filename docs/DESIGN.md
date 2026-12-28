@@ -332,7 +332,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `search_notes` gives a row a line holding the text, the first few of each file and all of a file that alone holds it, up to the limit.
   It gives a PDF's rows a 1-based `page` and no line, one a page, and `accent-cli search` writes one as `paper.pdf#page=12`.
   Both read the Search pane's query language (Architecture, A query is one text and qualifiers), its grammar in the tool's description, and a qualifier they cannot read is the tool's error. Qualifiers alone give rows with no line and an empty snippet.
-  `search_notes` says in a second text when its `limit` left rows out, and a file's last row counts in `more` the occurrences past the few it lists, so an agent never takes a cut list for a whole one.
+  `search_notes` says in a second text when its `limit` left rows out, and a file's last row counts in `more` the lines past the few it lists, so an agent never takes a cut list for a whole one.
   `read_note` and `explore` read a PDF as the text the index holds of it, each page under a `--- page N ---` line (1-based), without an etag; a PDF it holds none of, scanned or not read yet, says so.
   `--allow-jobs` opts into detached direct-argv jobs and held PTY terminals: start, list, cursor read and stop, plus literal terminal input. A shell command needs explicit `sh -lc`. Finished jobs remain for seven days; each job keeps a rolling 16 MiB output tail with byte offsets and a gap when earlier output was dropped. In read-only mode only list and read are available. A GTK terminal appears only after its Share with MCP action and may be revoked; this gates Accent's terminal tools, not arbitrary same-user host commands.
   MCP returns a host-local `attach --existing --vault` command for a detached terminal; it never starts a replacement and is omitted while a terminal is attached elsewhere. Holder lifetime follows the host's login-session policy, so final logout can end shells on some hosts.
@@ -343,7 +343,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The index keeps no row for a constant, since explore finds it in the body of an enum that writes the name.
   A name nothing declares, a field, an environment variable or a method a macro writes out, is answered with the lines it is written on, a field with its type, the start of longer names (`ACCENT_BENCH`) with those, and only one the vault holds nowhere is said not to be declared.
   A path before a name is read in the case it is written in, so `accent_core::attachment` is the module and no `Attachment`, and an org keyword (`#+caption`) is a word and no tag.
-  An abbreviation beside other words (`PDF`) is a word of the question, whatever file has a constant of that name.
+  An abbreviation beside other words (`PDF`) is a word of the question, whatever file has a constant of that name, and so is an extension (`.ipynb`).
   A file's name or the tail of its path finds the file as its whole path does, and of several files so named those holding the most of the question's other words are shown and the rest named.
   Of a name's declarations up to three are followed, those nearest the question's other names, files, folders and words, and the rest named with their lines, and a keyword before a name keeps those of its kind (`fn form`).
   A folder in a question narrows it, so its files lead and what lies outside is pointed at alone.

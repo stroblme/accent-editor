@@ -757,7 +757,7 @@ fn explore_reads_a_word_in_capitals_as_a_word() {
     let drill = "const PDF: &str = \"a.pdf\";\n\nfn run() {\n    env(\"HIVE_DRILL_SWARM\");\n    \
                  env(\"HIVE_DRILL_QUEEN\");\n}\n";
     std::fs::write(vault.join("drill.rs"), drill).unwrap();
-    let text = "/// The text of a page of a PDF.\nfn page_text() {}\n";
+    let text = "/// The text of a page of a PDF or drawn in an SVG.\nfn page_text() {}\n";
     std::fs::write(vault.join("text.rs"), text).unwrap();
     let mut c = Client::start(&scratch, &[]);
     c.initialize();
@@ -769,6 +769,10 @@ fn explore_reads_a_word_in_capitals_as_a_word() {
     let answer = said("HIVE_DRILL");
     let begins = "`HIVE_DRILL` begins `HIVE_DRILL_QUEEN`, `HIVE_DRILL_SWARM`.\n";
     assert!(answer.contains(begins), "{answer}");
+    // Nor is an extension the name of a file.
+    let answer = said("what is drawn of an .svg file");
+    assert!(!answer.contains("`.svg`."), "{answer}");
+    assert!(answer.contains("### `text.rs`"), "{answer}");
     c.close();
 }
 
