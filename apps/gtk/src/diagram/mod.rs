@@ -117,6 +117,9 @@ pub struct DiagramTab {
     monitor: RefCell<Option<gio::FileMonitor>>,
     /// The folders of the pictures such a file names by a path (`watch_pictures`).
     pictures_watch: RefCell<Option<files::Watch>>,
+    /// See [`DiagramTab::turns`].
+    #[cfg(feature = "bench")]
+    turns: RefCell<Vec<(std::time::Instant, usize)>>,
     on_zoom: TabHook,
     on_page: TabHook,
     /// Emitted before explicit page jumps so the pane records the previous position for Back.
@@ -228,6 +231,8 @@ pub fn open(
         autosave: Debounce::new(crate::editor::AUTOSAVE),
         monitor: RefCell::new(None),
         pictures_watch: RefCell::new(None),
+        #[cfg(feature = "bench")]
+        turns: RefCell::default(),
         on_zoom: Hook::default(),
         on_page: Hook::default(),
         on_jump: Hook::default(),
@@ -482,6 +487,8 @@ impl DiagramTab {
         };
         *self.selection.borrow_mut() = selected;
         self.page_index.set(i);
+        #[cfg(feature = "bench")]
+        (self.turns.borrow_mut()).push((std::time::Instant::now(), i));
         // A layer picked on one page is not one of another's.
         self.editor.borrow_mut().set_current_layer(None);
         self.refresh();
@@ -1163,6 +1170,19 @@ impl DiagramTab {
     #[cfg(feature = "bench")]
     pub fn pull(&self) -> f64 {
         self.view.pull()
+    }
+
+    /// How far it was pulled each time since this was last asked, for a drill.
+    #[cfg(feature = "bench")]
+    pub fn pulls(&self) -> Vec<(std::time::Instant, f64)> {
+        self.view.pulls()
+    }
+
+    /// The pages turned to since this was last asked, for a drill: two notches that a loaded
+    /// machine handles at once leave no time to look at the page between them.
+    #[cfg(feature = "bench")]
+    pub fn turns(&self) -> Vec<(std::time::Instant, usize)> {
+        self.turns.take()
     }
 
     /// Whether the web banner is out, for a drill.

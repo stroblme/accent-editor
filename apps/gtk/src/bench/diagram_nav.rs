@@ -578,25 +578,6 @@ fn spring(app: &Rc<App>, rel: &str) {
         let Some(tab) = opened(&app, &rel, &blank_pages(5, 300)).await else {
             return bench_quit(&app);
         };
-        // The furthest pull since the step began, sampled every 5 ms: a notch holds one 50 ms.
-        let furthest = Rc::new(Cell::new(0.0_f64));
-        let sampler = glib::timeout_add_local(
-            Duration::from_millis(5),
-            glib::clone!(
-                #[weak]
-                tab,
-                #[strong]
-                furthest,
-                #[upgrade_or]
-                glib::ControlFlow::Break,
-                move || {
-                    if tab.pull().abs() > furthest.get().abs() {
-                        furthest.set(tab.pull());
-                    }
-                    glib::ControlFlow::Continue
-                }
-            ),
-        );
         let at = middle_on_screen(&app, &tab.key_target()).unwrap_or_default();
         super::git::xtest(&format!("move {at}; focus")).await;
         let steps = [
@@ -607,29 +588,30 @@ fn spring(app: &Rc<App>, rel: &str) {
             ("one notch up", "scroll 1"),
         ];
         for (name, scroll) in steps {
-            furthest.set(0.0);
+            let start = Instant::now();
             super::git::xtest(scroll).await;
-            // Past the spring back and the second a push is remembered, so each step starts afresh.
+            // Past the second a push is remembered, so each step starts afresh, and the spring back.
             glib::timeout_future(Duration::from_millis(1200)).await;
+            until("nav", "the spring back", 5_000, || tab.pull() == 0.0).await;
             println!(
                 "bench nav spring {name} page={} pull={:.0} rested={:.0}",
                 tab.page_index() + 1,
-                furthest.get(),
+                furthest(&tab, start),
                 tab.pull()
             );
         }
         // A presented page is a slide: a notch turns it, and nothing is pulled.
         app.set_presenting(true);
         glib::timeout_future(Duration::from_millis(500)).await;
-        furthest.set(0.0);
+        let start = Instant::now();
         super::git::xtest("scroll -1").await;
+        until("nav", "the presented page", 5_000, || tab.page_index() == 4).await;
         println!(
             "bench nav spring presented one notch page={} pull={:.0}",
             tab.page_index() + 1,
-            furthest.get()
+            furthest(&tab, start)
         );
         app.set_presenting(false);
-        sampler.remove();
         bench_quit(&app);
     });
 }
@@ -720,58 +702,37 @@ fn notches(count: usize, gap_ms: u64, down: bool) -> String {
     vec![notch; count].join("; ")
 }
 
-/// Send `steps` through XTEST, sampling every 5 ms the page the reader is on and the pull, and
-/// print the pages gone through and the furthest pull after the last turn; on a second line when
-/// each page was reached, in ms after the steps began, and where the page's top ended in the view.
+/// Send `steps` through XTEST and print the pages gone through and the furthest pull after the last
+/// turn; on a second line when each page was reached, in ms after the steps began, and where the
+/// page's top ended in the view.
 async fn read(tab: &Rc<crate::diagram::DiagramTab>, name: &str, steps: &str) {
-    let start = std::time::Instant::now();
-    let pages = Rc::new(RefCell::new(vec![(tab.page_index() + 1, 0_u128)]));
-    let pull = Rc::new(Cell::new(0.0_f64));
-    let sampler = glib::timeout_add_local(
-        Duration::from_millis(5),
-        glib::clone!(
-            #[weak]
-            tab,
-            #[strong]
-            pages,
-            #[strong]
-            pull,
-            #[upgrade_or]
-            glib::ControlFlow::Break,
-            move || {
-                let page = tab.page_index() + 1;
-                let mut pages = pages.borrow_mut();
-                if pages.last().map(|p| p.0) != Some(page) {
-                    pages.push((page, start.elapsed().as_millis()));
-                    pull.set(0.0);
-                }
-                if tab.pull().abs() > pull.get().abs() {
-                    pull.set(tab.pull());
-                }
-                glib::ControlFlow::Continue
-            }
-        ),
-    );
+    let (start, mut path) = (Instant::now(), (tab.page_index() + 1).to_string());
+    tab.turns();
     super::git::xtest(steps).await;
     // Past the rest and the spring back.
     glib::timeout_future(Duration::from_millis(600)).await;
-    sampler.remove();
-    let pages = pages.borrow();
-    let path: Vec<String> = pages.iter().map(|(p, _)| p.to_string()).collect();
-    let when: Vec<String> = pages[1..]
-        .iter()
-        .map(|(p, ms)| format!("{p}@{ms}"))
-        .collect();
-    let top = page_top(tab);
+    let turns = tab.turns();
+    let mut when = Vec::new();
+    for (at, page) in &turns {
+        path += &format!(">{}", page + 1);
+        when.push(format!("{}@{}", page + 1, (*at - start).as_millis()));
+    }
+    let pull = furthest(tab, turns.last().map_or(start, |(at, _)| *at));
+    println!("bench nav steady {name} pages={path} pull={pull:.0}");
     println!(
-        "bench nav steady {name} pages={} pull={:.0}",
-        path.join(">"),
-        pull.get()
+        "bench nav steady-times {name} [{}] top={:.0}",
+        when.join(" "),
+        page_top(tab)
     );
-    println!(
-        "bench nav steady-times {name} [{}] top={top:.0}",
-        when.join(" ")
-    );
+}
+
+/// The furthest the page was pulled since `since`.
+fn furthest(tab: &crate::diagram::DiagramTab, since: Instant) -> f64 {
+    let pulls = tab.pulls().into_iter().filter(|(at, _)| *at >= since);
+    pulls.fold(0.0, |far: f64, (_, px)| match px.abs() > far.abs() {
+        true => px,
+        false => far,
+    })
 }
 
 /// Where the page's top is in the canvas.

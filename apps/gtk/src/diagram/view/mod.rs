@@ -541,6 +541,8 @@ impl DiagramView {
         if let Some(spring) = imp.spring.take() {
             spring.pause();
         }
+        #[cfg(feature = "bench")]
+        (imp.pulls.borrow_mut()).push((std::time::Instant::now(), px));
         if imp.pull.replace(px) != px {
             self.queue_draw();
         }
@@ -578,6 +580,13 @@ impl DiagramView {
     #[cfg(feature = "bench")]
     pub fn pull(&self) -> f64 {
         self.imp().pull.get()
+    }
+
+    /// How far it was pulled each time since this was last asked, for a drill: a notch's pull is let
+    /// go after 50 ms, which a loaded machine may let pass between two looks.
+    #[cfg(feature = "bench")]
+    pub fn pulls(&self) -> Vec<(std::time::Instant, f64)> {
+        self.imp().pulls.take()
     }
 
     /// Scroll on while a drag rests near the canvas's edge or past it, as the Outline's strip does
@@ -768,6 +777,9 @@ mod imp {
         /// How far a push past the page's edge has pulled the page off it, in pixels, down
         /// positive (`geometry::Overshoot::pull`).
         pub pull: Cell<f64>,
+        /// See [`super::DiagramView::pulls`].
+        #[cfg(feature = "bench")]
+        pub pulls: RefCell<Vec<(std::time::Instant, f64)>>,
         /// The pull let go, easing back to nothing.
         pub spring: RefCell<Option<adw::TimedAnimation>>,
     }
@@ -812,6 +824,8 @@ mod imp {
                 on_drag: RefCell::new(None),
                 held: RefCell::new(None),
                 pull: Cell::new(0.0),
+                #[cfg(feature = "bench")]
+                pulls: RefCell::default(),
                 spring: RefCell::new(None),
             }
         }
