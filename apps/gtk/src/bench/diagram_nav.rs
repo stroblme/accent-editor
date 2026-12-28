@@ -49,6 +49,9 @@ const LINKS: &str = r#"<mxfile host="accent">
 </mxfile>
 "#;
 
+/// The note whose links the end of `links:` follows from the editor.
+const PAGE_NOTE: &str = "page-links.md";
+
 /// The corners of the page [`corners`] writes, each a shape's id.
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
@@ -141,7 +144,8 @@ fn inside(r: &gdk::Rectangle, pane: &gtk::Widget) -> bool {
 /// printing where the pointer and the popover are in the pane, which side of the link it is on
 /// and whether it is inside the pane, and the tall page's thumbnail's size. Last, a click on the
 /// presented page follows the link to the note beside the diagram, which a note of the same name
-/// at the root of the vault does not answer for, printing the note it opened.
+/// at the root of the vault does not answer for, printing the note it opened, and Go to Definition
+/// on a note's links to the diagram's pages prints the page it is on.
 pub(super) fn bench_diagram_nav(app: &Rc<App>, arg: &str) {
     match arg.split_once(':') {
         Some(("spring", rel)) => spring(app, rel),
@@ -522,6 +526,48 @@ fn links(app: &Rc<App>, rel: &str) {
         let opened = until("nav", "the linked note", 5_000, key).await;
         println!("bench nav link file opened={opened:?}");
         app.set_presenting(false);
+        // Go to Definition on a note's link to the diagram's second page, the diagram open on its
+        // first, then shut, and on a link to a page it does not have.
+        let page = "[[links.drawio#Two]] and [[links.drawio#Nope]]\n";
+        std::fs::write(app.root().join(PAGE_NOTE), page).expect("write the note");
+        glib::timeout_future(Duration::from_millis(1500)).await;
+        tab.goto_page(0);
+        for (step, link) in [("open", "#Two"), ("shut", "#Two"), ("missing", "#Nope")] {
+            if step == "shut"
+                && let Some(doc) = app.doc_for(&rel)
+            {
+                app.close_page(doc.page());
+            }
+            let Some(note) = opened_tab(&app, "nav", PAGE_NOTE, 5_000).await else {
+                break;
+            };
+            let at = page.find(link).expect("the link") as i32;
+            note.buffer.place_cursor(&note.buffer.iter_at_offset(at));
+            // The language layer has the note a moment after its tab.
+            let known = || note.lang.support().is_some();
+            until("nav", "the note's links", 5_000, known).await;
+            app.go_to_definition();
+            let page = || app.active_diagram().map(|tab| tab.page_index() + 1);
+            let said = || {
+                app.toasts
+                    .shown()
+                    .iter()
+                    .any(|said| said.contains("No page Nope"))
+            };
+            let landed = || {
+                if step == "missing" {
+                    said()
+                } else {
+                    page() == Some(2)
+                }
+            };
+            until("nav", &format!("definition {step}"), 5_000, landed).await;
+            println!(
+                "bench nav definition {step} page={:?} missing={}",
+                page(),
+                said()
+            );
+        }
         bench_quit(&app);
     });
 }

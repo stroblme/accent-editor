@@ -1118,7 +1118,7 @@ impl App {
 
     /// Open diagram `rel` on its page called `name`, as a link to it lands: as a jump, or with a
     /// toast saying there is none.
-    fn open_diagram_page(self: &Rc<Self>, rel: &str, name: &str) {
+    pub(crate) fn open_diagram_page(self: &Rc<Self>, rel: &str, name: &str) {
         let name = name.to_string();
         let show = move |app: &Rc<App>, tab: &Rc<crate::diagram::DiagramTab>| {
             match crate::diagram::page_named(&tab.file(), &name) {

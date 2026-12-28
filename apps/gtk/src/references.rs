@@ -434,13 +434,18 @@ impl App {
     }
 
     /// [`open_at`](Self::open_at) once the location is a tab key: the caret on `at`, or on the
-    /// heading or the PDF selection `anchor` names.
+    /// heading, the PDF selection or the diagram's page `anchor` names.
     fn open_key_at(self: &Rc<Self>, key: String, at: accent_api::Pos, anchor: Option<String>) {
         // Outside the vault: join the session that named the file once the tab opens.
         let how = match doc::is_loose_key(&key) {
             true => Opened::Kept,
             false => Opened::Preview,
         };
+        if let Some(name) = anchor.as_deref().filter(|name| !name.is_empty())
+            && doc::kind_of(&key) == Kind::Diagram
+        {
+            return self.open_diagram_page(&key, name);
+        }
         // Only text has a caret to put anywhere; a PDF lands on the page its anchor names.
         let page = anchor.as_deref().and_then(markdown::pdf_anchor);
         if page.is_some() || !matches!(doc::kind_of(&key), Kind::Note | Kind::Text) {
