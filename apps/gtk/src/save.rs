@@ -418,7 +418,13 @@ impl App {
         self.check_disk(tab, news, |app, tab, read, news| {
             match tab.save.modified.get() {
                 true => app.merge_disk(tab, read, news),
-                false => app.refreshed(tab.adopt_read(read)),
+                false => {
+                    let (app, at) = (app.clone(), tab.clone());
+                    tab.adopt_read(read, move |read| match read {
+                        Ok(Some(text)) => app.merge_disk(&at, Ok(Read::Text(text)), news),
+                        read => app.refreshed(read.map(drop)),
+                    })
+                }
             }
         });
     }
@@ -463,7 +469,13 @@ impl App {
         self.check_disk(tab, None, |app, tab, read, _| {
             match tab.save.modified.get() {
                 true => tab.await_news(),
-                false => app.refreshed(tab.adopt_read(read)),
+                false => {
+                    let (app, at) = (app.clone(), tab.clone());
+                    tab.adopt_read(read, move |read| match read {
+                        Ok(Some(_)) => at.await_news(),
+                        read => app.refreshed(read.map(drop)),
+                    })
+                }
             }
         });
         !tab.save.disk_changed.get()

@@ -55,7 +55,7 @@ pub(super) fn bench_answer_merge(app: &Rc<App>, arg: &str) {
             half(&case, hold).await;
         }
         crlf(&case).await;
-        reader_stays(&app, &tab, true).await;
+        reader_stays(&app, &tab, "merge", "").await;
         if let Some(tab) = opened_tab(&app, "merge", "merge.py", 5000).await {
             code(&Case::new(&app, &tab, "one\n\ntwo\n\nthree\n").await).await;
         }

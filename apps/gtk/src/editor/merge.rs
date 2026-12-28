@@ -125,7 +125,10 @@ impl Tab {
         if !put.is_empty() {
             let text = accent_core::diff::replace_lines(&old, &stretches);
             let replaced = self.replaced();
-            self.keeping_top(|top| self.follow_text(&old, stretches, &text, true, top));
+            let whole = Tab::whole(&stretches);
+            self.keeping_top(whole, |top| {
+                self.follow_text(&old, stretches, &text, true, None, top)
+            });
             self.merges.show(&self.view, &put);
             self.merges.steps.borrow_mut().push(Merge {
                 ours: fs::digest(&old),

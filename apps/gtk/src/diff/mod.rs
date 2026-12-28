@@ -235,6 +235,26 @@ pub(crate) fn put_lines(
     }
 }
 
+/// All of `text` for `old`, as [`put_lines`] takes it, cut in two at the line `top` is on, the first
+/// on show, which is the one `to` is on in `text`: what goes above it then leaves it where it is on
+/// screen.
+pub(crate) fn halves(old: &str, text: &str, top: i32, to: i32) -> Vec<(Range<usize>, String)> {
+    let line = |starts: &[i32], at| starts.partition_point(|start| *start <= at).max(1) - 1;
+    let (starts, news) = (line_starts(old), line_starts(text));
+    // Without the empty line after a last line ending, which nothing is replaced on.
+    let last = starts.partition_point(|start| *start < starts[starts.len() - 1]);
+    let top = line(&starts, top).min(last);
+    let chars = news[line(&news, to).min(news.len() - 1)] as usize;
+    let cut = text
+        .char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(at, _)| at);
+    vec![
+        (0..top, text[..cut].to_string()),
+        (top..last, text[cut..].to_string()),
+    ]
+}
+
 /// Where [`put_lines`] puts each of `stretches`, in characters of the text it makes of `old`.
 pub(crate) fn put_at(old: &str, stretches: &[(Range<usize>, String)]) -> Vec<Range<i32>> {
     let starts = line_starts(old);
@@ -1384,6 +1404,19 @@ mod tests {
             let stretches = diff::replaced(&bare(old), &bare(new));
             let to = follow(&bare(old), &stretches, &[bar(old)]);
             assert_eq!(to, [bar(new)], "{old:?} to {new:?}");
+        }
+    }
+
+    #[test]
+    fn two_halves_are_the_whole_text_cut_at_the_line_on_show() {
+        let (old, new) = ("ä\nb\nc\n", "ä ä\nnew\nb\nc\nd");
+        // From inside "b" in the one, to inside it in the other.
+        let stretches = halves(old, new, 3, 9);
+        assert_eq!(stretches[0], (0..1, "ä ä\nnew\n".to_string()));
+        assert_eq!(accent_core::diff::replace_lines(old, &stretches), new);
+        for (old, new, top, to) in [("", new, 0, 0), (old, "", 5, 0), (old, new, 6, 12)] {
+            let stretches = halves(old, new, top, to);
+            assert_eq!(accent_core::diff::replace_lines(old, &stretches), new);
         }
     }
 

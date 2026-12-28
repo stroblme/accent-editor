@@ -24,3 +24,33 @@ bench reload marks all dots=["beta ", "a line 60-covered", "    deep one"] arrow
 bench reload edit moved open=true rows=["beta: ", "line 1: typed", "line 3: "]
 bench reload edit gone open=false rows=["gamma: ", "line 1: ", "line 3: "]
 bench reload marks typed dots=["gamma", "line 60-covered"] arrow=Some("line 60") rows=["gamma", "line 60"]
+bench reload long stays above whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload long marks above dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench reload long stays on_caret whole=false carets=["a beta, longer|", "gamm|a"] selected="ta, longer" shut=["## Shut"] seen=0 top="line 50"
+bench reload long marks on_caret dots=["a beta, longer", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["a beta, longer", "line 60", "    deep one"]
+bench reload long stays removed whole=false carets=["|gamma"] selected="" shut=["## Shut"] seen=0 top="line 50"
+bench reload long marks removed dots=["gamma", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["gamma", "line 60", "    deep one"]
+bench reload long stays in_fold whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload long marks in_fold dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench reload long stays fold_last whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload long marks fold_last dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench reload long stays fold_header whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut now"] seen=0 top="line 50"
+bench reload long marks fold_header dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench reload long stays fold_gone whole=false carets=["beta|", "gamm|a"] selected="ta" shut=[] seen=0 top="line 50"
+bench reload long marks fold_gone dots=["beta", "line 60-covered", "    deep one"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one"]
+bench reload long stays indented whole=false carets=["beta|", "gamm|a"] selected="ta" shut=["## Shut"] seen=0 top="line 50"
+bench reload long marks indented dots=["beta", "line 60-covered", "    deep one, longer"] arrow=Some("line 60") rows=["beta", "line 60", "    deep one, longer"]
+bench reload long stays all whole=true carets=["beta |", "gamm|a"] selected="ta " shut=["## Shut"] seen=0 top="a line 50"
+bench reload long marks all dots=["beta ", "a line 60-covered", "    deep one"] arrow=Some("a line 60") rows=["beta ", "a line 60", "    deep one"]
+bench reload long edit moved open=true rows=["beta: ", "line 1: typed", "line 3: "]
+bench reload long edit gone open=false rows=["gamma: ", "line 1: ", "line 3: "]
+bench reload long marks typed dots=["gamma", "line 60-covered"] arrow=Some("line 60") rows=["gamma", "line 60"]
+bench reload long frames ["old from 1499 plain=0", "new from 1499 plain=0"] mismatched=[]
+bench reload long frames ["old from 2981 plain=0", "new from 2981 plain=0"] mismatched=[]
+bench reload long during both=true alert=None clean=true
+bench reload long during both=true alert=None clean=true
+bench reload long during both=true alert=None clean=true
+bench reload long during both=true alert=None clean=true
+bench reload long during both=true alert=None clean=true
+bench reload long during both=true alert=None clean=true
+bench reload long jumped top=2500 mismatched=[]

@@ -2,7 +2,7 @@
 
 use crate::codeblocks::{self, BUDGET};
 use crate::edited::Edited;
-use crate::theme;
+use crate::{theme, wrap};
 use accent_core::csv;
 use accent_core::markdown::{self, Span, Style};
 use accent_core::note::{Cuts, Syntax};
@@ -14,8 +14,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// How many characters either side of the caret a pass after an edit brings the tags up to date
-/// over at once, a few screens: the rest follow in idle time ([`later`]).
+/// How many characters either side of its place a pass after an edit or a reload brings the tags up
+/// to date over at once, a few screens: the rest follow in idle time ([`later`]).
 const NEAR: i32 = 32 * 1024;
 /// How many characters a turn of [`later`] brings up to date at a time, until [`BUDGET`] is spent.
 const CHUNK: i32 = 16 * 1024;
@@ -136,6 +136,8 @@ const TAG_NAMES: &[&str] = &[
     "frontmatter",
     "marker",
     NO_SPELL,
+    // Last: a line's wrap reads whether it is in a fence.
+    wrap::WAITING,
 ];
 
 /// Install theme-independent tags idempotently after wrap::install so heading hangs win priority.
@@ -185,6 +187,7 @@ pub fn install_tags(buffer: &sourceview5::Buffer) {
     tag("taskdone").set_strikethrough(true);
     tag("marker");
     tag(NO_SPELL);
+    tag(wrap::WAITING);
 }
 
 /// Minimum contrast for dim markup against the page.
@@ -354,10 +357,11 @@ pub fn text(buffer: &sourceview5::Buffer) -> String {
     buffer.text(&start, &end, true).into()
 }
 
-/// Read the buffer and [`put`] its tags on.
+/// Read the buffer and [`put`] its tags on, after an edit (`edited`) from the caret on.
 pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax, edited: bool) -> Read {
     let read = Read::new(text(buffer), syntax);
-    put(buffer, &read, edited);
+    let caret = || buffer.iter_at_mark(&buffer.get_insert()).offset();
+    put(buffer, &read, edited.then(caret));
     read
 }
 
@@ -365,28 +369,22 @@ pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax, edited: bool) -> Read
 ///
 /// Only changed ranges are tagged to avoid full relayout. Existing buffer tags remain the
 /// source of truth after edits, reloads and Undo; theme changes restyle tags without a pass.
-/// After an edit (`edited`), whose buffer holds the last pass's tags, they are brought up to date
-/// [`NEAR`] the caret now and elsewhere in idle time, except a fence's, whose few runs a line's
-/// wrap and the sticky title read. A first pass, of a note opened or put back, whose caret may
-/// not yet be where the reader looks, tags it all at once.
-pub fn put(buffer: &sourceview5::Buffer, read: &Read, edited: bool) {
+/// With a place given, the caret after an edit or the top of the screen after a reload, they are
+/// brought up to date [`NEAR`] it now and elsewhere in idle time, except a fence's, whose few runs
+/// a line's wrap and the sticky title read. A first pass, of a note opened or put back, whose
+/// caret may not yet be where the reader looks, tags it all at once.
+pub fn put(buffer: &sourceview5::Buffer, read: &Read, from: Option<i32>) {
     #[cfg(feature = "bench")]
     let started = Instant::now();
     let mut rest = Rest::of(buffer, read);
-    if edited
+    if from.is_some()
         && let Some(fence) = buffer.tag_table().lookup(CODEBLOCK)
         && let Some((_, want)) = rest.tags.iter().find(|(tag, _)| *tag == fence)
     {
         sync_runs(buffer, &fence, &runs(buffer, &fence), want.clone());
     }
-    let (caret, total) = (
-        buffer.iter_at_mark(&buffer.get_insert()).offset(),
-        buffer.char_count(),
-    );
-    let near = match edited {
-        true => (caret - NEAR).max(0)..(caret + NEAR).min(total),
-        false => 0..total,
-    };
+    let total = buffer.char_count();
+    let near = from.map_or(0..total, |at| (at - NEAR).max(0)..(at + NEAR).min(total));
     rest.left = chunks(&near, total);
     rest.sync(buffer, near);
     later(buffer, rest);
@@ -467,6 +465,54 @@ impl Rest {
     }
 }
 
+/// Take the styling off `buffer` but for [`CHUNK`] either side of what is on show (`shown`), a chunk
+/// after another and [`BUDGET`] a turn, before a reload puts all of the text in anew: GTK takes
+/// tagged text out some fifty times slower than plain. Stops once the reader has scrolled out of
+/// that, for the new text to go in at once, or it is `over`, after an edit say, whose own pass puts
+/// the tags back.
+pub async fn strip(
+    buffer: &sourceview5::Buffer,
+    shown: impl Fn() -> Range<i32>,
+    over: impl Fn() -> bool,
+) {
+    let table = buffer.tag_table();
+    let none: Vec<_> = (TAG_NAMES.iter().filter_map(|name| table.lookup(name)))
+        .chain(codeblocks::tags_on(buffer))
+        .map(|tag| (tag, Vec::new()))
+        .collect();
+    let on = shown();
+    let near = (on.start - CHUNK).max(0)..(on.end + CHUNK).min(buffer.char_count());
+    let mut started = Instant::now();
+    for range in chunks(&near, buffer.char_count()) {
+        if started.elapsed() >= BUDGET {
+            glib::timeout_future_with_priority(FILLING.into(), Duration::ZERO).await;
+            started = Instant::now();
+        }
+        let on = shown();
+        if over() || on.start < near.start || on.end > near.end {
+            return;
+        }
+        sync_in(buffer, &none, &[], range);
+    }
+}
+
+/// Bring what `buffer`'s idle job has left within `range`, which has come on show, up to date ahead
+/// of its turn.
+pub fn ahead(buffer: &sourceview5::Buffer, range: Range<i32>) {
+    let Some(job) = JOBS.with_borrow(|jobs| jobs.get(&(buffer.as_ptr() as usize)).cloned()) else {
+        return;
+    };
+    // The scroll may come of the job's own turn.
+    let Some(mut rest) = (job.rest.try_borrow_mut().ok()).filter(|_| !job.moved.get()) else {
+        return;
+    };
+    let on = |left: &mut Range<i32>| left.start < range.end && range.start < left.end;
+    let shown: Vec<_> = rest.left.extract_if(.., on).collect();
+    for range in shown {
+        rest.sync(buffer, range);
+    }
+}
+
 /// The text of `total` characters outside `near`, cut in [`CHUNK`]s, the nearest it last.
 fn chunks(near: &Range<i32>, total: i32) -> Vec<Range<i32>> {
     let (mut out, mut below, mut above) = (Vec::new(), near.end, near.start);
@@ -523,8 +569,7 @@ pub fn take_worst_turn() -> f64 {
     WORST_TURN.take()
 }
 
-/// Whether a pass has left `buffer` anything to do in idle time, for `ACCENT_BENCH_STYLE=blocks:`.
-#[cfg(feature = "bench")]
+/// Whether a pass has left `buffer` anything to do in idle time.
 pub fn busy(buffer: &sourceview5::Buffer) -> bool {
     JOBS.with_borrow(|jobs| jobs.contains_key(&(buffer.as_ptr() as usize)))
 }

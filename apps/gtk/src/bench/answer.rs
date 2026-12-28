@@ -280,8 +280,10 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
 /// a folded section and the page scrolled, it changes the lines around each and says where they
 /// are (`stays`), and where three breakpoints, the paused line's arrow and the Breakpoints rows are
 /// (`marks`), last once a line is taken out by hand (`typed`), and whether an Edit Breakpoint editor
-/// is still open as its breakpoint's line moves or goes, and what Enter in it sets (`edit`). Writes
-/// the file; use a scratch vault.
+/// is still open as its breakpoint's line moves or goes, and what Enter in it sets (`edit`). The
+/// same again in a note long enough to be read again on a worker (`long`), with what its frames
+/// show meanwhile (`frames`), where a key typed meanwhile goes (`during`), and what a second write
+/// and a jump meanwhile leave (`jumped`). Writes the file; use a scratch vault.
 pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
     scratch_only(app, "ACCENT_BENCH_ANSWER");
     let (app, rel) = (app.clone(), rel.to_string());
@@ -338,19 +340,173 @@ pub(super) fn bench_answer_reload(app: &Rc<App>, rel: &str) {
                 tab.alert(),
             );
         }
-        reader_stays(&app, &tab, false).await;
+        reader_stays(&app, &tab, "reload", "").await;
+        let long: String = (1..3000)
+            .map(|n| match n % 10 {
+                // Taller once it is styled, above the page in idle time.
+                5 => format!("## Part {n} of **many**\n"),
+                _ => format!("- item {n} of **many** with `code` and a [[link]]\n"),
+            })
+            .collect();
+        reread(&tab, &long).await;
+        reader_stays(&app, &tab, "reload long", &long).await;
+        // In its middle, and with next to nothing below what is on show.
+        for at in [1500, 2982] {
+            frames(&tab, &long, at).await;
+        }
+        for after in [0, 30, 60, 90, 120, 200] {
+            during(&app, &tab, &long, after).await;
+        }
+        jumped(&tab, &long).await;
         bench_quit(&app);
     });
 }
 
-/// What [`bench_answer_reload`] reads into a tab somebody is reading, or `merge:` into one with an
-/// edit not saved yet (`mine`), which Undo then takes back out.
-pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, mine: bool) {
-    let drill = if mine { "merge" } else { "reload" };
+/// `text` written from outside and put into `tab`, all of its idle work done.
+async fn reread(tab: &Tab, text: &str) {
+    // What a step before typed is nothing to merge into.
+    tab.discard();
+    std::fs::write(tab.path(), text).expect("the note");
+    let read = || tab.text() == text && !crate::highlight::busy(&tab.buffer);
+    until("reload", "the long note", 20_000, read).await;
+    glib::timeout_future(Duration::from_millis(1500)).await;
+}
+
+/// Each frame of a long note scrolled to the line `at` as every second line of it changes outside:
+/// the lines on show are all the old ones or all the new ones, each with its tags on.
+async fn frames(tab: &Rc<Tab>, long: &str, at: i32) {
+    reread(tab, long).await;
+    let top = tab.buffer.iter_at_line(at).expect("a line of the note");
+    let scroll = tab.view.vadjustment().expect("a scrolled view");
+    scroll.set_value(f64::from(tab.view.line_yrange(&top).0));
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let new: String = (long.split_inclusive('\n').enumerate())
+        .map(|(n, line)| match n % 2 {
+            0 => line.replace("many", "very many"),
+            _ => line.to_string(),
+        })
+        .collect();
+    let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let watch = tab.view.add_tick_callback({
+        let (tab, seen, new) = (tab.clone(), seen.clone(), new.clone());
+        let lines = [long, &new].map(|text| text.split('\n').map(str::to_string));
+        let lines = lines.map(Iterator::collect::<Vec<_>>);
+        move |view, _| {
+            let rect = view.visible_rect();
+            let [first, last] = [rect.y(), rect.y() + rect.height()].map(|y| view.line_at_y(y).0);
+            let strong = tab.buffer.tag_table().lookup("strong").expect("the tag");
+            let (mut is, mut plain) = ([true, true], 0);
+            for line in first.line()..=last.line() {
+                let start = tab.buffer.iter_at_line(line).expect("a line on show");
+                let text =
+                    tab.buffer
+                        .text(&start, &crate::editor::line_end(&tab.buffer, line), true);
+                for (is, lines) in is.iter_mut().zip(&lines) {
+                    *is &= lines.get(line as usize).is_some_and(|line| *line == text);
+                }
+                let Some(many) = text.find("many") else {
+                    continue;
+                };
+                let mut bold = start;
+                bold.forward_chars(many as i32);
+                let hangs = |tag: &gtk::TextTag| {
+                    tag.name()
+                        .is_some_and(|n| n.starts_with("wrap") || n == "h2")
+                };
+                plain += i32::from(!bold.has_tag(&strong) || !start.tags().iter().any(hangs));
+            }
+            let text = match is {
+                [true, false] => "old",
+                [false, true] => "new",
+                _ => "mixed",
+            };
+            let frame = format!("{text} from {} plain={plain}", first.line());
+            if seen.borrow().last() != Some(&frame) {
+                seen.borrow_mut().push(frame);
+            }
+            glib::ControlFlow::Continue
+        }
+    });
+    reread(tab, &new).await;
+    watch.remove();
+    println!(
+        "bench reload long frames {:?} mismatched={:?}",
+        seen.borrow(),
+        crate::highlight::mismatches(&tab.buffer, accent_core::note::Syntax::Markdown),
+    );
+}
+
+/// Until the news of a long note's write has its reload begin.
+async fn reloading(tab: &Tab) {
+    until_every("reload", "a reload", 10_000, 1, First::Look, || {
+        tab.reloading()
+    })
+    .await;
+}
+
+/// A long note written twice over from outside, the second time as the first is on its way in, and
+/// scrolled far off meanwhile: the last text is in, at the line scrolled to.
+async fn jumped(tab: &Rc<Tab>, long: &str) {
+    reread(tab, long).await;
+    let (once, twice) = (
+        long.replace("0 of", "0 out of"),
+        long.replace("1 of", "1 out of"),
+    );
+    std::fs::write(tab.path(), once).expect("the note");
+    reloading(tab).await;
+    let far = tab.buffer.iter_at_line(2500).expect("a line of the note");
+    let scroll = tab.view.vadjustment().expect("a scrolled view");
+    scroll.set_value(f64::from(tab.view.line_yrange(&far).0));
+    std::fs::write(tab.path(), &twice).expect("the note");
+    until("reload", "the last text", 20_000, || tab.text() == twice).await;
+    until("reload", "its styling", 20_000, || {
+        !crate::highlight::busy(&tab.buffer)
+    })
+    .await;
+    glib::timeout_future(Duration::from_millis(500)).await;
+    println!(
+        "bench reload long jumped top={} mismatched={:?}",
+        tab.view.line_at_y(scroll.value() as i32).0.line(),
+        crate::highlight::mismatches(&tab.buffer, accent_core::note::Syntax::Markdown),
+    );
+}
+
+/// A key typed `after` ms into the reload of a long note whose every second line changes but the
+/// caret's: it is in the text beside what changed outside, whether it came before that or after.
+async fn during(app: &Rc<App>, tab: &Rc<Tab>, long: &str, after: u64) {
+    reread(tab, &format!("typed here\n\n\n{long}")).await;
+    let changed = long.replace("0 of", "0 out of");
+    let line = tab.buffer.iter_at_line(0).map(|at| {
+        let mut at = at;
+        at.forward_to_line_end();
+        at
+    });
+    tab.buffer.place_cursor(&line.expect("the first line"));
+    std::fs::write(tab.path(), format!("typed here\n\n\n{changed}")).expect("the note");
+    reloading(tab).await;
+    glib::timeout_future(Duration::from_millis(after)).await;
+    tab.buffer.insert_interactive_at_cursor("!", true);
+    let both = format!("typed here!\n\n\n{changed}");
+    until("reload", "the typed key", 10_000, || tab.text() == both).await;
+    println!(
+        "bench reload long during both={} alert={:?} clean={}",
+        tab.text() == both,
+        tab.alert(),
+        until("reload", "the save", 10_000, || !tab.save.modified.get())
+            .await
+            .is_some(),
+    );
+    app.sync_status();
+}
+
+/// What [`bench_answer_reload`] reads into a tab somebody is reading, or `drill` `merge` into one
+/// with an edit not saved yet, which Undo then takes back out. The note ends with `more`.
+pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, drill: &str, more: &str) {
+    let mine = drill == "merge";
     let rest: String = (1..700).map(|n| format!("line {n}\n")).collect();
     let base = format!(
         "# Note\n\nalpha\nbeta\ngamma\n\n## Shut\n\nhidden one\nhidden two\n\n## Open\n\n{rest}\
-         \n    deep one\n"
+         \n    deep one\n{more}"
     );
     let buffer = &tab.buffer;
     let line_of = |text: &str| {
@@ -402,11 +558,17 @@ pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, mine: bool) {
         tab.unfold_all();
         buffer.place_cursor(&buffer.start_iter());
         begin().await;
-        // Once the new text's blocks are known, which nothing shuts before.
+        // Once the new text's blocks are known: nothing shuts before, or the section that was on
+        // this line does.
         let shut = || {
-            let header = line_of("## Shut");
-            let folded = || crate::fold::is_folded(buffer.upcast_ref(), header);
+            let (header, next) = (line_of("## Shut"), buffer.iter_at_line(line_of("## Open")));
+            let next = next.expect("the section below");
+            let folded = || {
+                crate::fold::is_folded(buffer.upcast_ref(), header)
+                    && crate::fold::hiding(buffer.upcast_ref(), &next).is_empty()
+            };
             if !folded() {
+                tab.unfold_all();
                 tab.toggle_fold(header);
             }
             folded()
@@ -520,7 +682,13 @@ pub(super) async fn reader_stays(app: &Rc<App>, tab: &Rc<Tab>, mine: bool) {
         sidebar.type_in_breakpoint_row(&rel, line, &[("Condition", "typed")]);
         put(&base.replacen(from, to, 1)).await;
         let open = sidebar.enter_breakpoint_row();
-        glib::timeout_future(Duration::from_millis(100)).await;
+        let set = || {
+            let rows = sidebar.breakpoint_rows();
+            rows.iter().any(|row| row.ends_with("typed"))
+        };
+        if open {
+            until(drill, "the condition", 5_000, set).await;
+        }
         let text = tab.text();
         let rows = sidebar.breakpoint_rows().into_iter().filter_map(|row| {
             let row = row.strip_prefix(&format!("{rel}:"))?;

@@ -74,6 +74,15 @@ pub fn install(buffer: &sourceview5::Buffer) {
 /// ISSUES.md), and breaks it between characters all the same.
 pub(crate) const UNBROKEN: usize = 1_000;
 
+/// How long a stretch put into a note may be, in characters, to be wrapped as it goes in: the pass
+/// that styles a longer one wraps it too, a slice a turn as it takes [`WAITING`] off
+/// (`highlight::put`).
+const LONG: i32 = 64 * 1024;
+
+/// The tag, of no look, on the lines of a note still to be wrapped, the last of
+/// `highlight::TAG_NAMES`, which no pass wants anywhere.
+pub(crate) const WAITING: &str = "waiting";
+
 /// The tag an [`unbroken`] line wraps by, its wrap given as its view wraps; it covers whole lines,
 /// since a paragraph's wrap is its first character's.
 pub(crate) const CHAR_WRAP: &str = "char-wrap";
@@ -309,8 +318,29 @@ pub fn follow(view: &sourceview5::View) {
         let end = args[1].get::<gtk::TextIter>().ok()?;
         let chars = args[2].get::<&str>().ok()?.chars().count() as i32;
         let buffer = view.buffer();
-        let first = buffer.iter_at_offset(end.offset() - chars).line();
-        retag(&view, &buffer, &all, markers(&view), first, end.line());
+        let start = buffer.iter_at_offset(end.offset() - chars);
+        match buffer.tag_table().lookup(WAITING) {
+            Some(tag) if chars > LONG && markers(&view) => buffer.apply_tag(&tag, &start, &end),
+            _ => retag(
+                &view,
+                &buffer,
+                &all,
+                markers(&view),
+                start.line(),
+                end.line(),
+            ),
+        }
+        None
+    });
+    let (weak, all) = (view.downgrade(), tags.clone());
+    buffer.connect_local("remove-tag", true, move |args| {
+        let tag = args[1].get::<gtk::TextTag>().ok()?;
+        if tag.name().is_some_and(|name| name == WAITING) {
+            let view = weak.upgrade()?;
+            let [from, to] = [&args[2], &args[3]].map(|at| at.get::<gtk::TextIter>());
+            let (from, to) = (from.ok()?.line(), to.ok()?.line());
+            retag(&view, &view.buffer(), &all, markers(&view), from, to);
+        }
         None
     });
     let (weak, all) = (view.downgrade(), tags.clone());
@@ -355,25 +385,26 @@ fn tags(buffer: &gtk::TextBuffer) -> Rc<[gtk::TextTag]> {
         .collect()
 }
 
-/// Run `restyle` and retag only changed fenced-line runs.
+/// Run `restyle` and retag only changed fenced-line runs, but for the lines still [`WAITING`].
 /// Styling can change fence membership without editing those lines, so normal edit hooks miss it.
 pub fn refence<T>(view: &sourceview5::View, restyle: impl FnOnce() -> T) -> T {
-    let before = fences(view);
-    let styled = restyle();
-    let after = fences(view);
     let buffer = view.buffer();
-    let tags = tags(&buffer);
+    let before = under(&buffer, highlight::CODEBLOCK);
+    let styled = restyle();
+    let after = under(&buffer, highlight::CODEBLOCK);
+    let (tags, waiting) = (tags(&buffer), under(&buffer, WAITING));
     for lines in moved(&before, &after) {
-        retag(view, &buffer, &tags, true, lines.start, lines.end - 1);
+        for lines in highlight::minus(std::slice::from_ref(lines), &waiting) {
+            retag(view, &buffer, &tags, true, lines.start, lines.end - 1);
+        }
     }
     styled
 }
 
-/// The runs of lines in a fence, as the `codeblock` tag lies now: a line is in one when its first
-/// character is, the character its wrap is read from.
-fn fences(view: &sourceview5::View) -> Vec<Range<i32>> {
-    let buffer = view.buffer();
-    let Some(tag) = buffer.tag_table().lookup(highlight::CODEBLOCK) else {
+/// The runs of lines under the tag `name`, a fence's say, as it lies now: a line is in one when its
+/// first character is, the character its wrap is read from.
+fn under(buffer: &gtk::TextBuffer, name: &str) -> Vec<Range<i32>> {
+    let Some(tag) = buffer.tag_table().lookup(name) else {
         return Vec::new();
     };
     // A line counts from its own start, so a run that starts or ends inside a line starts at the

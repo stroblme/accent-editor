@@ -2715,8 +2715,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   On the generated 1 MB note a key then holds AMCOMP's main loop for some 0.7 ms and a pause for some 2 ms, where reading the whole note held it for some 23 ms a key, and copying and comparing it in a repository for some 29 ms a pause.
   A note opened or put back is tagged whole before it is shown, since its caret may not yet be where the reader looks.
   Opening the generated 1 MB note so, a piece at a time (Loading), holds AMCOMP's main loop for some 45 ms in the median run and 56 ms in the longest one seen, and an 8 MB note for 97 ms, where tagging the 1 MB note as its tab was built held it for some 250 ms.
-  A file read again from disk has only the lines that differ replaced, in up to 256 places, so the others keep their tags and their layout.
-  With one line changed that holds AMCOMP's main loop for some 80 ms on the generated 1 MB note, where putting its text in whole held it for some 630 ms.
+  A file read again from disk has only the lines that differ replaced, so the others keep their tags and their layout, unless more than 256 places differ or more than 2,048 lines go, when all of its text goes in anew.
+  It goes in as two parts that meet at the top of the view, so the line there stays where it is on screen.
+  A note above 64 KB is compared and read on a worker first, and before all of it is replaced the styling of its text out of sight comes off half a frame a turn, since GTK takes tagged text out some fifty times slower than plain.
+  The text then changes in one turn, styled where it is on show, and the rest is styled and its rows' indents are set in idle time, what a scroll brings on show ahead of its turn.
+  On the generated 1 MB note that turn holds AMCOMP's main loop for some 70 to 90 ms in the median run and 139 ms in the longest one seen, where it was some 550 to 860 ms, and one changed line holds it for some 14 ms, where it was some 100 ms.
+  A jump made while the styling comes off shows the old text plain where it is off already, until the new one goes in.
+  An edit typed while a file is read so is merged with it as an unsaved one is (States).
   A pass applies and removes tags only where they changed, since GTK lays out again whatever range a tag is applied to or removed from, there or not.
 - Line length is set by width, not by counting characters: the clamp's maximum is a share of the editor's own width, floored at 480 px and scaled by the zoom, and it tightens from three quarters of that, so a window too narrow for the cap still gives the text everything it has.
   The width read is the scroller's own allocation: the adjustment's page size would feed the cap back into itself.
@@ -3021,7 +3026,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   A closed file's places stay: Back to one opens the file again in the active pane, at the place (user decision 2026-10-25, as VS Code does).
   A shell's and a comparison's go with their tab, there being nothing to open again.
 - **A caret's place is a mark in its buffer**, so Back lands on the character the reader left however the text around it was edited since; a mark dies with its place, and with its tab, which leaves the line and column it had reached.
-  Where a reload from disk or a merge had to put the whole text in anew, more than 256 stretches of it having changed, it lands on the line and column the place was taken at.
+  Where a reload from disk or a merge had to put the whole text in anew, more than 256 places or 2,048 lines of it having changed, it lands on the line and column the place was taken at.
 
 ### Zoom
 

@@ -86,7 +86,7 @@ drill_close() {
 # a save of its own, for the same bytes, or half written (DESIGN.md, States).
 drill_reload() {
 	printf '# Note\n\nalpha\n' >"$vault/note.md"
-	launch 60 ACCENT_BENCH_ANSWER=reload:note.md >"$dir/reload"
+	launch 180 ACCENT_BENCH_ANSWER=reload:note.md >"$dir/reload"
 	expect reload reload
 }
 

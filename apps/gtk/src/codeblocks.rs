@@ -367,16 +367,20 @@ fn made(table: &gtk::TextTagTable, name: &str, look: &gtk::TextTag) -> gtk::Text
 
 /// Take `buffer`'s code tags off all its text.
 pub fn clear(buffer: &sourceview5::Buffer) {
+    let (start, end) = buffer.bounds();
+    for tag in tags_on(buffer) {
+        buffer.remove_tag(&tag, &start, &end);
+    }
+}
+
+/// The tags of the looks met so far that `buffer` has.
+pub fn tags_on(buffer: &sourceview5::Buffer) -> Vec<gtk::TextTag> {
     let table = buffer.tag_table();
-    let tags: Vec<gtk::TextTag> = STATE.with_borrow(|state| {
+    STATE.with_borrow(|state| {
         (state.looks.iter())
             .filter_map(|(name, _)| table.lookup(name))
             .collect()
-    });
-    let (start, end) = buffer.bounds();
-    for tag in tags {
-        buffer.remove_tag(&tag, &start, &end);
-    }
+    })
 }
 
 /// Give `buffer`'s code tags the looks of the theme now in force.

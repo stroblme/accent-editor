@@ -136,7 +136,12 @@ pub fn line_ops(old: &str, new: &str) -> Vec<DiffLine> {
 /// reread. Texts that share little are given up on after [`REPLACED`], the lines not told apart by
 /// then replaced as one stretch.
 pub fn replaced(old: &str, new: &str) -> Vec<(Range<usize>, String)> {
-    let diff = TextDiff::configure().timeout(REPLACED).diff_lines(old, new);
+    replaced_within(old, new, REPLACED)
+}
+
+/// [`replaced`], given up on after `budget`, for a worker, which has longer.
+pub fn replaced_within(old: &str, new: &str, budget: Duration) -> Vec<(Range<usize>, String)> {
+    let diff = TextDiff::configure().timeout(budget).diff_lines(old, new);
     (diff.ops().iter())
         .filter(|op| op.tag() != DiffTag::Equal)
         .map(|op| {

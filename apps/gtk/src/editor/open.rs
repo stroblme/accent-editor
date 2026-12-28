@@ -384,6 +384,7 @@ fn assemble(
         monitor: RefCell::new(None),
         loading: Cell::new(false),
         replaced: Cell::new(0),
+        reload: RefCell::new(None),
         snippet: RefCell::new(None),
         paste_link,
         debounce: crate::widgets::Debounce::new(DEBOUNCE),
@@ -736,7 +737,10 @@ fn follow_layout(tab: &Rc<Tab>, width: &gtk::DrawingArea) {
         .connect_value_changed(glib::clone!(
             #[weak(rename_to = tab)]
             tab,
-            move |_| tab.update_sticky()
+            move |_| {
+                tab.update_sticky();
+                tab.style_shown();
+            }
         ));
 }
 
