@@ -749,12 +749,15 @@ fn leaning(to: char) -> Option<String> {
 }
 
 /// mhchem's `\bond{kind}`: lines as long as a `−`, dashed for a `~`, above each other in the order
-/// `kind` has them, or the dots or the arrow it is.
+/// `kind` has them, or the dots or the arrow it is. Two dashes stand with a line, since three are
+/// longer than it in a font of wide hyphens and would run into the next atom.
 fn bond(kind: &str) -> Option<String> {
     let line = "\\mathord{−}";
     let dash = "{\\scriptscriptstyle\\text{-}}";
-    let dashes = [dash; 3].join("\\kern0.03em");
-    let dashed = marked("0.13em up", &format!("\\kern0.08em{dashes}\\kern0.08em"))?;
+    let dashed = |n| {
+        let dashes = vec![dash; n].join("\\kern0.03em");
+        marked("0.13em up", &format!("\\kern0.08em{dashes}\\kern0.08em"))
+    };
     let up = |line: &str| marked("0.1em up", line);
     let down = |line: &str| marked("0.1em down", line);
     let over = |line: Option<String>| marked("mathrlap", &line?);
@@ -762,10 +765,10 @@ fn bond(kind: &str) -> Option<String> {
         "-" | "1" => line.to_string(),
         "=" | "2" => "\\mathord{=}".to_string(),
         "#" | "3" => "\\mathord{≡}".to_string(),
-        "~" => dashed,
-        "~-" => over(up(&dashed))? + &down(line)?,
-        "~--" | "~=" => over(up(&up(&dashed)?))? + &over(down(&down(line)?))? + line,
-        "-~-" => over(up(&up(line)?))? + &over(Some(dashed))? + &down(&down(line)?)?,
+        "~" => dashed(3)?,
+        "~-" => over(up(&dashed(2)?))? + &down(line)?,
+        "~--" | "~=" => over(up(&up(&dashed(2)?)?))? + &over(down(&down(line)?))? + line,
+        "-~-" => over(up(&up(line)?))? + &over(dashed(2))? + &down(&down(line)?)?,
         "..." | "...." => "\\mathord{⋅}".repeat(kind.len()),
         "->" => "\\mathord{→}".to_string(),
         "<-" => "\\mathord{←}".to_string(),
