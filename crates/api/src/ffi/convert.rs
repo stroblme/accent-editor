@@ -391,15 +391,6 @@ pub struct Outline {
     pub file: Option<Elsewhere>,
 }
 
-/// An existing `/Highlight` annotation read out of the document. `color` is `0xRRGGBBAA`.
-#[derive(uniffi::Record)]
-pub struct Highlight {
-    pub page: u32,
-    pub quads: Vec<pdf::Rect>,
-    pub color: u32,
-    pub contents: Option<String>,
-}
-
 /// A point in page points, origin top-left.
 #[derive(uniffi::Record)]
 pub struct Point {
@@ -457,10 +448,6 @@ pub struct PdfAnchor {
 /// The one place a `Vec` of anything becomes a `Vec` of what it converts to.
 pub fn all<T: Into<U>, U>(v: Vec<T>) -> Vec<U> {
     v.into_iter().map(Into::into).collect()
-}
-
-fn rgba(c: [u8; 4]) -> u32 {
-    u32::from_be_bytes(c)
 }
 
 impl From<index::Progress> for Progress {
@@ -623,17 +610,6 @@ impl From<pdf::Outline> for Outline {
     }
 }
 
-impl From<pdf::Highlight> for Highlight {
-    fn from(h: pdf::Highlight) -> Self {
-        Highlight {
-            page: h.page as u32,
-            quads: h.quads,
-            color: rgba(h.color),
-            contents: h.contents,
-        }
-    }
-}
-
 impl From<Point> for (f32, f32) {
     fn from(p: Point) -> Self {
         (p.x, p.y)
@@ -685,10 +661,9 @@ mod tests {
         assert_eq!(Utf16::new("").byte(1), 0);
     }
 
-    /// A colour is one number on the other side, and it has to survive the trip both ways.
+    /// A colour is one number on the other side, and it has to survive the trip.
     #[test]
     fn a_colour_crosses_as_one_number() {
-        assert_eq!(rgba([0x11, 0x22, 0x33, 0x44]), 0x1122_3344);
         let style = InkStyle {
             width: 2.0,
             rgba: 0x1122_3344,

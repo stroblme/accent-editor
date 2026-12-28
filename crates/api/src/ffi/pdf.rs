@@ -10,8 +10,8 @@ use accent_core::fs::Etag;
 use accent_core::pdf::{self, Ink, NamedInk, PdfDoc};
 
 use crate::ffi::convert::{
-    self, Glyph, Highlight, History, InkStyle, LinkHighlight, Located, Outline, PageArea, PageSize,
-    PdfLink, PdfLinkBox, Point, SearchLine, Theme, Tile,
+    self, Glyph, History, InkStyle, LinkHighlight, Located, Outline, PageArea, PageSize, PdfLink,
+    PdfLinkBox, Point, SearchLine, Theme, Tile,
 };
 use crate::ffi::error::{AccentError, Answer};
 
@@ -262,11 +262,6 @@ impl PdfSession {
     /// points. Comments are not written, as on desktop.
     pub fn comments(&self, page: u32) -> Answer<Vec<pdf::Comment>> {
         self.with(|s| Ok(s.doc.comments(page as usize)?))
-    }
-
-    /// The `/Highlight` annotations the file itself carries, which are the exported ones.
-    pub fn highlights(&self, page: u32) -> Answer<Vec<Highlight>> {
-        self.with(|s| Ok(convert::all(s.doc.highlights_on(page as usize)?)))
     }
 
     // -------------------------------------------------------------------------------- drawing
@@ -650,11 +645,12 @@ mod tests {
             .copy_with_highlights(vec![link(vec![0, 0, 0, 5]), link(vec![1, 2])], 0x3584_e4ff)
             .unwrap();
         let copy = opened("printed", bytes);
-        let marks = copy.highlights(0).unwrap();
-        assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].contents.as_deref(), Some("Hello"));
+        let marks = |s: &PdfSession| s.0.lock().unwrap().doc.highlights_on(0).unwrap();
+        let printed = marks(&copy);
+        assert_eq!(printed.len(), 1);
+        assert_eq!(printed[0].contents.as_deref(), Some("Hello"));
         assert_eq!(copy.0.lock().unwrap().doc.inks(0).unwrap().len(), 1);
-        assert!(s.highlights(0).unwrap().is_empty());
+        assert!(marks(&s).is_empty());
         assert!(s.dirty(), "the copy is not a save");
     }
 

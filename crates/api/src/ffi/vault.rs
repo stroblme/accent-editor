@@ -269,11 +269,6 @@ impl Vault {
         Ok(convert::all(self.inner.pdf_links(&rel)?))
     }
 
-    /// The files the filesystem touched most recently, which is what an empty switcher shows.
-    pub fn recent_files(&self, limit: u32) -> Answer<Vec<String>> {
-        Ok(self.inner.recent_files(limit as usize)?)
-    }
-
     /// The switcher's names as the index has them, with the ignored and the missing notes `last`
     /// held, which [`Vault::names_on_disk`] reads anew.
     pub fn names(&self, last: Option<Arc<Names>>) -> Answer<Arc<Names>> {
@@ -292,16 +287,10 @@ impl Vault {
         Ok((now != *names).then(|| Arc::new(now)))
     }
 
-    /// What a link target resolves to, or `None` when nothing in the vault answers to it.
-    pub fn resolve_link(&self, target: String) -> Answer<Option<String>> {
-        Ok(self.inner.resolve_link(&target)?)
-    }
-
-    /// Resolve `target`, falling back from [`Vault::resolve_link`] to its
-    /// creation path on disk in unindexed trees, such as ignored `build/` or
-    /// `node_modules`. `None` means the file is absent. A path climbing out of the vault, one
-    /// from home and an absolute one that is no file from the vault's root are refused as outside
-    /// it, the phone reading nothing there.
+    /// Resolve `target` through the index, falling back to its creation path on disk in unindexed
+    /// trees, such as ignored `build/` or `node_modules`. `None` means the file is absent. A path
+    /// climbing out of the vault, one from home and an absolute one that is no file from the
+    /// vault's root are refused as outside it, the phone reading nothing there.
     pub fn follow(&self, target: String) -> Answer<Option<String>> {
         let absolute = target.starts_with('/');
         // Never the vault's file its `..` would fold to.
@@ -333,10 +322,6 @@ impl Vault {
 
     // ------------------------------------------------------------------------------- templates
 
-    pub fn templates(&self) -> Answer<Vec<String>> {
-        Ok(self.inner.templates()?)
-    }
-
     /// The templates that name their own destination, which is what a daily note is.
     pub fn template_targets(&self) -> Answer<Vec<String>> {
         Ok(self.inner.template_targets()?)
@@ -354,11 +339,6 @@ impl Vault {
     /// The folder the templates are read from, which is where a reader is told to look.
     pub fn templates_dir(&self) -> String {
         self.inner.config().templates_dir
-    }
-
-    /// Where the note a template would make goes, without making it.
-    pub fn template_target(&self, template: String) -> Answer<Option<String>> {
-        Ok(self.inner.template_target(&template)?)
     }
 
     /// Read unexpanded `accent-target:` (for example, `Daily/{{date}}.md`)
